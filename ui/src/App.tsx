@@ -8,6 +8,7 @@ import Settings from "./components/Settings";
 
 let nextId = 1;
 const nid = () => nextId++;
+const demoWanted = new URLSearchParams(window.location.search).get("demo") === "1";
 
 export default function App() {
   const [backend, setBackend] = useState<Backend | null>(null);
@@ -35,8 +36,8 @@ export default function App() {
       if (cancelled) return;
       setWorkspaces(ws);
       setSettings(await b.getSettings());
-      // pick the first workspace with the fresh backend (state isn't visible yet here)
-      if (ws[0]) {
+      // старт: показываем список проектов; в демо-режиме сразу заходим в первый
+      if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
         const list = await b.listSessions(ws[0].id);
         setSessions(list);
@@ -55,15 +56,24 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
 
-  // ?demo=1 — one scripted turn as soon as a workspace+session exist (screenshots, smoke)
-  const demoWanted = useRef(new URLSearchParams(window.location.search).get("demo") === "1");
+  // ?demo=1 — один скриптовый ход, как только есть проект и сессия (скриншоты, смоук)
+  const demoPending = useRef(demoWanted);
   useEffect(() => {
-    if (demoWanted.current && wsId && sessionId && !running) {
-      demoWanted.current = false;
+    if (demoPending.current && wsId && sessionId && !running) {
+      demoPending.current = false;
       send("Покажи структуру проекта и посчитай 12*13");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId, sessionId, running, backend]);
+
+  function backToProjects() {
+    setWsId(null);
+    setSessions([]);
+    setSessionId(null);
+    setBlocks([]);
+    setStats(null);
+    setError(null);
+  }
 
   async function selectWorkspace(id: string) {
     setWsId(id);
@@ -232,6 +242,7 @@ export default function App() {
         }}
         onSelectSession={selectSession}
         onNewSession={newSession}
+        onBackToProjects={backToProjects}
         onOpenSettings={() => setShowSettings(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}

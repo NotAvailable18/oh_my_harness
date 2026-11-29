@@ -91,19 +91,25 @@ export default function Chat(p: Props) {
               }
             }}
           />
-          <div className="seg" role="group" aria-label="режим раздумий">
-            {(["off", "auto", "on"] as const).map((m) => (
-              <button key={m} className={mode === m ? "on" : ""} onClick={() => p.onReasoningMode(m === "auto" ? null : m)}>
-                {m === "off" ? "без мыслей" : m === "auto" ? "авто" : "раздумья"}
-              </button>
-            ))}
+          <div className="row2">
+            <div className="seg" role="group" aria-label="режим раздумий">
+              {(["off", "auto", "on"] as const).map((m) => (
+                <button
+                  key={m}
+                  className={mode === m ? "on" : ""}
+                  onClick={() => p.onReasoningMode(m === "auto" ? null : m)}
+                >
+                  {m === "off" ? "без мыслей" : m === "auto" ? "авто" : "раздумья"}
+                </button>
+              ))}
+            </div>
+            <button className="pill" onClick={p.onOpenSettings}>
+              {modelLabel(p.settings)} ⌄
+            </button>
+            <button className="send" onClick={send} disabled={p.running || !draft.trim()}>
+              ↑
+            </button>
           </div>
-          <button className="pill" onClick={p.onOpenSettings}>
-            {modelLabel(p.settings)} ⌄
-          </button>
-          <button className="send" onClick={send} disabled={p.running || !draft.trim()}>
-            ↑
-          </button>
         </div>
       </footer>
     </section>
