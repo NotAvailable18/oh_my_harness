@@ -464,20 +464,22 @@ select:focus {
   background: var(--panel-3);
 }
 
-/* таймлайн: во всю ширину области, текст ограничен по символам (ch) */
+/* таймлайн и композер — одна и та же полоса: min(100%, 78ch) по центру */
 .tl {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-  width: 100%;
-  padding: 0.4rem var(--pad) 1rem;
+  width: min(100%, 78ch);
+  margin: 0 auto;
+  padding: 0.4rem 0.5rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
+/* пользователь — справа, ИИ — слева */
 .msg-user {
-  align-self: center;
+  align-self: flex-end;
   max-width: min(100%, 58ch);
   padding: 0.6rem 1rem;
   border-radius: 1rem;
@@ -487,10 +489,11 @@ select:focus {
 }
 
 .turn {
+  align-self: flex-start;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  max-width: min(100%, 76ch);
 }
 
 .answer {
@@ -518,7 +521,7 @@ select:focus {
   color: var(--text-2);
   font: 0.85rem/1.6 var(--mono);
   white-space: pre-wrap;
-  max-width: min(100%, 82ch);
+  max-width: 100%;
 }
 
 .round-tag {
@@ -527,6 +530,8 @@ select:focus {
 }
 
 .tcard {
+  align-self: flex-start;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -534,7 +539,6 @@ select:focus {
   border-radius: var(--r);
   background: var(--panel-2);
   border: 1px solid var(--hair);
-  max-width: min(100%, 70ch);
 }
 
 .tcard .r {
@@ -943,23 +947,9 @@ select:focus {
 }
 
 @media (min-width: 110rem) {
-  /* ultrawide: колонки не расползаются — текст и композер в общей centered-полосе */
-  .tl {
-    max-width: 88ch;
-    margin: 0 auto;
-    padding-inline: clamp(2rem, 6vw, 6rem);
-  }
-
-  .composer {
-    padding-inline: clamp(2rem, 6vw, 6rem);
-  }
-
-  .composer .pill-box {
-    width: min(100%, 88ch);
-  }
-
+  /* ultrawide: полоса остаётся 78ch, поля только добавляют воздух по бокам области */
   .blank .hints {
-    max-width: 88ch;
+    max-width: 78ch;
   }
 }
 
