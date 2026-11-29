@@ -211,24 +211,39 @@ pub fn save_settings(root: &Path, s: &GuiSettings) -> Result<()> {
     Ok(())
 }
 
-/// Vision detection: any modality list containing "image"/"vision".
-fn detect_images(v: &Value) -> Option<bool> {
-    let mods = v.get("architecture")?.get("input_modalities")?.as_array()?;
-    Some(
-        mods.iter()
-            .filter_map(Value::as_str)
-            .any(|m| m.eq_ignore_ascii_case("image") || m.eq_ignore_ascii_case("vision")),
-    )
+/// Списки модальностей: `architecture.input_modalities`, `modalities`, `supported_inputs`.
+fn modality_hit(v: &Value, names: &[&str]) -> Option<bool> {
+    let lists: [Option<&Value>; 3] = [
+        v.get("architecture").and_then(|a| a.get("input_modalities")),
+        v.get("modalities"),
+        v.get("supported_inputs"),
+    ];
+    for list in lists.into_iter().flatten() {
+        if let Some(arr) = list.as_array() {
+            return Some(
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .any(|m| names.iter().any(|n| m.eq_ignore_ascii_case(n))),
+            );
+        }
+    }
+    None
 }
 
-/// Аудио: модалиты с "audio"/"speech".
+/// Прямой bool в `capabilities` (так возвращают некоторые мобильные серверы).
+fn cap_flag(v: &Value, keys: &[&str]) -> Option<bool> {
+    let caps = v.get("capabilities")?;
+    keys.iter().find_map(|k| caps.get(k).and_then(Value::as_bool))
+}
+
+/// Vision: модальности со "image"/"vision", иначе `capabilities.image`.
+fn detect_images(v: &Value) -> Option<bool> {
+    modality_hit(v, &["image", "vision"]).or_else(|| cap_flag(v, &["image", "vision"]))
+}
+
+/// Аудио: модальности с "audio"/"speech", иначе `capabilities.audio`.
 fn detect_audio(v: &Value) -> Option<bool> {
-    let mods = v.get("architecture")?.get("input_modalities")?.as_array()?;
-    Some(
-        mods.iter()
-            .filter_map(Value::as_str)
-            .any(|m| m.eq_ignore_ascii_case("audio") || m.eq_ignore_ascii_case("speech")),
-    )
+    modality_hit(v, &["audio", "speech"]).or_else(|| cap_flag(v, &["audio", "speech"]))
 }
 
 /// Parse `GET /v1/models` responses (OpenAI shape; tolerant to extra fields).
@@ -400,6 +415,24 @@ mod tests {
         assert_eq!(m[2].images, None);
         assert_eq!(m[2].audio, None);
         assert_eq!(m[2].context, None);
+    }
+
+    #[test]
+    fn detects_capabilities_object_from_mobile_servers() {
+        // OlliteRT (телефон) отдаёт capabilities вместо architecture.input_modalities
+        let v = json!({
+            "object": "list",
+            "data": [
+                {"id": "Gemma-4-E4B-it", "owned_by": "ollitert",
+                 "capabilities": {"image": true, "audio": true, "thinking": false}},
+                {"id": "text-only", "capabilities": {"image": false, "audio": false}}
+            ]
+        });
+        let m = parse_models(&v);
+        assert_eq!(m[0].images, Some(true));
+        assert_eq!(m[0].audio, Some(true));
+        assert_eq!(m[1].images, Some(false));
+        assert_eq!(m[1].audio, Some(false));
     }
 
     #[test]

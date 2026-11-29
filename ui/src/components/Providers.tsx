@@ -59,9 +59,12 @@ export default function Providers(p: Props) {
   const [ghost, setGhost] = useState<string | null>(null);
 
   const provider = (id: string | null) => p.draft.providers.find((x) => x.id === id);
+  // каталог моделей открывается со своим id (catalogId), форма правки — с editingId;
+  // без этого все чекбоксы каталога правили бы провайдер null
   const set = (mut: (pr: Provider) => void) =>
     p.patch((s) => {
-      const pr = s.providers.find((x) => x.id === editingId);
+      const target = catalogId ?? editingId;
+      const pr = s.providers.find((x) => x.id === target);
       if (pr) mut(pr);
     });
 
@@ -498,10 +501,9 @@ export default function Providers(p: Props) {
                 <div className="field">
                   <label>Типы входа</label>
                   <div className="checks">
-                    <label className="chk">
-                      <input type="checkbox" checked readOnly title="текст всегда включён" />
-                      Текст
-                    </label>
+                    <span className="chk fixed" title="текст есть у любой модели, отключить нельзя">
+                      ✓ Текст
+                    </span>
                     <label className="chk">
                       <input
                         type="checkbox"

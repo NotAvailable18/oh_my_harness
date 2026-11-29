@@ -1535,6 +1535,12 @@ select.tiny {
   accent-color: var(--accent);
 }
 
+.chk.fixed {
+  color: var(--text-3);
+  cursor: default;
+  user-select: none;
+}
+
 input.switch {
   appearance: none;
   width: 2.2rem;
