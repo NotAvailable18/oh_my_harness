@@ -1,0 +1,15 @@
+//! Library face of the harness core: everything the REPL and the Tauri shell share.
+//! The bin (`main.rs`) and `src-tauri` both depend on this; the agent state lives
+//! in Rust, the frontend is only a renderer.
+
+pub mod agent;
+pub mod config;
+pub mod fake;
+pub mod llm;
+pub mod metrics;
+pub mod prompt;
+pub mod providers;
+pub mod render;
+pub mod session;
+pub mod tools;
+pub mod workspaces;

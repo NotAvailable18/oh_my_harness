@@ -1,0 +1,96 @@
+//! Scripted provider (`fake: true` in settings): no network, deterministic stream.
+//! Used by UI tests and screenshots — the whole pipeline (reasoning → tool → answer
+//! → metrics) runs exactly as with a live model.
+
+use crate::llm::{ChatResult, LlmDelta, ToolCall, Usage};
+use crate::metrics::{ProviderTimings, RoundMetrics};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+const PACING: Duration = Duration::from_millis(35);
+
+async fn drip(on_delta: &mut dyn FnMut(&LlmDelta), kind: fn(String) -> LlmDelta, parts: &[&str]) {
+    for p in parts {
+        on_delta(&kind(p.to_string()));
+        tokio::time::sleep(PACING).await;
+    }
+}
+
+/// How many model rounds already happened in this session.
+fn rounds_done(history: &[Value]) -> usize {
+    history
+        .iter()
+        .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+        .count()
+}
+
+pub async fn chat_fake(
+    system: &str,
+    history: &[Value],
+    on_delta: &mut dyn FnMut(&LlmDelta),
+) -> ChatResult {
+    let round = rounds_done(history);
+    let started = Instant::now();
+
+    let mut text = String::new();
+    let reasoning = String::new();
+    let mut calls = Vec::new();
+    let finish;
+
+    if round == 0 {
+        drip(
+            on_delta,
+            LlmDelta::Reasoning,
+            &["Пользователь ", "спрашивает в fake-режиме. ", "Проверю ", "README, ", "чтобы ответ был ", "не пустым."],
+        )
+        .await;
+        // tool_calls arrive without a content delta
+        calls.push(ToolCall {
+            id: "fake-call-1".into(),
+            name: "read_file".into(),
+            arguments: "{\"path\":\"README.md\",\"limit\":6}".into(),
+        });
+        finish = "tool_calls";
+    } else {
+        drip(
+            on_delta,
+            LlmDelta::Reasoning,
+            &["Файл прочитан. ", "Соберу короткий ответ ", "по структуре проекта."],
+        )
+        .await;
+        let answer = "Fake-ответ: это Rust-ядро харнесса — `src/` с агентным циклом, SSE-парсером, JSONL-сессиями, инструментами и рендером. GUI на Tauri 2 подключается к этому же ядру через IPC.";
+        drip(on_delta, LlmDelta::Content, &[&answer[..40], &answer[40..80], &answer[80..]]).await;
+        text = answer.to_string();
+        finish = "stop";
+    }
+
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let prompt_tokens = (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 120;
+    let reasoning_tokens = if round == 0 { 26 } else { 18 };
+    let completion_tokens = if round == 0 { reasoning_tokens + 24 } else { reasoning_tokens + answer_tokens(&text) };
+
+    ChatResult {
+        text,
+        reasoning,
+        tool_calls: calls,
+        finish: finish.to_string(),
+        usage: Usage {
+            prompt_tokens,
+            completion_tokens,
+            reasoning_tokens,
+        },
+        metrics: RoundMetrics {
+            provider: Some(ProviderTimings {
+                prompt_ms: 180.0,
+                predicted_ms: elapsed_ms,
+                prompt_per_second: 24.0,
+                predicted_per_second: 41.5,
+            }),
+            ..Default::default()
+        },
+    }
+}
+
+fn answer_tokens(text: &str) -> usize {
+    text.chars().count() / 4
+}

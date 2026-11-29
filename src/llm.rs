@@ -1,8 +1,10 @@
 use crate::config::Config;
+use crate::metrics::{ProviderTimings, RoundMetrics};
 use crate::tools;
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -25,6 +27,8 @@ pub struct ChatResult {
     pub tool_calls: Vec<ToolCall>,
     pub finish: String,
     pub usage: Usage,
+    /// Local wall-clock split of this round + whatever the server reported.
+    pub metrics: RoundMetrics,
 }
 
 /// One streamed slice, tagged by what the model produced it as.
@@ -89,6 +93,7 @@ pub struct SseParser {
     calls: Vec<ToolCall>,
     finish: String,
     usage: Usage,
+    timings: Option<ProviderTimings>,
 }
 
 impl SseParser {
@@ -130,6 +135,9 @@ impl SseParser {
 
         if let Some(u) = v.get("usage").and_then(usage_of_opt) {
             self.usage = u;
+        }
+        if let Some(t) = ProviderTimings::from_json(&v) {
+            self.timings = Some(t);
         }
         let choice = v.get("choices").and_then(|c| c.get(0));
         if let Some(f) = choice.and_then(|c| str_field(c, "finish_reason")) {
@@ -211,6 +219,10 @@ impl SseParser {
             tool_calls: self.calls,
             finish: self.finish,
             usage: self.usage,
+            metrics: RoundMetrics {
+                provider: self.timings,
+                ..Default::default()
+            },
         }
     }
 }
@@ -244,6 +256,56 @@ fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
 /// OpenAI-compatible streaming chat with incremental tool_calls accumulation.
 /// `on_delta` receives content and reasoning slices separately.
 pub async fn chat_stream(
+    cfg: &Config,
+    system: &str,
+    history: &[Value],
+    on_delta: &mut dyn FnMut(&LlmDelta),
+) -> Result<ChatResult> {
+    let started = Instant::now();
+    let mut first_reasoning: Option<Instant> = None;
+    let mut first_content: Option<Instant> = None;
+    let mut track = |d: &LlmDelta| {
+        match d {
+            LlmDelta::Reasoning(_) => {
+                if first_reasoning.is_none() {
+                    first_reasoning = Some(Instant::now());
+                }
+            }
+            LlmDelta::Content(_) => {
+                if first_content.is_none() {
+                    first_content = Some(Instant::now());
+                }
+            }
+        }
+        on_delta(d);
+    };
+
+    let mut result = if cfg.fake {
+        crate::fake::chat_fake(system, history, &mut track).await
+    } else {
+        http_stream(cfg, system, history, &mut track).await?
+    };
+
+    let end = Instant::now();
+    let stream_ms = end.duration_since(started).as_millis();
+    result.metrics.stream_ms = stream_ms;
+    result.metrics.ttft_ms = first_reasoning
+        .or(first_content)
+        .map(|t| t.duration_since(started).as_millis())
+        .unwrap_or(stream_ms);
+    result.metrics.reasoning_ms = match (first_reasoning, first_content) {
+        (Some(r), Some(c)) => c.duration_since(r).as_millis(),
+        (Some(r), None) => end.duration_since(r).as_millis(),
+        (None, _) => 0,
+    };
+    result.metrics.answer_ms = first_content.map(|c| end.duration_since(c).as_millis()).unwrap_or(0);
+    result.metrics.prompt_tokens = result.usage.prompt_tokens;
+    result.metrics.completion_tokens = result.usage.completion_tokens;
+    result.metrics.reasoning_tokens = result.usage.reasoning_tokens;
+    Ok(result)
+}
+
+async fn http_stream(
     cfg: &Config,
     system: &str,
     history: &[Value],
@@ -301,7 +363,6 @@ pub async fn chat_stream(
     for delta in parser.flush() {
         on_delta(&delta);
     }
-
     Ok(parser.into_result())
 }
 

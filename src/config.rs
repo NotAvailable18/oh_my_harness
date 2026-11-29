@@ -21,6 +21,8 @@ pub struct Config {
     /// llama.cpp-style switch: "on" | "off" | "auto". This is what makes local
     /// llama.cpp servers stream `reasoning_content`.
     pub reasoning_mode: Option<String>,
+    /// Scripted provider (no network): tests and UI screenshots.
+    pub fake: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -37,6 +39,7 @@ struct FileConfig {
     enable_thinking: Option<bool>,
     reasoning_effort: Option<String>,
     reasoning: Option<String>,
+    fake: Option<bool>,
 }
 
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
@@ -104,6 +107,7 @@ impl Config {
             enable_thinking: file_cfg.enable_thinking,
             reasoning_effort: file_cfg.reasoning_effort,
             reasoning_mode: file_cfg.reasoning,
+            fake: file_cfg.fake.unwrap_or(false),
         })
     }
 }

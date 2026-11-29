@@ -1,4 +1,5 @@
 use crate::agent::StreamEvent;
+use crate::metrics::TurnStats;
 
 /// What the renderer is currently printing, so section switches stay clean.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -103,14 +104,12 @@ impl Renderer {
                 out.push_str(&self.close_line());
                 self.reasoning_open = false;
                 self.section = Section::None;
-                out.push_str(&self.paint(
-                    &format!(
-                        "◇ раздумье · {} симв. · ≈{}\n",
-                        fmt_chars(chars),
-                        fmt_ms(ms)
-                    ),
-                    DIM,
-                ));
+                let summary = if ms > 0 {
+                    format!("◇ раздумье · {} симв. · ≈{}\n", fmt_chars(chars), fmt_ms(ms))
+                } else {
+                    format!("◇ раздумье · {} симв.\n", fmt_chars(chars))
+                };
+                out.push_str(&self.paint(&summary, DIM));
             }
             StreamEvent::Delta(s) => {
                 if s.is_empty() {
@@ -162,24 +161,9 @@ impl Renderer {
                 out.push_str(&self.close_line());
                 out.push_str(&self.paint(&format!("⚠ {s}\n"), YELLOW));
             }
-            StreamEvent::TurnEnd {
-                prompt_tokens,
-                completion_tokens,
-                reasoning_tokens,
-            } => {
-                if prompt_tokens + completion_tokens == 0 {
-                    return String::new();
-                }
+            StreamEvent::TurnEnd { stats } => {
                 out.push_str(&self.close_line());
-                let mut line = format!(
-                    "· токены {} в / {} из",
-                    fmt_chars(prompt_tokens),
-                    fmt_chars(completion_tokens)
-                );
-                if reasoning_tokens > 0 {
-                    line.push_str(&format!(" (раздумье {})", fmt_chars(reasoning_tokens)));
-                }
-                out.push_str(&self.paint(&format!("{line}\n"), DIM));
+                out.push_str(&metrics_block(stats));
             }
         }
         out
@@ -259,6 +243,56 @@ pub fn fmt_ms(ms: u128) -> String {
     } else {
         format!("{:.1} с", ms as f64 / 1000.0)
     }
+}
+
+/// Tokens per second, or a dash when the phase was unmeasurable.
+pub fn fmt_rate(tok_per_sec: f64) -> String {
+    if tok_per_sec <= 0.0 {
+        "—".to_string()
+    } else {
+        format!("{:.1} ток/с", tok_per_sec)
+    }
+}
+
+/// The turn accounting block: time per phase, tokens, speeds.
+pub fn metrics_block(s: &TurnStats) -> String {
+    let server = if s.provider_tok_per_sec > 0.0 {
+        let mut line = format!(" · сервер {}", fmt_rate(s.provider_tok_per_sec));
+        if s.provider_prompt_tok_per_sec > 0.0 {
+            line.push_str(&format!(" (промпт {})", fmt_rate(s.provider_prompt_tok_per_sec)));
+        }
+        line
+    } else {
+        String::new()
+    };
+    let errors = if s.tool_errors > 0 {
+        format!(" · {} ошиб.", s.tool_errors)
+    } else {
+        String::new()
+    };
+    format!(
+        "╭ ход · {} раунд. · {}\n\
+         │ раздумье {:>7} · {:>5} ток. · {}\n\
+         │ ответ    {:>7} · {:>5} ток. · {}{}\n\
+         │ тулы     {:>7} · {} вызов.{}\n\
+         │ токены   {} в / {} из · первый симв. {}\n\
+         ╰──────────\n",
+        s.rounds,
+        fmt_ms(s.total_ms),
+        fmt_ms(s.reasoning_ms),
+        fmt_chars(s.reasoning_tokens),
+        fmt_rate(s.reasoning_tok_per_sec()),
+        fmt_ms(s.answer_ms),
+        fmt_chars(s.answer_tokens()),
+        fmt_rate(s.answer_tok_per_sec()),
+        server,
+        fmt_ms(s.tools_ms),
+        s.tool_calls,
+        errors,
+        fmt_chars(s.prompt_tokens),
+        fmt_chars(s.completion_tokens),
+        fmt_ms(s.ttft_ms),
+    )
 }
 
 /// Collapse a tool argument blob onto one line, cut at `max` chars.
@@ -385,6 +419,37 @@ mod tests {
             arguments: "{}",
         }));
         assert!(out.contains("текст без перевода\n┌─ 🔧 exec"));
+    }
+
+    #[test]
+    fn metrics_block_shares_speeds() {
+        let s = TurnStats {
+            rounds: 3,
+            reasoning_ms: 12_000,
+            reasoning_tokens: 240,
+            answer_ms: 3_000,
+            completion_tokens: 540,
+            prompt_tokens: 18_840,
+            tools_ms: 400,
+            tool_calls: 5,
+            tool_errors: 1,
+            total_ms: 16_000,
+            ttft_ms: 300,
+            provider_tok_per_sec: 32.6,
+            ..Default::default()
+        };
+        let b = metrics_block(&s);
+        assert!(b.contains("3 раунд. · 16.0 с"));
+        assert!(b.contains("20.0 ток/с"), "240 tok / 12 s");
+        assert!(b.contains("сервер 32.6 ток/с"));
+        assert!(b.contains("5 вызов. · 1 ошиб."));
+        assert!(b.contains("18 840 в / 540 из"));
+    }
+
+    #[test]
+    fn rate_dash_when_unmeasurable() {
+        assert_eq!(fmt_rate(0.0), "—");
+        assert_eq!(fmt_rate(12.34), "12.3 ток/с");
     }
 
     #[test]

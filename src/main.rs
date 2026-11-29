@@ -1,12 +1,5 @@
-mod agent;
-mod config;
-mod llm;
-mod prompt;
-mod render;
-mod session;
-mod tools;
-
 use anyhow::Result;
+use harness::{agent, config, render, session};
 use std::io::Write;
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, BufReader};
