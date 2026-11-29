@@ -45,6 +45,27 @@ impl Provider {
     }
 }
 
+/// Окно и панели: альфа базовой вуали под acrylic, альфа чёрных панелей, базовый цвет окна.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiPrefs {
+    /// альфа серой вуали окна (0..1)
+    pub veil: f32,
+    /// альфа панелей (0..1)
+    pub panel: f32,
+    /// базовый цвет окна, `#rrggbb`
+    pub bg: String,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            veil: 0.32,
+            panel: 0.34,
+            bg: "#2a2a2e".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GuiSettings {
     pub providers: Vec<Provider>,
@@ -58,6 +79,9 @@ pub struct GuiSettings {
     pub reasoning_mode: Option<String>,
     /// Scripted provider: no network, for tests and UI screenshots.
     pub fake: bool,
+    /// Внешность окна (прозрачность/цвет), применяется к CSS-переменным.
+    #[serde(default)]
+    pub ui: UiPrefs,
 }
 
 impl Default for GuiSettings {
@@ -81,6 +105,7 @@ impl Default for GuiSettings {
             pretty: true,
             reasoning_mode: Some("on".into()),
             fake: false,
+            ui: UiPrefs::default(),
         }
     }
 }

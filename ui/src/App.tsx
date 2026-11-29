@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
+import { applyUiPrefs } from "./lib/ui";
 import type { Block, GuiSettings, MohEvent, SessionMeta, TurnStats, Workspace } from "./types";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
@@ -55,6 +56,11 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // прозрачность/цвет окна из настроек UI
+  useEffect(() => {
+    applyUiPrefs(settings?.ui);
+  }, [settings]);
 
   useEffect(() => {
     if (!backend) return;
@@ -234,7 +240,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={panelOpen ? "app panel" : "app"}>
       <Sidebar
         workspaces={workspaces}
         activeId={wsId}
@@ -268,17 +274,16 @@ export default function App() {
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
       />
-      {panelOpen && (
-        <Inspector
-          stats={stats}
-          running={running}
-          liveRate={liveRate}
-          blocks={blocks}
-          settings={settings}
-          workspace={workspaces.find((w) => w.id === wsId) ?? null}
-          session={sessions.find((s) => s.id === sessionId) ?? null}
-        />
-      )}
+      <Inspector
+        stats={stats}
+        running={running}
+        liveRate={liveRate}
+        blocks={blocks}
+        settings={settings}
+        workspace={workspaces.find((w) => w.id === wsId) ?? null}
+        session={sessions.find((s) => s.id === sessionId) ?? null}
+        open={panelOpen}
+      />
       {showSettings && settings && backend && (
         <Settings
           settings={settings}

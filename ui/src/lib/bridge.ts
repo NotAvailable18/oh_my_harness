@@ -113,6 +113,7 @@ export function mockBackend(): Backend {
     pretty: true,
     reasoning_mode: "on",
     fake: true,
+    ui: { veil: 0.32, panel: 0.34, bg: "#2a2a2e" },
   };
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));

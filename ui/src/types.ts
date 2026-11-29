@@ -33,6 +33,15 @@ export interface Provider {
   send_images: boolean | null;
 }
 
+export interface UiPrefs {
+  /** альфа серой вуали окна под acrylic (0..1) */
+  veil: number;
+  /** альфа чёрных панелей (0..1) */
+  panel: number;
+  /** базовый цвет окна */
+  bg: string;
+}
+
 export interface GuiSettings {
   providers: Provider[];
   active_provider: string;
@@ -43,6 +52,7 @@ export interface GuiSettings {
   pretty: boolean;
   reasoning_mode: string | null;
   fake: boolean;
+  ui: UiPrefs;
 }
 
 export interface TurnStats {

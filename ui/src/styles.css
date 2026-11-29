@@ -76,9 +76,9 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* нативное окно: тонкая серая вуаль поверх acrylic-блюра */
+/* нативное окно: вуаль берётся из настроек UI (--window-veil) */
 html.tauri body {
-  background: rgba(42, 42, 46, 0.55);
+  background: var(--window-veil, rgba(42, 42, 46, 0.32));
 }
 
 html.tauri .side,
@@ -118,7 +118,8 @@ html.tauri .insp {
 
 .app {
   display: grid;
-  grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--inspector);
+  /* третья колонка auto: её ширина = ширина панели, так что сворачивание анимируется */
+  grid-template-columns: var(--sidebar) minmax(0, 1fr) auto;
   width: 100vw;
   height: 100vh;
 }
@@ -730,10 +731,34 @@ select:focus {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  min-width: 0;
+  width: var(--inspector);
+  overflow: hidden;
   background: var(--panel);
   border-left: 1px solid var(--hair);
   backdrop-filter: blur(1.75rem) saturate(120%);
+  transition:
+    width 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.2s ease,
+    border-color 0.2s ease;
+}
+
+/* содержимое держит ширину, чтобы при сворачивании текст не перетекал */
+.insp .tabs,
+.insp .body {
+  width: var(--inspector);
+}
+
+.insp.closed {
+  width: 0;
+  opacity: 0;
+  border-left-color: transparent;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .insp {
+    transition: none;
+  }
 }
 
 .insp .tabs {
@@ -885,6 +910,177 @@ select:focus {
   padding: 1rem 1.15rem;
 }
 
+/* настройки: слева навигация, справа содержимое */
+.modal.settings {
+  width: min(56rem, 94vw);
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  padding: 0;
+  overflow: hidden;
+}
+
+.set-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.9rem 0.6rem;
+  border-right: 1px solid var(--hair);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  text-align: left;
+}
+
+.set-nav button:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.set-nav button.on {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+.set-body {
+  padding: 0.9rem 1.15rem 1.1rem;
+  overflow-y: auto;
+}
+
+.set-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+
+.set-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 550;
+}
+
+.set-head .x {
+  margin-left: auto;
+  border: 1px solid var(--hair);
+  background: var(--panel-2);
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+  width: 1.7rem;
+  height: 1.6rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.set-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.9rem 0 0;
+  flex-wrap: wrap;
+}
+
+/* слайдеры прозрачности */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 1.3rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 0.3rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-top: -0.28rem;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 0;
+}
+
+input[type="range"]::-moz-range-track {
+  height: 0.3rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.field .range {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.field > input[type="checkbox"] {
+  justify-self: start;
+  accent-color: var(--accent);
+}
+
+.field .range b {
+  font: 0.8rem var(--mono);
+  color: var(--text-2);
+  min-width: 3.2rem;
+  text-align: right;
+}
+
+.swatches {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.swatches button {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1px solid var(--hair-2);
+  cursor: pointer;
+  padding: 0;
+}
+
+.swatches button.on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="color"] {
+  width: 2.2rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
 .modal h2 {
   margin: 0 0 0.75rem;
   font-size: 1.1rem;
@@ -979,6 +1175,19 @@ select:focus {
     width: min(24rem, 88vw);
     box-shadow: 0 0 3rem rgba(0, 0, 0, 0.55);
     z-index: 30;
+    transition:
+      transform 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
+      opacity 0.2s ease;
+  }
+
+  .insp .tabs,
+  .insp .body {
+    width: min(24rem, 88vw);
+  }
+
+  .insp.closed {
+    width: min(24rem, 88vw);
+    transform: translateX(100%);
   }
 }
 

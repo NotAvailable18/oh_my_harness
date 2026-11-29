@@ -10,6 +10,8 @@ interface Props {
   settings: GuiSettings | null;
   workspace: Workspace | null;
   session: SessionMeta | null;
+  /** панель свёрнута → ширина уезжает в 0 с анимацией */
+  open: boolean;
 }
 
 type Tab = "session" | "metrics" | "tools";
@@ -21,7 +23,7 @@ export default function Inspector(p: Props) {
   const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
 
   return (
-    <aside className="insp">
+    <aside className={p.open ? "insp" : "insp closed"} aria-hidden={!p.open}>
       <div className="tabs">
         <button className={`pill ${tab === "session" ? "on" : ""}`} onClick={() => setTab("session")}>
           Сессия
