@@ -55,6 +55,8 @@ export default function Providers(p: Props) {
   const [catalogId, setCatalogId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // провайдер, автосохранённый ради загрузки списка моделей; при «Отмена» он убирается
+  const [ghost, setGhost] = useState<string | null>(null);
 
   const provider = (id: string | null) => p.draft.providers.find((x) => x.id === id);
   const set = (mut: (pr: Provider) => void) =>
@@ -110,7 +112,9 @@ export default function Providers(p: Props) {
         s.providers.push({ ...form, kind: "custom" });
         if (!s.active_provider) s.active_provider = form.id;
       }
+      if (s.active_provider === form.id && form.selected_model) s.selected_model = form.selected_model;
     });
+    setGhost(null);
     setMessage(null);
     setView("list");
     await save();
@@ -136,28 +140,72 @@ export default function Providers(p: Props) {
     await save();
   }
 
-  async function fetchInto(id: string) {
+  async function fetchInto(id: string, base?: ModelInfo[]) {
     p.setBusy(true);
     setMessage(null);
+    const old = base ?? provider(id)?.models ?? [];
     try {
       await p.persist();
-      const models = await p.backend.fetchModels(id);
+      const fetched = await p.backend.fetchModels(id);
+      const merged = fetched.map((m) => {
+        const prev = old.find((x) => x.id === m.id);
+        return prev
+          ? {
+              ...m,
+              display: prev.display,
+              max_output: prev.max_output,
+              images: prev.images ?? m.images,
+              reasoning_enabled: prev.reasoning_enabled,
+              reasoning_levels: prev.reasoning_levels,
+            }
+          : m;
+      });
       p.patch((s) => {
         const pr = s.providers.find((x) => x.id === id);
         if (!pr) return;
-        const keep = (m: ModelInfo) => {
-          const old = pr.models.find((x) => x.id === m.id);
-          return old ? { ...m, display: old.display, max_output: old.max_output, images: old.images ?? m.images, reasoning_enabled: old.reasoning_enabled, reasoning_levels: old.reasoning_levels } : m;
-        };
-        pr.models = models.map(keep);
-        if (!pr.selected_model) pr.selected_model = pr.models[0]?.id ?? null;
+        pr.models = merged;
+        if (!pr.selected_model) pr.selected_model = merged[0]?.id ?? null;
       });
-      setMessage(`загружено моделей: ${models.length}`);
+      if (view === "form" && (editingId ?? form.id) === id) {
+        setForm((f) => ({ ...f, models: merged, selected_model: f.selected_model ?? merged[0]?.id ?? null }));
+      }
+      setMessage(`загружено моделей: ${merged.length}`);
     } catch (e) {
       setMessage(`ошибка загрузки: ${String(e)}`);
     } finally {
       p.setBusy(false);
     }
+  }
+
+  /** в форме провайдера сначала сохраняем черновик, иначе Rust не найдёт его в settings.json */
+  async function loadInForm() {
+    if (!idValid(form.id)) {
+      setMessage("Для загрузки заполни ID провайдера");
+      return;
+    }
+    p.patch((s) => {
+      const i = s.providers.findIndex((x) => x.id === form.id);
+      if (i >= 0) s.providers[i] = { ...form, id: form.id };
+      else {
+        s.providers.push({ ...form, kind: "custom" });
+        setGhost(form.id);
+      }
+    });
+    await fetchInto(form.id, form.models);
+  }
+
+  /** выход из формы без создания: убирает черновик, который мы сохранили только ради /models */
+  function cancelForm() {
+    if (ghost) {
+      const drop = ghost;
+      setGhost(null);
+      p.patch((s) => {
+        const i = s.providers.findIndex((x) => x.id === drop);
+        if (i >= 0) s.providers.splice(i, 1);
+        if (s.active_provider === drop) s.active_provider = s.providers[0]?.id ?? null;
+      });
+    }
+    setView("list");
   }
 
   /* ---------- список ---------- */
@@ -203,8 +251,8 @@ export default function Providers(p: Props) {
   if (view === "form") {
     return (
       <>
-        <div className="seg">
-          <button className={mode === "preset" ? "" : "on"} onClick={() => setMode("preset")}>
+        <div className="ptabs">
+          <button className={mode === "preset" ? "on" : ""} onClick={() => setMode("preset")}>
             Готовый провайдер
           </button>
           <button className={mode === "custom" ? "on" : ""} onClick={() => setMode("custom")}>
@@ -283,7 +331,7 @@ export default function Providers(p: Props) {
 
         <div className="sec-head">
           <span>Модели</span>
-          <button className="link" disabled={p.busy} onClick={() => void fetchInto(editingId ?? form.id)}>
+          <button className="link" disabled={p.busy} onClick={() => void loadInForm()}>
             {p.busy ? "загрузка…" : "Загрузить доступные"}
           </button>
         </div>
@@ -291,10 +339,17 @@ export default function Providers(p: Props) {
           <div className="dashed">в селекторе моделей ничего не будет; не перечисленные ID всё равно можно слать напрямую</div>
         ) : (
           form.models.map((m) => (
-            <div key={m.id} className="mini-row">
-              <span className="mono">{m.id}</span>
+            <label key={m.id} className="mini-row">
+              <input
+                type="radio"
+                name="pick-model"
+                checked={(form.selected_model ?? "") === m.id}
+                onChange={() => setForm((f) => ({ ...f, selected_model: m.id }))}
+              />
+              <span className="mono">{m.display || m.id}</span>
               {m.context && <span className="k">контекст {m.context}</span>}
-            </div>
+              {m.images === true && <span className="k">vision</span>}
+            </label>
           ))
         )}
         <button
@@ -305,7 +360,7 @@ export default function Providers(p: Props) {
         </button>
         {message && <div className="warn-note">⚠ {message}</div>}
         <div className="set-actions">
-          <button className="btn" onClick={() => setView("list")}>
+          <button className="btn" onClick={cancelForm}>
             Отмена
           </button>
           <button className="btn primary" disabled={p.busy} onClick={() => void commitProvider()}>
@@ -328,18 +383,29 @@ export default function Providers(p: Props) {
       <div className="sec-head">
         <span>Модели · {pr.name}</span>
         <div className="row-actions">
-          <button
-            className="link"
-            onClick={() =>
+          <select
+            className="tiny"
+            title="слать картинки этому провайдеру"
+            value={pr.send_images === null ? "auto" : pr.send_images ? "yes" : "no"}
+            onChange={(e) =>
               set((prov) => {
-                for (const m of prov.models) {
-                  m.max_output = null;
-                  m.reasoning_enabled = true;
-                  m.reasoning_levels = DEFAULT_LEVELS();
-                }
+                prov.send_images = e.target.value === "auto" ? null : e.target.value === "yes";
               })
             }
           >
+            <option value="auto">картинки: авто</option>
+            <option value="yes">картинки: слать</option>
+            <option value="no">картинки: не слать</option>
+          </select>
+          <button className="link" onClick={() =>
+            set((prov) => {
+              for (const m of prov.models) {
+                m.max_output = null;
+                m.reasoning_enabled = true;
+                m.reasoning_levels = DEFAULT_LEVELS();
+              }
+            })
+          }>
             По умолчанию
           </button>
           <button className="link" disabled={p.busy} onClick={() => void fetchInto(pr.id)}>
@@ -355,6 +421,20 @@ export default function Providers(p: Props) {
         return (
           <div key={m.id} className="mcard">
             <div className="mcard-head">
+              <input
+                type="radio"
+                name={`model-of-${pr.id}`}
+                title="использовать эту модель"
+                checked={(pr.selected_model ?? "") === m.id}
+                onChange={() =>
+                  p.patch((s) => {
+                    const target = s.providers.find((x) => x.id === pr.id);
+                    if (!target) return;
+                    target.selected_model = m.id;
+                    if (s.active_provider === pr.id) s.selected_model = m.id;
+                  })
+                }
+              />
               <span className="handle" title="порядок в списке">
                 ≡
               </span>

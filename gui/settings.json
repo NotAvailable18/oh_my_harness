@@ -6,9 +6,38 @@
       "base_url": "http://127.0.0.1:8080/v1",
       "api_key": "local",
       "api_key_env": null,
-      "models": [],
-      "selected_model": null,
-      "send_images": null
+      "models": [
+        {
+          "id": "qwen3.8-flash-next-gyro-gyro-m",
+          "display": null,
+          "context": 262144,
+          "max_output": null,
+          "images": true,
+          "reasoning_enabled": true,
+          "reasoning_levels": [
+            {
+              "level": "off",
+              "api_value": "off"
+            },
+            {
+              "level": "low",
+              "api_value": "low"
+            },
+            {
+              "level": "medium",
+              "api_value": "medium"
+            },
+            {
+              "level": "high",
+              "api_value": "high"
+            }
+          ]
+        }
+      ],
+      "selected_model": "qwen3.8-flash-next-gyro-gyro-m",
+      "send_images": null,
+      "protocol": "openai",
+      "kind": null
     }
   ],
   "active_provider": "local",

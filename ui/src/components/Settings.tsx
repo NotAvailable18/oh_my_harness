@@ -13,7 +13,7 @@ interface Props {
 
 type Tab = "providers" | "tokens" | "ui";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", tokens: "Токены", ui: "Интерфейс" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", tokens: "Агент", ui: "Интерфейс" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 export default function Settings(p: Props) {
@@ -23,8 +23,6 @@ export default function Settings(p: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const savedRef = useRef(p.settings);
   savedRef.current = p.settings;
-
-  const active = draft.providers.find((x) => x.id === draft.active_provider) ?? draft.providers[0];
 
   // живой предпросмотр прозрачности/цвета; при закрытии без сохранения — откат
   useEffect(() => applyUiPrefs(draft.ui), [draft.ui]);
@@ -65,7 +63,7 @@ export default function Settings(p: Props) {
             ⛁ Провайдеры
           </button>
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
-            ▤ Токены
+            ▤ Агент
           </button>
           <button className={tab === "ui" ? "on" : ""} onClick={() => setTab("ui")}>
             ◐ Интерфейс
@@ -107,25 +105,6 @@ export default function Settings(p: Props) {
                 />
               </div>
               <div className="field">
-                <label>Модель</label>
-                <select
-                  value={draft.selected_model ?? active?.selected_model ?? ""}
-                  onChange={(e) =>
-                    patch((s) => {
-                      s.selected_model = e.target.value || null;
-                      const pr = s.providers.find((x) => x.id === s.active_provider);
-                      if (pr) pr.selected_model = e.target.value || null;
-                    })
-                  }
-                >
-                  {(active?.models ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.display || m.id}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
                 <label>Режим раздумий</label>
                 <select value={draft.reasoning_mode ?? ""} onChange={(e) => patch((s) => (s.reasoning_mode = e.target.value || null))}>
                   <option value="">не слать</option>
@@ -134,22 +113,10 @@ export default function Settings(p: Props) {
                   <option value="auto">auto</option>
                 </select>
               </div>
-              <div className="field">
-                <label>Картинки</label>
-                <select
-                  value={active?.send_images === null || !active ? "auto" : active.send_images ? "yes" : "no"}
-                  onChange={(e) =>
-                    patch((s) => {
-                      const pr = s.providers.find((x) => x.id === s.active_provider);
-                      if (pr) pr.send_images = e.target.value === "auto" ? null : e.target.value === "yes";
-                    })
-                  }
-                >
-                  <option value="auto">авто (по данным API)</option>
-                  <option value="yes">слать даже если не подтверждено</option>
-                  <option value="no">не слать</option>
-                </select>
-              </div>
+              <p className="set-sub">
+                Модель, лимит генерации и картинки настраиваются у каждого провайдера: активный
+                провайдер — кликом по карточке, модель — радио в его каталоге.
+              </p>
               <div className="sec" style={{ marginTop: 10 }}>
                 <div className="mini">
                   <div>
