@@ -71,14 +71,17 @@ fn win_toggle_maximize(state: State<AppState>, app: tauri::AppHandle) -> Result<
 }
 
 /// Нативный пикер папок Windows через tauri-plugin-dialog.
+/// Blocking-вызов уводим на отдельный блок-поток, чтобы не вешать async-рантайм.
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let picked = app.dialog().file().blocking_pick_folder();
-    let path = match picked {
+    let handle = app.clone();
+    let picked = tokio::task::spawn_blocking(move || handle.dialog().file().blocking_pick_folder())
+        .await
+        .map_err(err)?;
+    Ok(match picked {
         Some(tauri_plugin_dialog::FilePath::Path(p)) => Some(p.display().to_string()),
         _ => None,
-    };
-    Ok(path)
+    })
 }
 
 #[tauri::command]

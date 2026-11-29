@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Backend } from "../lib/bridge";
+import { isTauri, type Backend } from "../lib/bridge";
 import type { Workspace } from "../types";
 
 interface Props {
@@ -22,6 +22,11 @@ export default function ProjectDialog(p: Props) {
 
   async function browse() {
     setError(null);
+    // нативный пикер есть только в Tauri; в браузерном превью честно об этом говорим
+    if (!isTauri()) {
+      setError("Пикер папок работает в нативном окне (npm run tauri dev). В превью веди путь вручную.");
+      return;
+    }
     try {
       const dir = await p.backend.pickFolder();
       if (!dir) return;
@@ -80,7 +85,7 @@ export default function ProjectDialog(p: Props) {
               placeholder="D:\\AI\\documents\\my-project"
               onChange={(e) => setPath(e.target.value)}
             />
-            <button className="btn" onClick={browse} disabled={busy}>
+            <button className="btn" onClick={browse} disabled={busy} title="Пикер папок Windows">
               Обзор…
             </button>
           </div>
