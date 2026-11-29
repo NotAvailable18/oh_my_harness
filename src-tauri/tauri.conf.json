@@ -17,7 +17,7 @@
         "minHeight": 620,
         "transparent": true,
         "center": true,
-        "window-effects": {
+        "windowEffects": {
           "effects": ["acrylic"],
           "radius": 18
         }

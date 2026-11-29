@@ -46,7 +46,16 @@
 - `src-tauri/` (`moh-shell`): команды `app_root, list_workspaces, add_workspace, remove_workspace,
   list_sessions, create_session, get_settings, save_settings, fetch_models, run_turn`;
   события потока → webview `moh://event` (round/reasoning/reasoning_end/delta/tool_start/
-  tool_end/notice/turn_end/done). Окно: transparent + `window-effects: acrylic`, radius 18.
+  tool_end/notice/turn_end/done). Окно: transparent + `windowEffects: { effects: ["acrylic"] }`.
+  Ключ в JSON — **`windowEffects`** (camelCase): `WindowConfig` стоит с `deny_unknown_fields`,
+  поэтому `window-effects` ронял приложение на парсинге конфига.
+  `radius`/`state`/`color` действуют только на macOS, на Windows их можно не указывать.
+  В Tauri `documentElement` получает класс `tauri`, а фон окна становится
+  `rgba(42,42,46,.72)` — сплошной `#2a2a2e` полностью прятал бы acrylic-блюр.
+- Нативное окно нельзя запустить из песочницы DSH: `moh-shell.exe` падает в
+  `setup()` с «Отказано в доступе (os error 5)» (создание окна/WebView2 заблокировано).
+  Для отладки с блюром — `run_debug.ps1` в ordinary терминале (поднимает vite на 5173
+  и запускает `target\debug\moh-shell.exe`).
   Иконки сгенерированы без зависимостей (`make-icon.mjs`, `make-ico.mjs`).
 - `ui/`: три колонки — сайдбар (воркспейсы → светящийся активный → сессии), чат-таймлайн
   (раздумья сворачиваемые, карточки инструментов, ответы), инспектор метрик (live ток/с

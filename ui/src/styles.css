@@ -56,6 +56,16 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* нативное окно: серая вуаль поверх acrylic-блюра вместо сплошного фона */
+html.tauri body {
+  background: rgba(42, 42, 46, 0.72);
+}
+
+html.tauri .side,
+html.tauri .insp {
+  backdrop-filter: none; /* blur уже даёт окно, второй блюр по Desktop Duplication лишний */
+}
+
 .app {
   display: grid;
   grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--inspector);

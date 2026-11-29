@@ -1,7 +1,11 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { isTauri } from "./lib/bridge";
 import "./styles.css";
+
+// в Tauri окно transparent + acrylic: фон должен быть полупрозрачным, иначе блюр не видно
+document.documentElement.classList.toggle("tauri", isTauri());
 
 // Surface boot failures in the page itself (debug aid: blank screen is otherwise silent).
 window.addEventListener("error", (e) => {
