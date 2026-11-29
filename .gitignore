@@ -1,0 +1,9 @@
+target/
+node_modules/
+dist/
+src-tauri/target/
+session.jsonl
+*.log
+harness.local.json
+# vendored reference clones (each has its own git repo)
+refs/

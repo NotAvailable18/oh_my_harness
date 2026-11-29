@@ -1,0 +1,11 @@
+{
+  "name": "Moh",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "model": "qwen3.8-flash-next-gyro-gyro-m",
+  "api_key": "local",
+  "context_budget_tokens": 16000,
+  "max_tool_rounds": 12,
+  "reasoning": "on",
+  "show_reasoning": true,
+  "pretty": true
+}

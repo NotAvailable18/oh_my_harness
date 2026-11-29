@@ -1,0 +1,143 @@
+mod agent;
+mod config;
+mod llm;
+mod prompt;
+mod render;
+mod session;
+mod tools;
+
+use anyhow::Result;
+use std::io::Write;
+use std::path::PathBuf;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let cwd = std::env::current_dir()?;
+    let mut root: Option<PathBuf> = None;
+    let mut session_override: Option<PathBuf> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" if i + 1 < args.len() => {
+                root = Some(PathBuf::from(args[i + 1].clone()));
+                i += 2;
+            }
+            "--session" if i + 1 < args.len() => {
+                session_override = Some(PathBuf::from(args[i + 1].clone()));
+                i += 2;
+            }
+            "--help" | "-h" => {
+                println!("usage: harness [--root DIR] [--session FILE]");
+                println!("  slash commands in the REPL: /status /reset /exit");
+                return Ok(());
+            }
+            other => {
+                eprintln!("unknown argument: {other}");
+                return Ok(());
+            }
+        }
+    }
+
+    // Without --root: find the project by walking up from cwd, then from the exe.
+    let root = root.unwrap_or_else(|| {
+        config::discover_root(&cwd, std::env::current_exe().ok().as_deref())
+    });
+    let cfg = config::Config::load(root, session_override)?;
+    let mut session = session::Session::load(cfg.session_path.clone())?;
+
+    println!(
+        "{} · model {} · {}",
+        cfg.name,
+        cfg.model,
+        cfg.base_url.trim_end_matches('/')
+    );
+    println!("workspace: {}", cfg.workspace.display());
+    println!(
+        "session:   {} ({} msgs, ≈{} est tokens)",
+        cfg.session_path.display(),
+        session.messages.len(),
+        session
+            .messages
+            .iter()
+            .map(|m| session::estimate_tokens(&m.to_string()))
+            .sum::<usize>()
+    );
+    if cfg.api_key.is_empty() {
+        println!("warning: API key empty (set the env var from harness.json api_key_env)");
+    }
+    println!("type /help for commands, /exit to quit");
+
+    let mut renderer = render::Renderer::new(cfg.pretty && render::color_supported(), cfg.show_reasoning);
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        print!("> ");
+        std::io::stdout().flush().ok();
+        let line = match lines.next_line().await? {
+            None => break,
+            Some(l) => l.trim().to_string(),
+        };
+        if line.is_empty() {
+            continue;
+        }
+        match line.as_str() {
+            "/exit" | "/quit" => break,
+            "/reset" => {
+                session.reset()?;
+                println!("session cleared");
+                continue;
+            }
+            "/help" => {
+                println!("/status    model, message count, token estimate");
+                println!("/reasoning toggle the thinking block (currently {})",
+                    if renderer.show_reasoning() { "on" } else { "off" });
+                println!("/pretty    toggle ANSI colour (currently {})",
+                    if renderer.color_enabled() { "on" } else { "off" });
+                println!("/reset     clear the session");
+                println!("/exit      quit");
+                continue;
+            }
+            "/reasoning" => {
+                let on = renderer.toggle_reasoning();
+                println!("reasoning display: {}", if on { "on" } else { "off" });
+                continue;
+            }
+            "/pretty" => {
+                let on = renderer.toggle_color();
+                println!("colour: {}", if on { "on" } else { "off" });
+                continue;
+            }
+            "/status" => {
+                println!(
+                    "model={} msgs={} est_tokens≈{}",
+                    cfg.model,
+                    session.messages.len(),
+                    session
+                        .messages
+                        .iter()
+                        .map(|m| session::estimate_tokens(&m.to_string()))
+                        .sum::<usize>()
+                );
+                continue;
+            }
+            _ => {}
+        }
+
+        let mut sink = |ev: agent::StreamEvent| {
+            print!("{}", renderer.text(ev));
+            std::io::stdout().flush().ok();
+        };
+
+        match agent::run_turn(&cfg, &mut session, &line, &mut sink).await {
+            Ok(()) => {
+                print!("{}", renderer.finalize());
+                std::io::stdout().flush().ok();
+            }
+            Err(e) => eprintln!("\n[error] {e:#}"),
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,215 @@
+use anyhow::{anyhow, Context, Result};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::process::Command;
+
+pub fn schemas() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "read_file",
+            "description": "Read a text file. Returns line-numbered content; offset (1-based) and limit optional.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer"},
+                "limit": {"type": "integer"}
+            }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file with the given content.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"}
+            }, "required": ["path", "content"]}
+        }},
+        {"type": "function", "function": {
+            "name": "edit_file",
+            "description": "Replace exact old_text with new_text in a file. Fails if old_text is absent.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+                "replace_all": {"type": "boolean"}
+            }, "required": ["path", "old_text", "new_text"]}
+        }},
+        {"type": "function", "function": {
+            "name": "exec",
+            "description": "Run a shell command in the workspace root. Returns combined stdout/stderr, truncated. timeout_s default 60.",
+            "parameters": {"type": "object", "properties": {
+                "command": {"type": "string"},
+                "timeout_s": {"type": "integer"}
+            }, "required": ["command"]}
+        }},
+        {"type": "function", "function": {
+            "name": "list_dir",
+            "description": "List a directory inside the workspace (default: workspace root).",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}
+            }}
+        }}
+    ])
+}
+
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
+    let p = PathBuf::from(rel);
+    let joined = if p.is_absolute() { p } else { root.join(p) };
+    let lex = normalize(&joined);
+    let lex_root = normalize(root);
+    if lex != lex_root && !lex.starts_with(&lex_root) {
+        return Err(anyhow!("path escapes the workspace: {}", rel));
+    }
+    Ok(lex)
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("missing string arg: {}", key))
+}
+
+pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
+    match name {
+        "read_file" => {
+            let path = resolve(root, arg_str(args, "path")?)?;
+            let content = std::fs::read_to_string(&path)
+                .with_context(|| format!("read {}", path.display()))?;
+            let offset = args
+                .get("offset")
+                .and_then(Value::as_i64)
+                .unwrap_or(1)
+                .max(1) as usize;
+            let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(400) as usize;
+            let mut out = String::new();
+            let mut chars = 0usize;
+            for (i, line) in content.split('\n').enumerate().skip(offset - 1).take(limit) {
+                let row = format!("{:5}| {}\n", i + 1, line);
+                chars += row.chars().count();
+                if chars > 16_000 {
+                    out.push_str("…[output truncated]\n");
+                    break;
+                }
+                out.push_str(&row);
+            }
+            Ok(out)
+        }
+        "write_file" => {
+            let path = resolve(root, arg_str(args, "path")?)?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, arg_str(args, "content")?)?;
+            Ok(format!("wrote {} ({} bytes)", path.display(), arg_str(args, "content")?.len()))
+        }
+        "edit_file" => {
+            let path = resolve(root, arg_str(args, "path")?)?;
+            let old = arg_str(args, "old_text")?;
+            let new = arg_str(args, "new_text")?;
+            let all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+            let content = std::fs::read_to_string(&path)
+                .with_context(|| format!("read {}", path.display()))?;
+            let count = content.matches(old).count();
+            if count == 0 {
+                return Err(anyhow!("old_text not found in {}", path.display()));
+            }
+            let updated = if all {
+                content.replace(old, new)
+            } else {
+                let idx = content.find(old).unwrap();
+                format!("{}{}{}", &content[..idx], new, &content[idx + old.len()..])
+            };
+            std::fs::write(&path, updated)?;
+            Ok(format!(
+                "replaced {} occurrence(s) in {}",
+                if all { count } else { 1 },
+                path.display()
+            ))
+        }
+        "exec" => {
+            let command = arg_str(args, "command")?;
+            let timeout = args
+                .get("timeout_s")
+                .and_then(Value::as_i64)
+                .unwrap_or(60)
+                .clamp(1, 600);
+            #[cfg(windows)]
+            let mut cmd = {
+                let mut c = Command::new("cmd.exe");
+                c.arg("/C").arg(command);
+                c
+            };
+            #[cfg(not(windows))]
+            let mut cmd = {
+                let mut c = Command::new("sh");
+                c.arg("-c").arg(command);
+                c
+            };
+            cmd.current_dir(root);
+            cmd.kill_on_drop(true);
+            let out = tokio::time::timeout(Duration::from_secs(timeout as u64), cmd.output())
+                .await
+                .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))?
+                .with_context(|| format!("spawn failed: {}", command))?;
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            if !err.trim().is_empty() {
+                text.push_str("\n[stderr]\n");
+                text.push_str(&err);
+            }
+            let code = out.status.code().unwrap_or(-1);
+            if code != 0 {
+                text.push_str(&format!("\n[exit code: {}]", code));
+            }
+            if text.trim().is_empty() {
+                text = "(no output)".into();
+            }
+            Ok(trunc_out(text, 12_000))
+        }
+        "list_dir" => {
+            let path = match args.get("path").and_then(Value::as_str) {
+                Some(p) => resolve(root, p)?,
+                None => root.to_path_buf(),
+            };
+            let mut entries: Vec<_> = std::fs::read_dir(&path)
+                .with_context(|| format!("list {}", path.display()))?
+                .filter_map(|e| e.ok())
+                .collect();
+            entries.sort_by_key(|e| e.file_name());
+            let mut out = String::new();
+            for e in entries.iter().take(200) {
+                let is_dir = e.path().is_dir();
+                let size = e.path().metadata().map(|m| m.len()).unwrap_or(0);
+                out.push_str(&format!(
+                    "{}{} ({})\n",
+                    if is_dir { "d " } else { "  " },
+                    e.file_name().to_string_lossy(),
+                    if is_dir { "dir".into() } else { format!("{} B", size) }
+                ));
+            }
+            Ok(if out.is_empty() { "(empty)".into() } else { out })
+        }
+        other => Err(anyhow!("unknown tool: {}", other)),
+    }
+}
+
+fn trunc_out(s: String, max: usize) -> String {
+    if s.chars().count() <= max {
+        s
+    } else {
+        let head: String = s.chars().take(max).collect();
+        head + "\n…[output truncated]"
+    }
+}

@@ -1,0 +1,435 @@
+use crate::config::Config;
+use crate::tools;
+use anyhow::{anyhow, Result};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// Token accounting, when the provider reports it.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Usage {
+    pub prompt_tokens: usize,
+    pub completion_tokens: usize,
+    pub reasoning_tokens: usize,
+}
+
+pub struct ChatResult {
+    pub text: String,
+    pub reasoning: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub finish: String,
+    pub usage: Usage,
+}
+
+/// One streamed slice, tagged by what the model produced it as.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LlmDelta {
+    Content(String),
+    Reasoning(String),
+}
+
+fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
+/// Providers disagree on the thinking key: DeepSeek streams `reasoning_content`,
+/// OpenRouter and o-series stream `reasoning`, some llama.cpp builds `reasoning_text`.
+fn reasoning_of(v: &Value) -> Option<&str> {
+    ["reasoning_content", "reasoning", "reasoning_text"]
+        .iter()
+        .find_map(|k| str_field(v, k))
+}
+
+/// `content` is a string on most providers, an array of parts on some.
+fn content_of(v: &Value) -> Option<String> {
+    match v.get("content") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Array(parts)) => {
+            let mut joined = String::new();
+            for p in parts {
+                if let Some(t) = p.as_str().or_else(|| str_field(p, "text")) {
+                    joined.push_str(t);
+                }
+            }
+            Some(joined)
+        }
+        _ => None,
+    }
+}
+
+fn usage_of(v: &Value) -> Usage {
+    let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let completion = n("completion_tokens");
+    // DeepSeek/vLLM report thinking tokens inside completion_tokens_details.
+    let reasoning = v
+        .get("completion_tokens_details")
+        .and_then(|d| d.get("reasoning_tokens"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    Usage {
+        prompt_tokens: n("prompt_tokens"),
+        completion_tokens: completion.max(reasoning),
+        reasoning_tokens: reasoning,
+    }
+}
+
+/// Incremental SSE reader. Buffers raw bytes so a UTF-8 character split across
+/// network chunks is decoded whole, and accumulates fragmented tool_calls by index.
+#[derive(Default)]
+pub struct SseParser {
+    buf: Vec<u8>,
+    text: String,
+    reasoning: String,
+    calls: Vec<ToolCall>,
+    finish: String,
+    usage: Usage,
+}
+
+impl SseParser {
+    /// Feed one transport chunk; returns the deltas decoded out of it.
+    pub fn feed(&mut self, chunk: &[u8]) -> Vec<LlmDelta> {
+        self.buf.extend_from_slice(chunk);
+        let mut deltas = Vec::new();
+        while let Some(pos) = memchr(b'\n', &self.buf) {
+            let line: Vec<u8> = self.buf[..pos].to_vec();
+            self.buf.drain(..=pos);
+            self.handle_line(&String::from_utf8_lossy(&line), &mut deltas);
+        }
+        deltas
+    }
+
+    /// Handle a trailing line that never got its newline (stream ended).
+    pub fn flush(&mut self) -> Vec<LlmDelta> {
+        if self.buf.is_empty() {
+            return Vec::new();
+        }
+        let line: Vec<u8> = std::mem::take(&mut self.buf);
+        let mut deltas = Vec::new();
+        self.handle_line(&String::from_utf8_lossy(&line), &mut deltas);
+        deltas
+    }
+
+    fn handle_line(&mut self, raw: &str, deltas: &mut Vec<LlmDelta>) {
+        let line = raw.trim_end();
+        let Some(payload) = line.strip_prefix("data:") else {
+            return; // event:/id:/retry:/comments and blank separators carry no payload
+        };
+        let payload = payload.trim();
+        if payload == "[DONE]" {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(payload) else {
+            return; // keep-going: a malformed frame must not kill the turn
+        };
+
+        if let Some(u) = v.get("usage").and_then(usage_of_opt) {
+            self.usage = u;
+        }
+        let choice = v.get("choices").and_then(|c| c.get(0));
+        if let Some(f) = choice.and_then(|c| str_field(c, "finish_reason")) {
+            self.finish = f.to_string();
+        }
+        // Non-streaming-ish providers put the whole message in the last frame.
+        if let Some(msg) = choice.and_then(|c| c.get("message")) {
+            if self.reasoning.is_empty() {
+                if let Some(r) = reasoning_of(msg) {
+                    self.reasoning.push_str(r);
+                    deltas.push(LlmDelta::Reasoning(r.to_string()));
+                }
+            }
+            if self.text.is_empty() {
+                if let Some(c) = content_of(msg) {
+                    if !c.is_empty() {
+                        self.text.push_str(&c);
+                        deltas.push(LlmDelta::Content(c));
+                    }
+                }
+            }
+        }
+        let Some(d) = choice.and_then(|c| c.get("delta")) else {
+            return;
+        };
+
+        if let Some(r) = reasoning_of(d) {
+            if !r.is_empty() {
+                self.reasoning.push_str(r);
+                deltas.push(LlmDelta::Reasoning(r.to_string()));
+            }
+        }
+        if let Some(c) = content_of(d) {
+            if !c.is_empty() {
+                self.text.push_str(&c);
+                deltas.push(LlmDelta::Content(c));
+            }
+        }
+        if let Some(arr) = d.get("tool_calls").and_then(Value::as_array) {
+            for tc in arr {
+                self.push_call(tc);
+            }
+        }
+    }
+
+    fn push_call(&mut self, tc: &Value) {
+        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        while self.calls.len() <= idx {
+            self.calls.push(ToolCall {
+                id: String::new(),
+                name: String::new(),
+                arguments: String::new(),
+            });
+        }
+        if let Some(id) = str_field(tc, "id") {
+            self.calls[idx].id.push_str(id);
+        }
+        let Some(f) = tc.get("function") else { return };
+        if let Some(n) = str_field(f, "name") {
+            self.calls[idx].name.push_str(n);
+        }
+        match f.get("arguments") {
+            Some(Value::String(a)) => self.calls[idx].arguments.push_str(a),
+            // Some local servers send the arguments as an object instead of a string.
+            Some(Value::Object(_)) | Some(Value::Array(_)) => {
+                self.calls[idx]
+                    .arguments
+                    .push_str(&f["arguments"].to_string());
+            }
+            _ => {}
+        }
+    }
+
+    pub fn into_result(mut self) -> ChatResult {
+        drop_nameless_calls(&mut self.calls);
+        ChatResult {
+            text: self.text,
+            reasoning: self.reasoning,
+            tool_calls: self.calls,
+            finish: self.finish,
+            usage: self.usage,
+        }
+    }
+}
+
+fn usage_of_opt(v: &Value) -> Option<Usage> {
+    if !v.is_object() {
+        return None;
+    }
+    let u = usage_of(v);
+    (u.prompt_tokens + u.completion_tokens > 0).then_some(u)
+}
+
+/// Drop frames that carried only an index placeholder (no name ever arrived).
+fn drop_nameless_calls(calls: &mut Vec<ToolCall>) {
+    calls.retain(|c| !c.name.is_empty());
+}
+
+fn trunc(s: String, max: usize) -> String {
+    if s.chars().count() <= max {
+        s
+    } else {
+        let head: String = s.chars().take(max).collect();
+        head + "\n…[truncated]"
+    }
+}
+
+fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
+    haystack.iter().position(|b| *b == needle)
+}
+
+/// OpenAI-compatible streaming chat with incremental tool_calls accumulation.
+/// `on_delta` receives content and reasoning slices separately.
+pub async fn chat_stream(
+    cfg: &Config,
+    system: &str,
+    history: &[Value],
+    on_delta: &mut dyn FnMut(&LlmDelta),
+) -> Result<ChatResult> {
+    if cfg.api_key.is_empty() {
+        return Err(anyhow!(
+            "API key is empty — set the env var named by harness.json api_key_env"
+        ));
+    }
+
+    let mut messages = vec![json!({ "role": "system", "content": system })];
+    messages.extend(history.iter().cloned());
+
+    let mut body = json!({
+        "model": cfg.model,
+        "messages": messages,
+        "tools": tools::schemas(),
+        "tool_choice": "auto",
+        "stream": true,
+    });
+    // Optional thinking knobs: only sent when configured, so strict servers stay happy.
+    if let Some(on) = cfg.enable_thinking {
+        body["enable_thinking"] = json!(on);
+    }
+    if let Some(effort) = &cfg.reasoning_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
+    if let Some(mode) = &cfg.reasoning_mode {
+        body["reasoning"] = json!(mode);
+    }
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}/chat/completions", cfg.base_url))
+        .bearer_auth(&cfg.api_key)
+        .json(&body)
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("HTTP {}: {}", status, trunc(text, 600)));
+    }
+
+    let mut parser = SseParser::default();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        for delta in parser.feed(&chunk) {
+            on_delta(&delta);
+        }
+    }
+    for delta in parser.flush() {
+        on_delta(&delta);
+    }
+
+    Ok(parser.into_result())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(v: Value) -> String {
+        format!("data: {}\n", v)
+    }
+
+    fn delta(content: &str, reasoning: Option<&str>) -> String {
+        frame(json!({
+            "choices": [{"delta": {"content": content, "reasoning_content": reasoning}}]
+        }))
+    }
+
+    #[test]
+    fn splits_content_from_reasoning() {
+        let mut p = SseParser::default();
+        p.feed(&delta("pri", Some("думал ")).into_bytes());
+        let d = p.feed(&delta("vet", Some("много")).into_bytes());
+        assert_eq!(
+            d,
+            vec![
+                LlmDelta::Reasoning("много".into()),
+                LlmDelta::Content("vet".into())
+            ]
+        );
+        let r = p.into_result();
+        assert_eq!(r.text, "privet");
+        assert_eq!(r.reasoning, "думал много");
+    }
+
+    #[test]
+    fn accepts_reasoning_variants() {
+        let mut p = SseParser::default();
+        p.feed(
+            &frame(json!({"choices": [{"delta": {"reasoning": "think"}}]}))
+                .into_bytes(),
+        );
+        p.feed(
+            &frame(json!({"choices": [{"delta": {"reasoning_text": " more"}}]}))
+                .into_bytes(),
+        );
+        // `reasoning` is read once per frame; the second key is a different provider.
+        assert_eq!(p.into_result().reasoning, "think more");
+    }
+
+    #[test]
+    fn accumulates_fragmented_tool_calls() {
+        let mut p = SseParser::default();
+        p.feed(
+            &frame(json!({"choices": [{"delta": {"tool_calls": [{
+                "index": 0,
+                "id": "call_1",
+                "function": {"name": "read", "arguments": "{\"pa"}
+            }]}}]}))
+                .into_bytes(),
+        );
+        p.feed(
+            &frame(json!({"choices": [{"delta": {"tool_calls": [{
+                "index": 0,
+                "function": {"arguments": "th\":\"a.rs\"}"}
+            }]}}]}))
+                .into_bytes(),
+        );
+        p.feed(
+            &frame(json!({"choices": [{"delta": {"tool_calls": [{
+                "index": 1,
+                "id": "call_2",
+                "function": {"name": "exec", "arguments": "{}"}
+            }]}}]}))
+                .into_bytes(),
+        );
+        let r = p.into_result();
+        assert_eq!(r.tool_calls.len(), 2);
+        assert_eq!(r.tool_calls[0].id, "call_1");
+        assert_eq!(r.tool_calls[0].arguments, "{\"path\":\"a.rs\"}");
+        assert_eq!(r.tool_calls[1].name, "exec");
+    }
+
+    #[test]
+    fn survives_crlf_split_multibyte_and_garbage() {
+        let mut p = SseParser::default();
+        let line = delta("пр", Some("x")).replace("\n", "\r\n");
+        let bytes = line.as_bytes();
+        // cut mid-multibyte character and feed in two chunks
+        let cut = bytes.len() - 2;
+        p.feed(&bytes[..cut]);
+        p.feed(&bytes[cut..]);
+        p.feed(b"not sse at all\n");
+        p.feed(b"data: {broken json\n");
+        let r = p.into_result();
+        assert_eq!(r.text, "пр");
+        assert_eq!(r.reasoning, "x");
+    }
+
+    #[test]
+    fn flushes_final_line_without_newline() {
+        let mut p = SseParser::default();
+        let without_nl = format!(
+            "data: {}",
+            json!({"choices": [{"delta": {"content": "tail"}, "finish_reason": "stop"}]})
+        );
+        p.feed(without_nl.as_bytes());
+        p.flush();
+        let r = p.into_result();
+        assert_eq!(r.text, "tail");
+        assert_eq!(r.finish, "stop");
+    }
+
+    #[test]
+    fn reads_usage_and_finish_message() {
+        let mut p = SseParser::default();
+        p.feed(
+            &frame(json!({"choices": [{"message": {"content": "hi", "reasoning_content": "r"}}]}))
+                .into_bytes(),
+        );
+        p.feed(
+            &frame(json!({"usage": {"prompt_tokens": 10, "completion_tokens": 4,
+                "completion_tokens_details": {"reasoning_tokens": 2}}}))
+                .into_bytes(),
+        );
+        let r = p.into_result();
+        assert_eq!(r.text, "hi");
+        assert_eq!(r.reasoning, "r");
+        assert_eq!(r.usage.prompt_tokens, 10);
+        assert_eq!(r.usage.reasoning_tokens, 2);
+    }
+}
