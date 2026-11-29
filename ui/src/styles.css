@@ -2,6 +2,8 @@
    ЧЁРНЫЕ панели с волосковой границей. Вся раскладка на вьюпорте: vw/vh + rem + ch,
    никаких фиксированных пиксельных колонок — 1366, 1920, 2K, 4K, ultrawide одинаково живые. */
 :root {
+  color-scheme: dark; /* нативные контролы (чекбоксы, select, скроллбары, autofill) в Windows/WebView2
+                         без этого рисуются белыми */
   --bg: #2a2a2e; /* fallback под native acrylic (в Tauri окно transparent) */
   --panel: rgba(0, 0, 0, 0.34);
   --panel-2: rgba(0, 0, 0, 0.42);
@@ -36,6 +38,111 @@
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+/* базовые тёмные контролы: без этого input/select в WebView2 — белые прямоугольники */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="email"],
+textarea {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: 0.4rem 0.6rem;
+  font: 0.85rem var(--mono);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-3);
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  opacity: 0.35;
+}
+
+/* чекбоксы: свой квадратик, а не белая галочка ОС */
+input[type="checkbox"]:not(.switch) {
+  appearance: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+  border: 1px solid var(--hair-2);
+  border-radius: 0.3rem;
+  background: rgba(0, 0, 0, 0.5);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+input[type="checkbox"]:not(.switch)::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 0.15rem;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 0.14s ease;
+}
+
+input[type="checkbox"]:not(.switch):checked::before {
+  transform: scale(1);
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  box-shadow: inset 0 0 0 100rem rgba(0, 0, 0, 0.5);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+select {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: 0.4rem 1.6rem 0.4rem 0.6rem;
+  font: 0.85rem var(--mono);
+  appearance: none;
+}
+
+select option {
+  background: #1b1b1f;
+  color: var(--text);
+}
+
+/* стрелка у select — позже, чтобы перебить background-shorthand у .field select */
+select {
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* иконки-кнопки (✕, ›, 🗑) вне шапки: без этого — нативные белые кнопки */
+.x {
+  border: 1px solid transparent;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0.3rem 0.4rem;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  flex: none;
+}
+
+.x:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--hair);
 }
 
 ::-webkit-scrollbar {
@@ -1468,7 +1575,7 @@ input.switch:checked::after {
 
 .lvl input,
 .lvl select {
-  background: rgba(0, 0, 0, 0.35);
+  background-color: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--hair);
   color: var(--text);
   font: inherit;
@@ -1590,7 +1697,7 @@ input[type="color"] {
 .field input[type="text"],
 .field input[type="number"],
 .field select {
-  background: rgba(0, 0, 0, 0.5);
+  background-color: rgba(0, 0, 0, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   color: var(--text);
