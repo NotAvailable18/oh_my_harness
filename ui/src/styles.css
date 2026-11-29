@@ -944,8 +944,8 @@ select:focus {
 
 /* настройки: фиксированный размер — секции не скачут, содержимое скроллится внутри */
 .modal.settings {
-  width: min(56rem, 94vw);
-  height: min(34rem, 86vh);
+  width: min(62rem, 94vw);
+  height: min(46rem, 92vh);
   max-height: none;
   display: grid;
   grid-template-columns: 12.5rem minmax(0, 1fr);
