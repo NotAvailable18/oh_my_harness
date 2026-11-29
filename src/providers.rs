@@ -59,8 +59,8 @@ pub struct UiPrefs {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
-            veil: 0.32,
-            panel: 0.34,
+            veil: 0.24,
+            panel: 0.28,
             bg: "#2a2a2e".into(),
         }
     }

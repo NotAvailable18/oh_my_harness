@@ -8,11 +8,18 @@ use std::path::{Path, PathBuf};
 
 pub const SESSIONS_DIR: &str = ".moh/sessions";
 
+fn default_icon() -> String {
+    "⧉".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workspace {
     pub id: String,
     pub name: String,
     pub path: PathBuf,
+    /// Glyph shown on the sidebar card (user picks it when adding the project).
+    #[serde(default = "default_icon")]
+    pub icon: String,
     pub added_at: DateTime<Utc>,
 }
 
@@ -67,7 +74,7 @@ pub fn workspace_id(path: &Path) -> String {
     format!("ws-{:08x}", (h & 0xffff_ffff) as u32)
 }
 
-pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>) -> Result<Workspace> {
+pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Option<String>) -> Result<Workspace> {
     let canonical = path
         .canonicalize()
         .with_context(|| format!("not a directory: {}", path.display()))?;
@@ -89,6 +96,7 @@ pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>) -> Result
         id,
         name,
         path: canonical,
+        icon: icon.unwrap_or_else(default_icon),
         added_at: Utc::now(),
     };
     items.push(ws.clone());
@@ -213,9 +221,9 @@ mod tests {
         let root = tmp("roundtrip");
         let target = tmp("target");
         std::fs::write(target.join("marker.txt"), "x").ok();
-        let ws = add_workspace(&root, target.clone(), Some("Тест".into())).unwrap();
+        let ws = add_workspace(&root, target.clone(), Some("Тест".into()), Some("▤".into())).unwrap();
         assert_eq!(ws.name, "Тест");
-        let again = add_workspace(&root, target.clone(), None).unwrap();
+        let again = add_workspace(&root, target.clone(), None, None).unwrap();
         assert_eq!(again.id, ws.id, "re-adding is a no-op");
         assert_eq!(load_workspaces(&root).unwrap().len(), 1);
         assert!(remove_workspace(&root, &ws.id).unwrap());
@@ -229,6 +237,7 @@ mod tests {
             id: "ws-1".into(),
             name: "x".into(),
             path: root.clone(),
+            icon: default_icon(),
             added_at: Utc::now(),
         };
         let s = create_session(&ws, None).unwrap();

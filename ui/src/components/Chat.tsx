@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Block, GuiSettings } from "../types";
+import type { Block, GuiSettings, Workspace } from "../types";
 import { fmtBytes, fmtMs, oneLine } from "../lib/format";
 
 interface Props {
@@ -10,10 +10,14 @@ interface Props {
   workspaceName: string | null;
   sessionTitle: string | null;
   panelOpen: boolean;
+  workspaces: Workspace[];
+  activeWorkspaceId: string | null;
   onSend: (text: string) => void;
   onOpenSettings: () => void;
   onTogglePanel: () => void;
   onReasoningMode: (mode: string | null) => void;
+  onToggleShowReasoning: () => void;
+  onPickWorkspace: (id: string | null) => void;
 }
 
 const HINTS = [
@@ -24,12 +28,25 @@ const HINTS = [
 
 export default function Chat(p: Props) {
   const [draft, setDraft] = useState("");
+  const [picker, setPicker] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [p.blocks]);
+
+  useEffect(() => {
+    if (!picker) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest?.(".pickwrap")) setPicker(false);
+    };
+    const t = setTimeout(() => document.addEventListener("click", close), 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("click", close);
+    };
+  }, [picker]);
 
   function send() {
     const text = draft.trim();
@@ -45,10 +62,42 @@ export default function Chat(p: Props) {
       <header className="head" data-tauri-drag-region>
         <h1>{p.sessionTitle ?? "Новый чат"}</h1>
         <div className="right">
-          <button className="pill" onClick={p.onOpenSettings}>
-            {p.workspaceName ?? "Без проекта"} ⌄
-          </button>
-          <button className={`pill ${p.settings?.show_reasoning ? "on" : ""}`} onClick={p.onOpenSettings}>
+          <div className="pickwrap">
+            <button className="pill" onClick={() => setPicker((v) => !v)}>
+              {p.workspaceName ?? "Без проекта"} ⌄
+            </button>
+            {picker && (
+              <div className="menu">
+                <button
+                  className={p.activeWorkspaceId === null ? "on" : ""}
+                  onClick={() => {
+                    setPicker(false);
+                    p.onPickWorkspace(null);
+                  }}
+                >
+                  Без проекта
+                </button>
+                {p.workspaces.map((w) => (
+                  <button
+                    key={w.id}
+                    className={w.id === p.activeWorkspaceId ? "on" : ""}
+                    onClick={() => {
+                      setPicker(false);
+                      p.onPickWorkspace(w.id);
+                    }}
+                  >
+                    <span className="gi">{w.icon ?? "⧉"}</span>
+                    {w.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
+            title="Показывать блок раздумий"
+            onClick={p.onToggleShowReasoning}
+          >
             раздумья
           </button>
           <button className={`pill ${p.panelOpen ? "on" : ""}`} onClick={p.onTogglePanel}>

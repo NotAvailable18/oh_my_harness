@@ -4,6 +4,8 @@ export interface Workspace {
   id: string;
   name: string;
   path: string;
+  /** глиф карточки проекта, по умолчанию ⧉ */
+  icon?: string;
   added_at: string;
 }
 

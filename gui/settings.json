@@ -1,0 +1,27 @@
+{
+  "providers": [
+    {
+      "id": "local",
+      "name": "Локальный (v1)",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "api_key": "local",
+      "api_key_env": null,
+      "models": [],
+      "selected_model": null,
+      "send_images": null
+    }
+  ],
+  "active_provider": "local",
+  "selected_model": null,
+  "context_budget_tokens": 16000,
+  "max_tool_rounds": 12,
+  "show_reasoning": true,
+  "pretty": true,
+  "reasoning_mode": "on",
+  "fake": false,
+  "ui": {
+    "veil": 0.05,
+    "panel": 0.3,
+    "bg": "#2a2a2e"
+  }
+}

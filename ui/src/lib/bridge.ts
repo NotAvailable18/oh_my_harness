@@ -5,8 +5,10 @@ import type { GuiSettings, MohEvent, ModelInfo, Provider, SessionMeta, Workspace
 export interface Backend {
   appRoot(): Promise<string>;
   listWorkspaces(): Promise<Workspace[]>;
-  addWorkspace(path: string, name?: string): Promise<Workspace>;
+  addWorkspace(path: string, name?: string, icon?: string): Promise<Workspace>;
   removeWorkspace(id: string): Promise<boolean>;
+  /** нативный пикер папок Windows; в mock — null */
+  pickFolder(): Promise<string | null>;
   listSessions(workspaceId: string): Promise<SessionMeta[]>;
   createSession(workspaceId: string, title?: string): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
@@ -34,8 +36,9 @@ async function tauriBridge(): Promise<Backend> {
   return {
     appRoot: () => invoke<string>("app_root"),
     listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
-    addWorkspace: (path, name) => invoke<Workspace>("add_workspace", { path, name }),
+    addWorkspace: (path, name, icon) => invoke<Workspace>("add_workspace", { path, name, icon }),
     removeWorkspace: (id) => invoke<boolean>("remove_workspace", { id }),
+    pickFolder: () => invoke<string | null>("pick_folder"),
     listSessions: (workspaceId) => invoke<SessionMeta[]>("list_sessions", { workspaceId }),
     createSession: (workspaceId, title) => invoke<SessionMeta>("create_session", { workspaceId, title }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -81,8 +84,8 @@ function fakeProvider(): Provider {
 export function mockBackend(): Backend {
   const listeners = new Set<(e: MohEvent) => void>();
   const ws: Workspace[] = [
-    { id: "ws-demo1", name: "oh_my_harness", path: "D:\\AI\\Documents\\oh_my_harness", added_at: "2026-11-29T05:20:00Z" },
-    { id: "ws-demo2", name: "pet-project", path: "D:\\AI\\pet-project", added_at: "2026-11-28T21:10:00Z" },
+    { id: "ws-demo1", name: "oh_my_harness", path: "D:\\AI\\Documents\\oh_my_harness", icon: "⧉", added_at: "2026-11-29T05:20:00Z" },
+    { id: "ws-demo2", name: "pet-project", path: "D:\\AI\\pet-project", icon: "✦", added_at: "2026-11-28T21:10:00Z" },
   ];
   const sessions: Record<string, SessionMeta[]> = {
     "ws-demo1": [
@@ -113,7 +116,7 @@ export function mockBackend(): Backend {
     pretty: true,
     reasoning_mode: "on",
     fake: true,
-    ui: { veil: 0.32, panel: 0.34, bg: "#2a2a2e" },
+    ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
   };
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));
@@ -121,17 +124,19 @@ export function mockBackend(): Backend {
   return {
     appRoot: async () => "D:\\AI\\Documents\\oh_my_harness",
     listWorkspaces: async () => ws,
-    addWorkspace: async (path, name) => {
+    addWorkspace: async (path, name, icon) => {
       const item: Workspace = {
         id: `ws-${Math.floor(Math.random() * 1e6).toString(16)}`,
         name: name ?? path.split(/[\\/]/).pop() ?? path,
         path,
+        icon: icon ?? "⧉",
         added_at: new Date().toISOString(),
       };
       ws.push(item);
       sessions[item.id] = [];
       return item;
     },
+    pickFolder: async () => null,
     removeWorkspace: async (id) => {
       const i = ws.findIndex((w) => w.id === id);
       if (i < 0) return false;

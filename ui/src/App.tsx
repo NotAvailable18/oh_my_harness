@@ -6,6 +6,7 @@ import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
 import Settings from "./components/Settings";
+import ProjectDialog from "./components/ProjectDialog";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -28,6 +29,7 @@ export default function App() {
   const [stats, setStats] = useState<TurnStats | null>(null);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showProject, setShowProject] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -212,13 +214,11 @@ export default function App() {
     setStats(null);
   }
 
-  async function addWorkspace() {
+  async function createdProject(ws: Workspace) {
+    setShowProject(false);
     if (!backend) return;
-    const path = window.prompt("Путь к воркспейсу", "D:\\AI\\Documents\\oh_my_harness");
-    if (!path) return;
-    const ws = await backend.addWorkspace(path);
     setWorkspaces(await backend.listWorkspaces());
-    selectWorkspace(ws.id);
+    await selectWorkspace(ws.id);
   }
 
   async function removeWs(id: string) {
@@ -248,7 +248,7 @@ export default function App() {
         activeSessionId={sessionId}
         model={settings?.selected_model ?? "—"}
         onSelect={selectWorkspace}
-        onAdd={addWorkspace}
+        onAdd={() => setShowProject(true)}
         onRemove={(id) => {
           if (window.confirm("Убрать проект из списка?")) removeWs(id);
         }}
@@ -258,7 +258,6 @@ export default function App() {
         onOpenSettings={() => setShowSettings(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
-        onToggle={() => setPanelOpen((v) => !v)}
         win={backend?.win ?? NOOP_WIN}
       />
       <Chat
@@ -269,10 +268,14 @@ export default function App() {
         workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
         sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
         panelOpen={panelOpen}
+        workspaces={workspaces}
+        activeWorkspaceId={wsId}
         onSend={send}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
+        onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
+        onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
       />
       <Inspector
         stats={stats}
@@ -291,6 +294,9 @@ export default function App() {
           onClose={() => setShowSettings(false)}
           onSaved={(s) => setSettings(s)}
         />
+      )}
+      {showProject && backend && (
+        <ProjectDialog backend={backend} onClose={() => setShowProject(false)} onCreated={createdProject} />
       )}
     </div>
   );

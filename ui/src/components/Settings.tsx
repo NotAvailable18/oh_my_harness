@@ -255,13 +255,13 @@ export default function Settings(p: Props) {
                 <div className="range">
                   <input
                     type="range"
-                    min={0.05}
-                    max={0.9}
-                    step={0.01}
-                    value={draft.ui.veil}
-                    onChange={(e) => patch((s) => (s.ui.veil = Number(e.target.value)))}
+                    min={10}
+                    max={95}
+                    step={1}
+                    value={Math.round((1 - draft.ui.veil) * 100)}
+                    onChange={(e) => patch((s) => (s.ui.veil = 1 - Number(e.target.value) / 100))}
                   />
-                  <b>{Math.round(draft.ui.veil * 100)}%</b>
+                  <b>{Math.round((1 - draft.ui.veil) * 100)}%</b>
                 </div>
               </div>
               <div className="field">
@@ -269,13 +269,13 @@ export default function Settings(p: Props) {
                 <div className="range">
                   <input
                     type="range"
-                    min={0.05}
-                    max={0.9}
-                    step={0.01}
-                    value={draft.ui.panel}
-                    onChange={(e) => patch((s) => (s.ui.panel = Number(e.target.value)))}
+                    min={10}
+                    max={95}
+                    step={1}
+                    value={Math.round((1 - draft.ui.panel) * 100)}
+                    onChange={(e) => patch((s) => (s.ui.panel = 1 - Number(e.target.value) / 100))}
                   />
-                  <b>{Math.round(draft.ui.panel * 100)}%</b>
+                  <b>{Math.round((1 - draft.ui.panel) * 100)}%</b>
                 </div>
               </div>
               <div className="field">

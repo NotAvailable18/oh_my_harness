@@ -28,7 +28,6 @@ interface Props {
   onOpenSettings: () => void;
   fake: boolean;
   tauri: boolean;
-  onToggle: () => void;
   win: { minimize(): Promise<void>; toggleMaximize(): Promise<void>; hideToTray(): Promise<void> };
 }
 
@@ -43,18 +42,14 @@ export default function Sidebar(p: Props) {
           <button className="g" title="Развернуть на весь экран" onClick={() => void p.win.toggleMaximize()} />
           <button className="y" title="Свернуть" onClick={() => void p.win.minimize()} />
         </span>
-        <span className="mark">◆</span>
         <span className="name">Moh</span>
-        <button className="collapse" title="Свернуть панель" onClick={p.onToggle}>
-          ⧈
-        </button>
       </div>
 
       {/* выбранный проект закреплён над списком */}
       {activeWs && (
         <div className="pinned">
           <div className="pinned-card">
-            <span className="glyph">⧉</span>
+            <span className="glyph">{activeWs.icon ?? "⧉"}</span>
             <span className="body">
               <span className="t">{activeWs.name}</span>
               <PathText path={activeWs.path} />
@@ -72,7 +67,7 @@ export default function Sidebar(p: Props) {
         {!activeWs &&
           p.workspaces.map((w) => (
             <button key={w.id} className="card" onClick={() => p.onSelect(w.id)}>
-              <span className="glyph">⧉</span>
+              <span className="glyph">{w.icon ?? "⧉"}</span>
               <span className="body">
                 <span className="t">{w.name}</span>
                 <PathText path={w.path} />

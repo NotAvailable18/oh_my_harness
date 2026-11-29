@@ -1,6 +1,6 @@
 import type { UiPrefs } from "../types";
 
-export const DEFAULT_UI: UiPrefs = { veil: 0.32, panel: 0.34, bg: "#2a2a2e" };
+export const DEFAULT_UI: UiPrefs = { veil: 0.24, panel: 0.28, bg: "#2a2a2e" };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
