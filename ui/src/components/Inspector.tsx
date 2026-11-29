@@ -1,5 +1,6 @@
-import type { Block, GuiSettings, TurnStats } from "../types";
-import { fmtMs, fmtRate, group, answerRate } from "../lib/format";
+import { useState } from "react";
+import type { Block, GuiSettings, SessionMeta, TurnStats, Workspace } from "../types";
+import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 
 interface Props {
   stats: TurnStats | null;
@@ -7,140 +8,178 @@ interface Props {
   liveRate: number;
   blocks: Block[];
   settings: GuiSettings | null;
+  workspace: Workspace | null;
+  session: SessionMeta | null;
 }
 
+type Tab = "session" | "metrics" | "tools";
+
 export default function Inspector(p: Props) {
+  const [tab, setTab] = useState<Tab>("session");
   const s = p.stats;
   const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
-  const shares = {
-    r: s ? s.reasoning_ms / total : 0,
-    a: s ? s.answer_ms / total : 0,
-    t: s ? s.tools_ms / total : 0,
-  };
-  const counts = countBlocks(p.blocks);
+  const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
 
   return (
-    <aside className="pane inspector">
-      <div className="section-label">Метрики хода</div>
+    <aside className="insp">
+      <div className="tabs">
+        <button className={`pill ${tab === "session" ? "on" : ""}`} onClick={() => setTab("session")}>
+          Сессия
+        </button>
+        <button className={`pill ${tab === "metrics" ? "on" : ""}`} onClick={() => setTab("metrics")}>
+          Метрики
+        </button>
+        <button className={`pill ${tab === "tools" ? "on" : ""}`} onClick={() => setTab("tools")}>
+          Инструменты
+        </button>
+      </div>
+
       <div className="body">
-        <div className="speed-live">
-          {p.running && <span className="live-dot" />}
-          <span className="big">{fmtRate(p.running ? p.liveRate : s ? answerRate(s) : 0)}</span>
-          <span style={{ color: "var(--text-2)", fontSize: 12 }}>
-            {p.running ? "в реальном времени" : "средняя скорость ответа"}
-          </span>
-        </div>
-
-        <div className="bars">
-          <div className="bar-row">
-            <span>раздумье</span>
-            <div className="bar">
-              <i className="r" style={{ width: `${Math.round(shares.r * 100)}%` }} />
+        {tab === "session" && (
+          <>
+            <div className="sec">
+              <h3>Контекст</h3>
+              <dl className="kv">
+                <dt>Бюджет</dt>
+                <dd>{p.settings ? `${group(p.settings.context_budget_tokens)} ток.` : "—"}</dd>
+                <dt>Сообщений</dt>
+                <dd>{p.session ? p.session.messages : 0}</dd>
+                <dt>Оценка окна</dt>
+                <dd>{p.session ? `≈${group(p.session.est_tokens)} ток.` : "—"}</dd>
+              </dl>
             </div>
-            <span>{s ? fmtMs(s.reasoning_ms) : "—"}</span>
-          </div>
-          <div className="bar-row">
-            <span>ответ</span>
-            <div className="bar">
-              <i className="a" style={{ width: `${Math.round(shares.a * 100)}%` }} />
+            <div className="sec">
+              <h3>Агент</h3>
+              <dl className="kv">
+                <dt>Провайдер</dt>
+                <dd>{provider?.name ?? "—"}</dd>
+                <dt>Модель</dt>
+                <dd>{p.settings?.selected_model ?? provider?.selected_model ?? "—"}</dd>
+                <dt>Раздумья</dt>
+                <dd>{p.settings?.reasoning_mode ?? "auto"}</dd>
+                <dt>Раунды</dt>
+                <dd>до {p.settings?.max_tool_rounds ?? 12}</dd>
+                <dt>Поток</dt>
+                <dd>{p.settings?.fake ? "fake (без сети)" : "live SSE"}</dd>
+              </dl>
             </div>
-            <span>{s ? fmtMs(s.answer_ms) : "—"}</span>
-          </div>
-          <div className="bar-row">
-            <span>тулы</span>
-            <div className="bar">
-              <i className="t" style={{ width: `${Math.round(shares.t * 100)}%` }} />
+            <div className="sec">
+              <h3>Окружение</h3>
+              <dl className="kv">
+                <dt>Проект</dt>
+                <dd>{p.workspace?.path ?? "—"}</dd>
+                <dt>Сессия</dt>
+                <dd>{p.session?.path ?? "—"}</dd>
+                <dt>Обновлена</dt>
+                <dd>{p.session ? new Date(p.session.updated_at).toLocaleString("ru-RU") : "—"}</dd>
+              </dl>
             </div>
-            <span>{s ? fmtMs(s.tools_ms) : "—"}</span>
-          </div>
-        </div>
-
-        <div className="stat-grid">
-          <div className="stat">
-            <div className="k">всего</div>
-            <div className="v">{s ? fmtMs(s.total_ms) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">первый символ</div>
-            <div className="v">{s ? fmtMs(s.ttft_ms) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">токены в</div>
-            <div className="v">{s ? group(s.prompt_tokens) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">токены из</div>
-            <div className="v">{s ? group(s.completion_tokens) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">раздумье, ток.</div>
-            <div className="v">{s ? group(s.reasoning_tokens) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">тулов</div>
-            <div className="v">
-              {s ? `${s.tool_calls}${s.tool_errors ? ` · ${s.tool_errors} ошиб.` : ""}` : "—"}
-            </div>
-          </div>
-        </div>
-
-        <div className="section-label" style={{ padding: "0" }}>
-          Скорость провайдера
-        </div>
-        <div className="stat-grid">
-          <div className="stat">
-            <div className="k">генерация</div>
-            <div className="v">{s ? fmtRate(s.provider_tok_per_sec) : "—"}</div>
-          </div>
-          <div className="stat">
-            <div className="k">промпт</div>
-            <div className="v">{s ? fmtRate(s.provider_prompt_tok_per_sec) : "—"}</div>
-          </div>
-        </div>
-
-        <div className="section-label" style={{ padding: "0" }}>
-          Таймлайн
-        </div>
-        <div className="stat-grid">
-          <div className="stat">
-            <div className="k">раундов</div>
-            <div className="v">{counts.rounds}</div>
-          </div>
-          <div className="stat">
-            <div className="k">раздумий</div>
-            <div className="v">{counts.reasoning}</div>
-          </div>
-          <div className="stat">
-            <div className="k">вызовов</div>
-            <div className="v">{counts.tools}</div>
-          </div>
-          <div className="stat">
-            <div className="k">ответов</div>
-            <div className="v">{counts.answers}</div>
-          </div>
-        </div>
-
-        {p.settings && (
-          <div className="section-label" style={{ padding: "0" }}>
-            Контекст
-          </div>
+          </>
         )}
-        {p.settings && (
-          <div className="stat">
-            <div className="k">бюджет окна</div>
-            <div className="v">{group(p.settings.context_budget_tokens)} ток.</div>
+
+        {tab === "metrics" && (
+          <>
+            <div className="sec">
+              <div className="speed">
+                <span className="big">{fmtRate(p.running ? p.liveRate : s ? answerRate(s) : 0)}</span>
+                <span className="cap">{p.running ? "в реальном времени" : "средняя скорость ответа"}</span>
+              </div>
+              <div className="bars" style={{ marginTop: 10 }}>
+                <div className="brow">
+                  <span>раздумье</span>
+                  <div className="bar">
+                    <i style={{ width: `${Math.round(((s?.reasoning_ms ?? 0) / total) * 100)}%` }} />
+                  </div>
+                  <span>{s ? fmtMs(s.reasoning_ms) : "—"}</span>
+                </div>
+                <div className="brow">
+                  <span>ответ</span>
+                  <div className="bar bar-a">
+                    <i className="a" style={{ width: `${Math.round(((s?.answer_ms ?? 0) / total) * 100)}%` }} />
+                  </div>
+                  <span>{s ? fmtMs(s.answer_ms) : "—"}</span>
+                </div>
+                <div className="brow">
+                  <span>тулы</span>
+                  <div className="bar">
+                    <i style={{ width: `${Math.round(((s?.tools_ms ?? 0) / total) * 100)}%` }} />
+                  </div>
+                  <span>{s ? fmtMs(s.tools_ms) : "—"}</span>
+                </div>
+              </div>
+            </div>
+            <div className="sec">
+              <h3>Ход</h3>
+              <div className="mini">
+                <div>
+                  <span className="k">всего</span>
+                  <b>{s ? fmtMs(s.total_ms) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">первый символ</span>
+                  <b>{s ? fmtMs(s.ttft_ms) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">токены в</span>
+                  <b>{s ? group(s.prompt_tokens) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">токены из</span>
+                  <b>{s ? group(s.completion_tokens) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">раздумье, ток.</span>
+                  <b>{s ? group(s.reasoning_tokens) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">тулов</span>
+                  <b>{s ? `${s.tool_calls}${s.tool_errors ? ` · ${s.tool_errors} ошиб.` : ""}` : "—"}</b>
+                </div>
+              </div>
+            </div>
+            <div className="sec">
+              <h3>Скорость провайдера</h3>
+              <div className="mini">
+                <div>
+                  <span className="k">генерация</span>
+                  <b>{s ? fmtRate(s.provider_tok_per_sec) : "—"}</b>
+                </div>
+                <div>
+                  <span className="k">промпт</span>
+                  <b>{s ? fmtRate(s.provider_prompt_tok_per_sec) : "—"}</b>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === "tools" && (
+          <div className="sec">
+            <h3>Вызовы</h3>
+            {p.blocks.filter((b) => b.kind === "tool").length === 0 && (
+              <div className="empty">в этой сессии вызовов ещё не было</div>
+            )}
+            <dl className="kv">
+              {p.blocks
+                .filter((b) => b.kind === "tool")
+                .map((b, i) => {
+                  const done = Boolean(b.meta?.done);
+                  const ok = b.meta?.ok as boolean | undefined;
+                  return (
+                    <div key={i} style={{ display: "contents" }}>
+                      <dt>{done ? (ok ? "✓" : "✗") : "…"}</dt>
+                      <dd>
+                        {(b.meta?.name as string) ?? "tool"} ·{" "}
+                        {done ? fmtMs((b.meta?.ms as number) ?? 0) : "выполняется"} ·{" "}
+                        {done ? fmtBytes(((b.meta?.output as string) ?? "").length) : "—"}
+                      </dd>
+                    </div>
+                  );
+                })}
+            </dl>
           </div>
         )}
       </div>
     </aside>
   );
-}
-
-function countBlocks(blocks: Block[]) {
-  return {
-    rounds: blocks.filter((b) => b.kind === "round").length,
-    reasoning: blocks.filter((b) => b.kind === "reasoning").length,
-    tools: blocks.filter((b) => b.kind === "tool").length,
-    answers: blocks.filter((b) => b.kind === "answer").length,
-  };
 }

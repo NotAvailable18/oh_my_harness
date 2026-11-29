@@ -65,17 +65,17 @@ export default function Settings(p: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={p.onClose}>
+    <div className="backdrop" onClick={p.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>Настройки</h2>
         <div className="tabs">
-          <button className={`chip ${tab === "providers" ? "on" : ""}`} onClick={() => setTab("providers")}>
+          <button className={`pill ${tab === "providers" ? "on" : ""}`} onClick={() => setTab("providers")}>
             Провайдеры
           </button>
-          <button className={`chip ${tab === "tokens" ? "on" : ""}`} onClick={() => setTab("tokens")}>
+          <button className={`pill ${tab === "tokens" ? "on" : ""}`} onClick={() => setTab("tokens")}>
             Токены
           </button>
-          <button className={`chip ${tab === "ui" ? "on" : ""}`} onClick={() => setTab("ui")}>
+          <button className={`pill ${tab === "ui" ? "on" : ""}`} onClick={() => setTab("ui")}>
             Интерфейс
           </button>
         </div>
@@ -156,7 +156,7 @@ export default function Settings(p: Props) {
               </button>
             </div>
 
-            <div className="section-label" style={{ padding: "0 0 6px" }}>
+            <div className="side-label" style={{ padding: "8px 0 4px" }}>
               Модели ({active.models.length})
             </div>
             {active.models.length === 0 && (
@@ -220,9 +220,14 @@ export default function Settings(p: Props) {
                 onChange={(e) => patch((s) => (s.max_tool_rounds = Number(e.target.value) || 12))}
               />
             </div>
-            <div className="stat" style={{ marginTop: 10 }}>
-              <div className="k">окно истории</div>
-              <div className="v">{group(draft.context_budget_tokens)} ток. ≈ {Math.round(draft.context_budget_tokens * 3 / 1000)}k симв.</div>
+            <div className="sec" style={{ marginTop: 10 }}>
+              <div className="mini">
+                <div>
+                  <span className="k">окно истории</span>
+                  <b>{group(draft.context_budget_tokens)} ток.</b>
+                  <span className="k">≈ {Math.round((draft.context_budget_tokens * 3) / 1000)}k симв.</span>
+                </div>
+              </div>
             </div>
           </>
         )}
@@ -244,7 +249,7 @@ export default function Settings(p: Props) {
           </>
         )}
 
-        {message && <div className="notice" style={{ marginTop: 10 }}>⚠ {message}</div>}
+        {message && <div className="warn-note" style={{ marginTop: 10 }}>⚠ {message}</div>}
 
         <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
           <button className="btn primary" disabled={busy} onClick={save}>
@@ -261,7 +266,7 @@ export default function Settings(p: Props) {
 
 function ModelRow({ model, selected, onPick }: { model: ModelInfo; selected: boolean; onPick: () => void }) {
   return (
-    <div className="model-row" onClick={onPick} role="button" tabIndex={0}>
+    <div className="mrow" onClick={onPick} role="button" tabIndex={0}>
       <input type="radio" checked={selected} readOnly />
       <span style={{ flex: 1 }}>{model.id}</span>
       {model.context && <span>контекст {group(model.context)}</span>}

@@ -20,6 +20,7 @@ export default function App() {
   const [stats, setStats] = useState<TurnStats | null>(null);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // live streaming counters for the inspector
@@ -209,6 +210,13 @@ export default function App() {
     }
   }
 
+  async function patchSettings(mut: (s: GuiSettings) => GuiSettings) {
+    if (!backend || !settings) return;
+    const next = mut(structuredClone(settings));
+    setSettings(next);
+    await backend.saveSettings(next);
+  }
+
   return (
     <div className="app">
       <Sidebar
@@ -216,24 +224,43 @@ export default function App() {
         activeId={wsId}
         sessions={sessions}
         activeSessionId={sessionId}
+        model={settings?.selected_model ?? "—"}
         onSelect={selectWorkspace}
         onAdd={addWorkspace}
-        onRemove={removeWs}
+        onRemove={(id) => {
+          if (window.confirm("Убрать проект из списка?")) removeWs(id);
+        }}
         onSelectSession={selectSession}
         onNewSession={newSession}
+        onOpenSettings={() => setShowSettings(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
+        onToggle={() => setPanelOpen((v) => !v)}
       />
       <Chat
         blocks={blocks}
         running={running}
         settings={settings}
         error={error}
+        workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
+        sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
+        panelOpen={panelOpen}
         onSend={send}
         onOpenSettings={() => setShowSettings(true)}
-        sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
+        onTogglePanel={() => setPanelOpen((v) => !v)}
+        onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
       />
-      <Inspector stats={stats} running={running} liveRate={liveRate} blocks={blocks} settings={settings} />
+      {panelOpen && (
+        <Inspector
+          stats={stats}
+          running={running}
+          liveRate={liveRate}
+          blocks={blocks}
+          settings={settings}
+          workspace={workspaces.find((w) => w.id === wsId) ?? null}
+          session={sessions.find((s) => s.id === sessionId) ?? null}
+        />
+      )}
       {showSettings && settings && backend && (
         <Settings
           settings={settings}

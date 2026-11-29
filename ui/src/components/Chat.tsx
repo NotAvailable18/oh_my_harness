@@ -7,10 +7,20 @@ interface Props {
   running: boolean;
   settings: GuiSettings | null;
   error: string | null;
+  workspaceName: string | null;
+  sessionTitle: string | null;
+  panelOpen: boolean;
   onSend: (text: string) => void;
   onOpenSettings: () => void;
-  sessionTitle: string | null;
+  onTogglePanel: () => void;
+  onReasoningMode: (mode: string | null) => void;
 }
+
+const HINTS = [
+  "Объясни разницу между mutex и rwlock в Rust",
+  "Напиши обработчик ошибок для async fn",
+  "Найди в README места, где нужна проверка",
+];
 
 export default function Chat(p: Props) {
   const [draft, setDraft] = useState("");
@@ -28,82 +38,106 @@ export default function Chat(p: Props) {
     p.onSend(text);
   }
 
+  const mode = p.settings?.reasoning_mode ?? "auto";
+
   return (
-    <section className="pane chat">
-      <header className="chat-head">
-        <strong>{p.sessionTitle ?? "Новая сессия"}</strong>
-        <span className="chip">{p.settings?.model_label ?? modelLabel(p.settings)}</span>
-        <span className={`chip ${p.settings?.show_reasoning ? "on" : ""}`}>раздумья</span>
-        <div className="spacer" />
-        <button className="btn" onClick={p.onOpenSettings}>
-          ⚙ Настройки
-        </button>
+    <section className="main">
+      <header className="head">
+        <h1>{p.sessionTitle ?? "Новый чат"}</h1>
+        <div className="right">
+          <button className="pill" onClick={p.onOpenSettings}>
+            {p.workspaceName ?? "Без проекта"} ⌄
+          </button>
+          <button className={`pill ${p.settings?.show_reasoning ? "on" : ""}`} onClick={p.onOpenSettings}>
+            раздумья
+          </button>
+          <button className={`pill ${p.panelOpen ? "on" : ""}`} onClick={p.onTogglePanel}>
+            ⧈ панель
+          </button>
+        </div>
       </header>
 
-      <div className="messages" ref={scroller}>
-        {p.blocks.length === 0 && (
-          <div className="empty">
-            О чём поговорим? Сессия начнётся с первого сообщения — раздумья, вызовы инструментов и
-            ответы появятся здесь таймлайном.
+      {p.blocks.length === 0 ? (
+        <div className="blank">
+          <h2>О чём поговорим?</h2>
+          <p>Открытый чат с проектом. Выбери проект в списке слева, чтобы агент видел код.</p>
+          <div className="hints">
+            {HINTS.map((h) => (
+              <button key={h} className="hint" onClick={() => setDraft(h)}>
+                {h}
+              </button>
+            ))}
           </div>
-        )}
-        {p.blocks.map((b) => (
-          <BlockView key={b.id} block={b} running={p.running} />
-        ))}
-        {p.error && <div className="notice">⚠ {p.error}</div>}
-      </div>
+        </div>
+      ) : (
+        <div className="tl" ref={scroller}>
+          {p.blocks.map((b) => (
+            <BlockView key={b.id} block={b} running={p.running} showReasoning={p.settings?.show_reasoning ?? true} />
+          ))}
+          {p.error && <div className="warn-note">⚠ {p.error}</div>}
+        </div>
+      )}
 
       <footer className="composer">
-        <textarea
-          value={draft}
-          placeholder="Сообщение агенту… (Enter — отправить, Shift+Enter — перенос)"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <button className="send" onClick={send} disabled={p.running || !draft.trim()}>
-          {p.running ? "…" : "➤"}
-        </button>
+        <div className="pill-box">
+          <textarea
+            value={draft}
+            placeholder="Написать сообщение… — Enter"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <div className="seg" role="group" aria-label="режим раздумий">
+            {(["off", "auto", "on"] as const).map((m) => (
+              <button key={m} className={mode === m ? "on" : ""} onClick={() => p.onReasoningMode(m === "auto" ? null : m)}>
+                {m === "off" ? "без мыслей" : m === "auto" ? "авто" : "раздумья"}
+              </button>
+            ))}
+          </div>
+          <button className="pill" onClick={p.onOpenSettings}>
+            {modelLabel(p.settings)} ⌄
+          </button>
+          <button className="send" onClick={send} disabled={p.running || !draft.trim()}>
+            ↑
+          </button>
+        </div>
       </footer>
     </section>
   );
 }
 
 function modelLabel(s: GuiSettings | null): string {
-  if (!s) return "модель не выбрана";
-  const p = s.providers.find((x) => x.id === s.active_provider);
-  return s.selected_model ?? p?.selected_model ?? p?.models[0]?.id ?? "модель не выбрана";
+  if (!s) return "модель";
+  const id = s.selected_model ?? s.providers.find((x) => x.id === s.active_provider)?.selected_model;
+  if (!id) return "модель";
+  return id.length > 18 ? `${id.slice(0, 16)}…` : id;
 }
 
-function BlockView({ block, running }: { block: Block; running: boolean }) {
+function BlockView({ block, running, showReasoning }: { block: Block; running: boolean; showReasoning: boolean }) {
   if (block.kind === "round") {
-    return <div className="notice" style={{ opacity: 0.6 }}>── раунд {(block.meta?.round as number) ?? "?"} ──</div>;
+    return <div className="round-tag">раунд {(block.meta?.round as number) ?? "?"}</div>;
   }
   if (block.kind === "user") {
-    return (
-      <div className="msg user">
-        <div className="who">вы</div>
-        <pre>{block.text}</pre>
-      </div>
-    );
+    return <div className="msg-user">{block.text}</div>;
   }
   if (block.kind === "notice") {
-    return <div className="notice">⚠ {block.text}</div>;
+    return <div className="warn-note">⚠ {block.text}</div>;
   }
   if (block.kind === "reasoning") {
     const closed = Boolean(block.meta?.closed);
     const chars = (block.meta?.chars as number) ?? (block.text?.length ?? 0);
     const ms = block.meta?.ms as number | undefined;
+    if (!showReasoning && closed) return null;
     return (
-      <details className="msg reasoning" open={!closed || running}>
+      <details className="turn think" open={!closed || running}>
         <summary>
-          раздумье · {chars} симв.{ms ? ` · ≈${fmtMs(ms)}` : ""}
+          Думал… {chars} симв.{ms ? ` · ${fmtMs(ms)}` : ""}
         </summary>
-        <div className="body">{block.text}</div>
+        <div className="txt">{block.text}</div>
       </details>
     );
   }
@@ -115,24 +149,17 @@ function BlockView({ block, running }: { block: Block; running: boolean }) {
     const ms = block.meta?.ms as number | undefined;
     const output = (block.meta?.output as string) ?? "";
     return (
-      <div className="msg tool">
-        <div className="head">
-          <span className={`badge ${done ? (ok ? "ok" : "err") : ""}`}>
-            {done ? (ok ? "✓" : "✗") : "…"}
-          </span>
-          <strong>{name}</strong>
-          {done && ms !== undefined && <span style={{ color: "var(--text-2)" }}>{fmtMs(ms)}</span>}
-          {done && output && <span style={{ color: "var(--text-2)" }}>{fmtBytes(output.length)}</span>}
+      <div className="tcard">
+        <div className="r">
+          <span className={`chip ${done ? (ok ? "ok" : "err") : ""}`}>{done ? (ok ? "✓" : "✗") : "…"}</span>
+          <b style={{ fontFamily: "var(--mono)" }}>{name}</b>
+          {done && ms !== undefined && <span style={{ color: "var(--text-3)" }}>{fmtMs(ms)}</span>}
+          {done && output && <span style={{ color: "var(--text-3)" }}>{fmtBytes(output.length)}</span>}
         </div>
-        {args && <div className="args">{oneLine(args)}</div>}
+        {args && <div style={{ color: "var(--text-3)", font: "11px var(--mono)" }}>{oneLine(args)}</div>}
         {output && <pre>{output.slice(0, 1200)}</pre>}
       </div>
     );
   }
-  return (
-    <div className="msg">
-      <div className="who">агент</div>
-      <pre>{block.text}</pre>
-    </div>
-  );
+  return <div className="turn answer">{block.text}</div>;
 }

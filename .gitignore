@@ -7,3 +7,5 @@ session.jsonl
 harness.local.json
 # vendored reference clones (each has its own git repo)
 refs/
+
+src-tauri/gen/
