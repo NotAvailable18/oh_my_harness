@@ -7,6 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReasoningLevel {
@@ -277,14 +278,19 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
 
 /// Fetch the model list from a provider. No cache: the caller stores it back.
 pub async fn fetch_models(p: &Provider) -> Result<Vec<ModelInfo>> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(20))
+        .build()?;
     let url = format!("{}/models", p.base_url.trim_end_matches('/'));
     let mut req = client.get(&url);
     let key = p.key();
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
-    let resp = req.send().await.with_context(|| format!("GET {url}"))?;
+    let resp = req.send().await.with_context(|| {
+        format!("GET {url}: сервер не ответил — проверь IP устройства и что сервер слушает 0.0.0.0")
+    })?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();

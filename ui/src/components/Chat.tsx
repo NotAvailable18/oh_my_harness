@@ -19,6 +19,8 @@ interface Props {
   /** профиль меняется только до первого сообщения чата */
   profileLocked: boolean;
   onSend: (text: string, attachments: Attachment[]) => void;
+  /** остановка текущего хода (локально: ядро может ещё дописывать) */
+  onAbort: () => void;
   onOpenSettings: () => void;
   onTogglePanel: () => void;
   onReasoningMode: (mode: string | null) => void;
@@ -102,7 +104,14 @@ export default function Chat(p: Props) {
   function sendNow(extra: Attachment[] = []) {
     const list = [...attachments, ...extra];
     const text = draft.trim();
-    if (p.running || (!text && list.length === 0)) return;
+    if (p.running) {
+      setNote("агент ещё отвечает — дождись ответа или нажми ⏹");
+      return;
+    }
+    if (!text && list.length === 0) {
+      setNote("сообщение пустое");
+      return;
+    }
     const g = acceptedBy(model, list);
     if (!g.ok) {
       setNote(g.why ?? "модель не принимает эти вложения");
@@ -372,14 +381,20 @@ export default function Chat(p: Props) {
             >
               {recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
             </button>
-            <button
-              className="send"
-              onClick={send}
-              disabled={p.running || (!draft.trim() && attachments.length === 0) || !gate.ok}
-              title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
-            >
-              ↑
-            </button>
+            {p.running ? (
+              <button className="send stop" onClick={p.onAbort} title="остановить ход (локально)">
+                ⏹
+              </button>
+            ) : (
+              <button
+                className="send"
+                onClick={send}
+                disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
+                title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
+              >
+                ↑
+              </button>
+            )}
           </div>
           <input
             ref={fileInput}

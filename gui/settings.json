@@ -52,8 +52,8 @@
           "display": null,
           "context": null,
           "max_output": null,
-          "images": null,
-          "audio": null,
+          "images": true,
+          "audio": true,
           "reasoning_enabled": true,
           "reasoning_levels": [
             {
@@ -62,15 +62,7 @@
             },
             {
               "level": "low",
-              "api_value": "low"
-            },
-            {
-              "level": "medium",
-              "api_value": "medium"
-            },
-            {
-              "level": "high",
-              "api_value": "high"
+              "api_value": "on"
             }
           ]
         }
@@ -87,7 +79,7 @@
   "max_tool_rounds": 12,
   "show_reasoning": true,
   "pretty": true,
-  "reasoning_mode": "on",
+  "reasoning_mode": "off",
   "fake": false,
   "ui": {
     "veil": 0.05,

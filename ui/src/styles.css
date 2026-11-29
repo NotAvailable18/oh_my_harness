@@ -837,6 +837,10 @@ select:focus {
   cursor: default;
 }
 
+.send.stop {
+  background: #ef4444;
+}
+
 /* ─── правая панель ───────────────────────────────────────── */
 .insp {
   display: flex;

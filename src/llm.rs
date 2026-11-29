@@ -4,7 +4,7 @@ use crate::tools;
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -341,7 +341,10 @@ async fn http_stream(
         body["reasoning"] = json!(mode);
     }
 
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        // спящий телефон или умерший сервер не должен вешать ход навсегда
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
     let resp = client
         .post(format!("{}/chat/completions", cfg.base_url))
         .bearer_auth(&cfg.api_key)

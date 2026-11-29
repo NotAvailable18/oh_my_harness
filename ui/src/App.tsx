@@ -191,8 +191,24 @@ export default function App() {
     }
   }
 
+  /** локальная остановка: разблокирует композер, ядро может ещё дописывать ход */
+  function stop() {
+    if (!running) return;
+    setRunning(false);
+    setError("ход остановлен локально — ядро может ещё дописывать ответ в сессию");
+  }
+
   async function send(text: string, attachments: Attachment[] = []) {
-    if (!backend || !wsId || !sessionId || (!text.trim() && attachments.length === 0) || running) return;
+    if (!backend) {
+      setError("нет соединения с ядром — перезапусти npm run tauri dev");
+      return;
+    }
+    if (!wsId || !sessionId) {
+      setError("не выбраны проект или сессия");
+      return;
+    }
+    if (!text.trim() && attachments.length === 0) return;
+    if (running) return;
     setBlocks((b) => [
       ...b,
       {
@@ -304,6 +320,7 @@ export default function App() {
         workspaces={workspaces}
         activeWorkspaceId={wsId}
         onSend={send}
+        onAbort={stop}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
