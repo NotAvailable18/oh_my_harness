@@ -11,3 +11,6 @@ harness.local.json
 refs/
 
 src-tauri/gen/
+
+# сессии чата и медиа — не в репозитории
+.moh/
