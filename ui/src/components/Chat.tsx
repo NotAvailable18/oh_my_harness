@@ -42,7 +42,7 @@ export default function Chat(p: Props) {
 
   return (
     <section className="main">
-      <header className="head">
+      <header className="head" data-tauri-drag-region>
         <h1>{p.sessionTitle ?? "Новый чат"}</h1>
         <div className="right">
           <button className="pill" onClick={p.onOpenSettings}>

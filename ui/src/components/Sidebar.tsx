@@ -29,6 +29,7 @@ interface Props {
   fake: boolean;
   tauri: boolean;
   onToggle: () => void;
+  win: { minimize(): Promise<void>; toggleMaximize(): Promise<void>; hideToTray(): Promise<void> };
 }
 
 export default function Sidebar(p: Props) {
@@ -36,11 +37,11 @@ export default function Sidebar(p: Props) {
 
   return (
     <aside className="side">
-      <div className="brand">
+      <div className="brand" data-tauri-drag-region>
         <span className="lights">
-          <i className="r" />
-          <i className="y" />
-          <i className="g" />
+          <button className="r" title="Закрыть в трей" onClick={() => void p.win.hideToTray()} />
+          <button className="y" title="Свернуть" onClick={() => void p.win.minimize()} />
+          <button className="g" title="Развернуть / свернуть" onClick={() => void p.win.toggleMaximize()} />
         </span>
         <span className="mark">◆</span>
         <span className="name">Moh</span>

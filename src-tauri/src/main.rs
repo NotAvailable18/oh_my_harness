@@ -8,7 +8,9 @@ use harness::session::Session;
 use harness::workspaces::{self, SessionMeta, Workspace, SESSIONS_DIR};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{Emitter, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager, State, WindowEvent};
 
 struct AppState {
     root: PathBuf,
@@ -24,6 +26,33 @@ fn find_ws(state: &AppState, id: &str) -> Result<Workspace, String> {
         .into_iter()
         .find(|w| w.id == id)
         .ok_or_else(|| format!("workspace not found: {id}"))
+}
+
+fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    app.get_webview_window("main")
+        .ok_or_else(|| "no window named `main`".to_string())
+}
+
+/// Кнопки-«светофор» в шапке UI: свернуть / развернуть / убрать в трей.
+#[tauri::command]
+fn win_minimize(app: tauri::AppHandle) -> Result<(), String> {
+    main_window(&app)?.minimize().map_err(err)
+}
+
+#[tauri::command]
+fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
+    let w = main_window(&app)?;
+    if w.is_maximized().unwrap_or(false) {
+        w.unmaximize()
+    } else {
+        w.maximize()
+    }
+    .map_err(err)
+}
+
+#[tauri::command]
+fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
+    main_window(&app)?.hide().map_err(err)
 }
 
 #[tauri::command]
@@ -147,6 +176,43 @@ fn main() {
     );
     tauri::Builder::default()
         .manage(AppState { root })
+        // закрытие окна = спрятать в трей, приложение остаётся живым
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                window.hide().ok();
+            }
+        })
+        .setup(|app| {
+            let toggle = MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
+            let icon = app
+                .default_window_icon()
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("нет иконки приложения"))?;
+            TrayIconBuilder::with_id("moh-tray")
+                .icon(icon)
+                .menu(&menu)
+                .tooltip("Moh — harness")
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "quit" => app.exit(0),
+                    "toggle" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) {
+                                w.hide().ok();
+                            } else {
+                                w.show().ok();
+                                w.set_focus().ok();
+                            }
+                        }
+                    }
+                    _ => {}
+                })
+                .build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_root,
             list_workspaces,
@@ -157,7 +223,10 @@ fn main() {
             get_settings,
             save_settings,
             fetch_models,
-            run_turn
+            run_turn,
+            win_minimize,
+            win_toggle_maximize,
+            win_hide
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");

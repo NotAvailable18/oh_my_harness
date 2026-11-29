@@ -1,4 +1,4 @@
-﻿// One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
+// One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
 import type { GuiSettings, MohEvent, ModelInfo, Provider, SessionMeta, Workspace } from "../types";
 
@@ -14,6 +14,12 @@ export interface Backend {
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string): Promise<void>;
   onEvent(cb: (e: MohEvent) => void): () => void;
+  /** управление нативным окном (в mock — no-op) */
+  win: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    hideToTray(): Promise<void>;
+  };
 }
 
 export function isTauri(): boolean {
@@ -45,6 +51,11 @@ async function tauriBridge(): Promise<Backend> {
         disposed = true;
         promise.then((un) => un());
       };
+    },
+    win: {
+      minimize: () => invoke<void>("win_minimize"),
+      toggleMaximize: () => invoke<void>("win_toggle_maximize"),
+      hideToTray: () => invoke<void>("win_hide"),
     },
   };
 }
@@ -209,6 +220,11 @@ export function mockBackend(): Backend {
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+    win: {
+      minimize: async () => {},
+      toggleMaximize: async () => {},
+      hideToTray: async () => {},
     },
   };
 }

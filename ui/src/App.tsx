@@ -10,6 +10,12 @@ let nextId = 1;
 const nid = () => nextId++;
 const demoWanted = new URLSearchParams(window.location.search).get("demo") === "1";
 
+const NOOP_WIN = {
+  minimize: async () => {},
+  toggleMaximize: async () => {},
+  hideToTray: async () => {},
+};
+
 export default function App() {
   const [backend, setBackend] = useState<Backend | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -247,6 +253,7 @@ export default function App() {
         fake={settings?.fake ?? false}
         tauri={isTauri()}
         onToggle={() => setPanelOpen((v) => !v)}
+        win={backend?.win ?? NOOP_WIN}
       />
       <Chat
         blocks={blocks}

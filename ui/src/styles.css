@@ -3,9 +3,9 @@
    никаких фиксированных пиксельных колонок — 1366, 1920, 2K, 4K, ultrawide одинаково живые. */
 :root {
   --bg: #2a2a2e; /* fallback под native acrylic (в Tauri окно transparent) */
-  --panel: rgba(0, 0, 0, 0.42);
-  --panel-2: rgba(0, 0, 0, 0.55);
-  --panel-3: rgba(0, 0, 0, 0.68);
+  --panel: rgba(0, 0, 0, 0.34);
+  --panel-2: rgba(0, 0, 0, 0.42);
+  --panel-3: rgba(0, 0, 0, 0.52);
   --hair: rgba(255, 255, 255, 0.08);
   --hair-2: rgba(255, 255, 255, 0.14);
   --text: #e8e8ec;
@@ -32,6 +32,26 @@
   box-sizing: border-box;
 }
 
+/* тонкие тёмные скроллбары: системный белый на Windows выглядит как ошибка */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 html {
   /* базовый кегль растёт с вьюпортом: 13px на узком, 17px на 2K/4K */
   font-size: clamp(13px, 0.7rem + 0.3vw, 17px);
@@ -56,14 +76,44 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* нативное окно: серая вуаль поверх acrylic-блюра вместо сплошного фона */
+/* нативное окно: тонкая серая вуаль поверх acrylic-блюра */
 html.tauri body {
-  background: rgba(42, 42, 46, 0.72);
+  background: rgba(42, 42, 46, 0.55);
 }
 
 html.tauri .side,
 html.tauri .insp {
   backdrop-filter: none; /* blur уже даёт окно, второй блюр по Desktop Duplication лишний */
+}
+
+/* traffic lights — рабочие кнопки окна */
+.lights button {
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: transparent;
+  font: 600 0.55rem/1 var(--ui);
+}
+
+.lights button:hover {
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.lights button.r::before {
+  content: "✕";
+}
+
+.lights button.y::before {
+  content: "−";
+}
+
+.lights button.g::before {
+  content: "＋";
 }
 
 .app {
@@ -374,7 +424,7 @@ select:focus {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: rgba(0, 0, 0, 0.12);
+  background: transparent; /* одна вуаль окна, без собственного tint'а */
 }
 
 .head {
@@ -829,7 +879,7 @@ select:focus {
   width: min(42rem, 92vw);
   max-height: 84vh;
   overflow-y: auto;
-  background: rgba(12, 12, 14, 0.9);
+  background: rgba(12, 12, 14, 0.78);
   border: 1px solid var(--hair-2);
   border-radius: var(--r-lg);
   padding: 1rem 1.15rem;
