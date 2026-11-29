@@ -323,7 +323,7 @@ async fn http_stream(
     let mut body = json!({
         "model": cfg.model,
         "messages": messages,
-        "tools": tools::schemas(),
+        "tools": tools::schemas_for(&cfg.allowed_tools),
         "tool_choice": "auto",
         "stream": true,
     });

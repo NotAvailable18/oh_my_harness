@@ -28,6 +28,12 @@ pub struct Config {
     /// Снимки экрана подклеиваются в контекст через OpenAI `image_url`.
     /// По умолчанию включается только если модель помечена как vision.
     pub vision: bool,
+    /// Активный профиль (свой промпт + набор инструментов).
+    pub profile_id: String,
+    /// Системный промпт профиля; `None` — базовый из `prompt.rs`.
+    pub profile_prompt: Option<String>,
+    /// Разрешённые инструменты профиля; пустой список — все.
+    pub allowed_tools: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -47,6 +53,7 @@ struct FileConfig {
     reasoning: Option<String>,
     fake: Option<bool>,
     vision: Option<bool>,
+    profile: Option<String>,
 }
 
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
@@ -118,6 +125,9 @@ impl Config {
             fake: file_cfg.fake.unwrap_or(false)
                 || std::env::var("MOH_FAKE").is_ok_and(|v| v == "1" || v == "true"),
             vision: file_cfg.vision.unwrap_or(false),
+            profile_id: file_cfg.profile.clone().unwrap_or_else(|| "codex".into()),
+            profile_prompt: None,
+            allowed_tools: Vec::new(),
         })
     }
 }

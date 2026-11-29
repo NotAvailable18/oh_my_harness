@@ -1,10 +1,15 @@
 use crate::config::Config;
+use crate::tools;
 
 /// Identity + task + workspace context. Deliberately ~1k tokens, not 14k:
 /// tool schemas travel separately in the `tools` parameter.
+///
+/// Профиль может полностью заменить тело промпта (`cfg.profile_prompt`); шапка
+/// (имя, корень воркспейса, платформа, дата) и список доступных инструментов
+/// добавляются всегда — иначе модель не знает, где она и чем может работать.
 pub fn build_system_prompt(cfg: &Config) -> String {
     let platform = if cfg!(windows) {
-        "Windows (shell: cmd.exe)"
+        "Windows (exec runs PowerShell: pwsh, else powershell/cmd — pass shell='cmd' if you need cmd.exe)"
     } else {
         "Unix (shell: sh)"
     };
@@ -14,26 +19,91 @@ pub fn build_system_prompt(cfg: &Config) -> String {
         .map(|t| t.chars().take(3000).collect::<String>())
         .unwrap_or_else(|_| "(no harness.md yet — ask the user for the task)".into());
 
+    let allowed = tools::allowed_names(&cfg.allowed_tools);
+    let tools_line = format!("Allowed tools: {}.", allowed.join(", "));
+
+    let body = match cfg.profile_prompt.as_deref() {
+        Some(custom) => format!(
+            "Профиль «{profile}». Системный промпт профиля:\n{custom}\n\n\
+             Задача проекта (harness.md):\n{task}",
+            profile = cfg.profile_id,
+            custom = custom.trim(),
+            task = task,
+        ),
+        None => format!(
+            "Task context (harness.md):\n{task}\n\n\
+             Rules:\n\
+             - Answer in the user's language. Be concise; act rather than narrate.\n\
+             - Never guess file contents — read_file first, then edit_file with exact old_text.\n\
+             - Use exec for builds/tests; its output may be truncated, read the file for more.\n\
+             - Visual evidence: use `screenshot` after GUI changes. target='list' shows capturable
+            windows (pid, title, size); target='window' grabs one by title/pid; target='screen'
+            grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
+            next round so you can look at it; otherwise cite the path.\n\
+             - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
+             - End each task with a 2-3 line summary of what changed.",
+        ),
+    };
+
     format!(
         "You are {name}, a minimal coding agent running on your own Rust harness.\n\
          You are not a hosted assistant: you operate a local workspace, run real commands, and edit files.\n\n\
          Workspace root: {root}\n\
-         Platform: {platform}. Date: {date}.\n\n\
-         Task context (harness.md):\n{task}\n\n\
-         Rules:\n\
-         - Answer in the user's language. Be concise; act rather than narrate.\n\
-         - Never guess file contents — read_file first, then edit_file with exact old_text.\n\
-         - Use exec for builds/tests; its output may be truncated, read the file for more.\n\
-          - Visual evidence: use `screenshot` after GUI changes. target='list' shows capturable
-            windows (pid, title, size); target='window' grabs one by title/pid; target='screen'
-            grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
-            next round so you can look at it; otherwise cite the path.\n\
-         - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
-         - End each task with a 2-3 line summary of what changed.",
+         Platform: {platform}. Date: {date}.\n\
+         {tools_line}\n\n\
+         {body}",
         name = cfg.name,
         root = cfg.workspace.display(),
         platform = platform,
         date = date,
-        task = task,
+        tools_line = tools_line,
+        body = body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn cfg(prompt: Option<&str>, tools: Vec<&str>) -> Config {
+        Config {
+            name: "Moh".into(),
+            base_url: "http://x/v1".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            workspace: std::env::current_dir().unwrap(),
+            session_path: PathBuf::from("s.jsonl"),
+            context_budget_tokens: 8000,
+            max_tokens: None,
+            max_tool_rounds: 12,
+            show_reasoning: true,
+            pretty: true,
+            enable_thinking: None,
+            reasoning_effort: None,
+            reasoning_mode: None,
+            fake: true,
+            vision: false,
+            profile_id: "chat".into(),
+            profile_prompt: prompt.map(str::to_string),
+            allowed_tools: tools.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn profile_prompt_replaces_rules_but_keeps_header() {
+        let p = build_system_prompt(&cfg(Some("Только читай и молчи."), vec!["read_file"]));
+        assert!(p.contains("Только читай и молчи."));
+        assert!(p.contains("Профиль «chat»"));
+        assert!(p.contains("Allowed tools: read_file."));
+        assert!(!p.contains("End each task with"));
+    }
+
+    #[test]
+    fn default_profile_lists_every_tool() {
+        let p = build_system_prompt(&cfg(None, vec![]));
+        assert!(p.contains("Rules:"));
+        assert!(p.contains("screenshot"));
+        assert!(p.contains("write_file"));
+    }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { Block, GuiSettings, MohEvent, SessionMeta, TurnStats, Workspace } from "./types";
+import type { Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
@@ -28,6 +28,9 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showProject, setShowProject] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -44,7 +47,11 @@ export default function App() {
       const ws = await b.listWorkspaces();
       if (cancelled) return;
       setWorkspaces(ws);
-      setSettings(await b.getSettings());
+      const st = await b.getSettings();
+      if (cancelled) return;
+      setSettings(st);
+      setProfileId((cur) => cur ?? st.profile_id);
+      setProfiles(await b.listProfiles());
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
       if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
@@ -207,11 +214,26 @@ export default function App() {
 
   async function newSession() {
     if (!backend || !wsId) return;
-    const s = await backend.createSession(wsId);
+    const s = await backend.createSession(wsId, undefined, profileId ?? settings?.profile_id);
     setSessions(await backend.listSessions(wsId));
     setSessionId(s.id);
     setBlocks([]);
     setStats(null);
+  }
+
+  /** смена профиля: допустима, пока в чате нет сообщений */
+  async function pickProfile(id: string) {
+    setProfileId(id);
+    if (backend && wsId && sessionId) {
+      try {
+        await backend.setSessionProfile(wsId, sessionId, id);
+        setSessions(await backend.listSessions(wsId));
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+    }
+    await patchSettings((s) => ({ ...s, profile_id: id }));
   }
 
   async function createdProject(ws: Workspace) {
@@ -267,6 +289,9 @@ export default function App() {
         error={error}
         workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
         sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
+        profiles={profiles}
+        profileId={sessions.find((s) => s.id === sessionId)?.profile ?? profileId ?? settings?.profile_id ?? null}
+        profileLocked={Boolean(running || (blocks.length > 0) || (sessions.find((s) => s.id === sessionId)?.messages ?? 0) > 0)}
         panelOpen={panelOpen}
         workspaces={workspaces}
         activeWorkspaceId={wsId}
@@ -276,6 +301,7 @@ export default function App() {
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
+        onPickProfile={(id) => void pickProfile(id)}
       />
       <Inspector
         stats={stats}
@@ -285,6 +311,7 @@ export default function App() {
         settings={settings}
         workspace={workspaces.find((w) => w.id === wsId) ?? null}
         session={sessions.find((s) => s.id === sessionId) ?? null}
+        profiles={profiles}
         open={panelOpen}
       />
       {showSettings && settings && backend && (

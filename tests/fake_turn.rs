@@ -37,6 +37,9 @@ async fn fake_turn_streams_everything() {
         reasoning_mode: None,
         fake: true,
         vision: false,
+        profile_id: "codex".into(),
+        profile_prompt: None,
+        allowed_tools: Vec::new(),
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

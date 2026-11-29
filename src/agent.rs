@@ -115,9 +115,17 @@ pub async fn run_turn(
             });
             let args: Value = serde_json::from_str(&call.arguments).unwrap_or(json!({}));
             let call_started = Instant::now();
-            let out = match tools::execute(&cfg.workspace, &call.name, &args).await {
-                Ok(v) => v,
-                Err(e) => format!("ERROR: {e:#}"),
+            // профиль может запрещать инструменты: отказ вместо исполнения
+            let out = if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
+                format!(
+                    "ERROR: инструмент «{}» не разрешён профилем «{}»",
+                    call.name, cfg.profile_id
+                )
+            } else {
+                match tools::execute(&cfg.workspace, &call.name, &args).await {
+                    Ok(v) => v,
+                    Err(e) => format!("ERROR: {e:#}"),
+                }
             };
             let ms = elapsed_ms(call_started);
             stats.tools_ms += ms;

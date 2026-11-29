@@ -7,6 +7,7 @@ pub mod config;
 pub mod fake;
 pub mod llm;
 pub mod metrics;
+pub mod profiles;
 pub mod prompt;
 pub mod providers;
 pub mod render;

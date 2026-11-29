@@ -35,9 +35,11 @@ pub fn schemas() -> Value {
         }},
         {"type": "function", "function": {
             "name": "exec",
-            "description": "Run a shell command in the workspace root. Returns combined stdout/stderr, truncated. timeout_s default 60.",
+            "description": "Run a shell command in the workspace root. Returns combined stdout/stderr, truncated at ~20k chars. \
+On Windows the default shell is PowerShell (pwsh when installed); pass shell='cmd' for cmd.exe. timeout_s default 60.",
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"},
+                "shell": {"type": "string", "enum": ["powershell", "cmd"]},
                 "timeout_s": {"type": "integer"}
             }, "required": ["command"]}
         }},
@@ -64,6 +66,46 @@ on vision models the PNG is attached to the next round automatically, otherwise 
             }}
         }}
     ])
+}
+
+/// Имена всех инструментов ядра — их показывает редактор профилей.
+pub fn all_names() -> Vec<String> {
+    schemas()
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Список разрешённых имён (пустой `allowed` = всё). Порядок — как в схемах.
+pub fn allowed_names(allowed: &[String]) -> Vec<String> {
+    if allowed.is_empty() {
+        return all_names();
+    }
+    all_names().into_iter().filter(|n| allowed.contains(n)).collect()
+}
+
+pub fn is_allowed(allowed: &[String], name: &str) -> bool {
+    allowed.is_empty() || allowed.iter().any(|n| n == name)
+}
+
+/// Схемы только для разрешённых инструментов: модель не увидит то, чем не может работать.
+pub fn schemas_for(allowed: &[String]) -> Value {
+    if allowed.is_empty() {
+        return schemas();
+    }
+    Value::Array(
+        schemas()
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s["function"]["name"].as_str().is_some_and(|n| allowed.iter().any(|a| a == n)))
+            .collect(),
+    )
 }
 
 fn normalize(p: &Path) -> PathBuf {
@@ -160,24 +202,22 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
                 .and_then(Value::as_i64)
                 .unwrap_or(60)
                 .clamp(1, 600);
+            let shell = args.get("shell").and_then(Value::as_str);
             #[cfg(windows)]
-            let mut cmd = {
-                let mut c = Command::new("cmd.exe");
-                c.arg("/C").arg(command);
-                c
-            };
+            let (prog, flags) = pick_shell_windows(shell);
             #[cfg(not(windows))]
-            let mut cmd = {
-                let mut c = Command::new("sh");
-                c.arg("-c").arg(command);
-                c
-            };
+            let (prog, flags) = ("sh", vec!["-c"]);
+            let mut cmd = Command::new(prog);
+            for f in flags {
+                cmd.arg(f);
+            }
+            cmd.arg(command);
             cmd.current_dir(root);
             cmd.kill_on_drop(true);
             let out = tokio::time::timeout(Duration::from_secs(timeout as u64), cmd.output())
                 .await
                 .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))?
-                .with_context(|| format!("spawn failed: {}", command))?;
+                .with_context(|| format!("spawn failed: {} ({})", command, prog))?;
             let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
             let err = String::from_utf8_lossy(&out.stderr).into_owned();
             if !err.trim().is_empty() {
@@ -191,7 +231,7 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
             if text.trim().is_empty() {
                 text = "(no output)".into();
             }
-            Ok(trunc_out(text, 12_000))
+            Ok(trunc_out(text, 20_000))
         }
         "list_dir" => {
             let path = match args.get("path").and_then(Value::as_str) {
@@ -248,11 +288,70 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
     }
 }
 
+/// Есть ли exe в PATH (без внешних crates).
+#[cfg(windows)]
+fn have_exe(exe: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| d.join(format!("{exe}.exe")).is_file())
+    })
+}
+
+/// Windows: PowerShell по умолчанию (современный pwsh, иначе windows PowerShell),
+/// `shell="cmd"` — классический cmd.exe.
+#[cfg(windows)]
+fn pick_shell_windows(pref: Option<&str>) -> (&'static str, Vec<&'static str>) {
+    match pref {
+        Some("cmd") => ("cmd.exe", vec!["/C"]),
+        Some("powershell") => ("powershell", vec!["-NoProfile", "-Command"]),
+        _ => {
+            if have_exe("pwsh") {
+                ("pwsh", vec!["-NoProfile", "-Command"])
+            } else if have_exe("powershell") {
+                ("powershell", vec!["-NoProfile", "-Command"])
+            } else {
+                ("cmd.exe", vec!["/C"])
+            }
+        }
+    }
+}
+
 fn trunc_out(s: String, max: usize) -> String {
     if s.chars().count() <= max {
         s
     } else {
         let head: String = s.chars().take(max).collect();
         head + "\n…[output truncated]"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_filter_drops_other_tools() {
+        let all = all_names();
+        assert!(all.contains(&"screenshot".to_string()));
+        assert!(all.contains(&"exec".to_string()));
+        assert!(is_allowed(&[], "write_file"));
+        assert!(!is_allowed(&["read_file".to_string()], "write_file"));
+        let filtered = schemas_for(&["read_file".to_string(), "exec".to_string()]);
+        let names: Vec<&str> = filtered
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["read_file", "exec"]);
+        assert_eq!(allowed_names(&["nope".to_string()]), Vec::<String>::new());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_default_shell_is_powershell() {
+        assert_eq!(pick_shell_windows(Some("cmd")).0, "cmd.exe");
+        let (prog, flags) = pick_shell_windows(None);
+        assert_eq!(prog, if have_exe("pwsh") { "pwsh" } else { "powershell" });
+        assert_eq!(flags, vec!["-NoProfile", "-Command"]);
     }
 }

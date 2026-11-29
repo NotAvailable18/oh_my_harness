@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Block, GuiSettings, Workspace } from "../types";
+import type { Block, GuiSettings, Profile, Workspace } from "../types";
 import { fmtBytes, fmtMs, oneLine } from "../lib/format";
 
 interface Props {
@@ -12,12 +12,17 @@ interface Props {
   panelOpen: boolean;
   workspaces: Workspace[];
   activeWorkspaceId: string | null;
+  profiles: Profile[];
+  profileId: string | null;
+  /** профиль меняется только до первого сообщения чата */
+  profileLocked: boolean;
   onSend: (text: string) => void;
   onOpenSettings: () => void;
   onTogglePanel: () => void;
   onReasoningMode: (mode: string | null) => void;
   onToggleShowReasoning: () => void;
   onPickWorkspace: (id: string | null) => void;
+  onPickProfile: (id: string) => void;
 }
 
 const HINTS = [
@@ -29,6 +34,7 @@ const HINTS = [
 export default function Chat(p: Props) {
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState(false);
+  const [profilePicker, setProfilePicker] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,16 +43,18 @@ export default function Chat(p: Props) {
   }, [p.blocks]);
 
   useEffect(() => {
-    if (!picker) return;
+    if (!picker && !profilePicker) return;
     const close = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest?.(".pickwrap")) setPicker(false);
+      const t = e.target as HTMLElement;
+      if (!t.closest?.(".pickwrap")) setPicker(false);
+      if (!t.closest?.(".pickwrap.profile")) setProfilePicker(false);
     };
     const t = setTimeout(() => document.addEventListener("click", close), 0);
     return () => {
       clearTimeout(t);
       document.removeEventListener("click", close);
     };
-  }, [picker]);
+  }, [picker, profilePicker]);
 
   function send() {
     const text = draft.trim();
@@ -93,6 +101,38 @@ export default function Chat(p: Props) {
               </div>
             )}
           </div>
+          <div className="pickwrap profile">
+            <button
+              className="pill"
+              disabled={p.profileLocked}
+              title={
+                p.profileLocked
+                  ? "Профиль зафиксирован: менять можно только до первого сообщения"
+                  : "Профиль: системный промпт и доступные инструменты"
+              }
+              onClick={() => setProfilePicker((v) => !v)}
+            >
+              ⛁ {p.profiles.find((f) => f.id === p.profileId)?.name ?? "профиль"} ⌄
+            </button>
+            {profilePicker && !p.profileLocked && (
+              <div className="menu">
+                {p.profiles.map((f) => (
+                  <button
+                    key={f.id}
+                    className={f.id === p.profileId ? "on" : ""}
+                    onClick={() => {
+                      setProfilePicker(false);
+                      p.onPickProfile(f.id);
+                    }}
+                  >
+                    <b>{f.name}</b>
+                    <span className="sub">{f.description}</span>
+                    <span className="ptl">{f.tools.length ? f.tools.join(" · ") : "все инструменты"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
             title="Показывать блок раздумий"
@@ -109,7 +149,7 @@ export default function Chat(p: Props) {
       {p.blocks.length === 0 ? (
         <div className="blank">
           <h2>О чём поговорим?</h2>
-          <p>Открытый чат с проектом. Выбери проект в списке слева, чтобы агент видел код.</p>
+          <p>Открытый чат с проектом. Выбери проект и профиль слева/вверху — профиль задаёт системный промпт и инструменты, потом его не сменить.</p>
           <div className="hints">
             {HINTS.map((h) => (
               <button key={h} className="hint" onClick={() => setDraft(h)}>
@@ -212,7 +252,12 @@ function BlockView({ block, running, showReasoning }: { block: Block; running: b
           {done && output && <span style={{ color: "var(--text-3)" }}>{fmtBytes(output.length)}</span>}
         </div>
         {args && <div style={{ color: "var(--text-3)", font: "11px var(--mono)" }}>{oneLine(args)}</div>}
-        {output && <pre>{output.slice(0, 1200)}</pre>}
+        {output && (
+          <details className="toutput" open>
+            <summary>вывод · {fmtBytes(output.length)}</summary>
+            <pre>{output}</pre>
+          </details>
+        )}
       </div>
     );
   }

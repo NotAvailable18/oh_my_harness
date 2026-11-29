@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Block, GuiSettings, SessionMeta, TurnStats, Workspace } from "../types";
+import type { Block, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   settings: GuiSettings | null;
   workspace: Workspace | null;
   session: SessionMeta | null;
+  profiles: Profile[];
   /** панель свёрнута → ширина уезжает в 0 с анимацией */
   open: boolean;
 }
@@ -57,6 +58,20 @@ export default function Inspector(p: Props) {
                 <dd>{provider?.name ?? "—"}</dd>
                 <dt>Модель</dt>
                 <dd>{p.settings?.selected_model ?? provider?.selected_model ?? "—"}</dd>
+                <dt>Профиль</dt>
+                <dd>
+                  {(() => {
+                    const f = p.profiles.find((x) => x.id === (p.session?.profile ?? p.settings?.profile_id));
+                    return f ? (
+                      <>
+                        {f.name}
+                        <i className="hint-inline">{f.tools.length ? f.tools.join(" · ") : "все инструменты"}</i>
+                      </>
+                    ) : (
+                      "—"
+                    );
+                  })()}
+                </dd>
                 <dt>Раздумья</dt>
                 <dd>{p.settings?.reasoning_mode ?? "auto"}</dd>
                 <dt>Раунды</dt>

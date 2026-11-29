@@ -11,9 +11,9 @@ interface Props {
   onSaved: (s: GuiSettings) => void;
 }
 
-type Tab = "providers" | "tokens" | "ui";
+type Tab = "providers" | "profiles" | "tokens" | "ui";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", tokens: "Агент", ui: "Интерфейс" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", ui: "Интерфейс" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 export default function Settings(p: Props) {
@@ -62,6 +62,9 @@ export default function Settings(p: Props) {
           <button className={tab === "providers" ? "on" : ""} onClick={() => setTab("providers")}>
             ⛁ Провайдеры
           </button>
+          <button className={tab === "profiles" ? "on" : ""} onClick={() => setTab("profiles")}>
+            ⛯ Профили
+          </button>
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
             ▤ Агент
           </button>
@@ -80,6 +83,19 @@ export default function Settings(p: Props) {
 
           {tab === "providers" && (
             <Providers draft={draft} patch={patch} persist={persist} backend={p.backend} busy={busy} setBusy={setBusy} />
+          )}
+
+          {tab === "profiles" && (
+            <Profiles
+              backend={p.backend}
+              defaultId={draft.profile_id}
+              onDefault={async (id) => {
+                patch((s) => (s.profile_id = id));
+                await persist();
+              }}
+              busy={busy}
+              setBusy={setBusy}
+            />
           )}
 
           {tab === "tokens" && (
@@ -192,7 +208,7 @@ export default function Settings(p: Props) {
 
           {message && <div className="warn-note" style={{ marginTop: 10 }}>⚠ {message}</div>}
 
-          {tab !== "providers" && (
+          {tab !== "providers" && tab !== "profiles" && (
             <div className="set-actions">
               <button className="btn primary" disabled={busy} onClick={save}>
                 Сохранить
@@ -209,3 +225,4 @@ export default function Settings(p: Props) {
 }
 
 import Providers from "./Providers";
+import Profiles from "./Profiles";

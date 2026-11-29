@@ -35,23 +35,57 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect(s.providers.find((p) => p.id === "local")?.selected_model).toBe(models[0].id);
   });
 
-  it("runs a full scripted turn: reasoning → tool → answer → stats", async () => {
+  it("runs a full scripted turn: reasoning → tools (ls + pwsh exec) → answer → stats", async () => {
     await b.runTurn("ws-demo1", "s-1001", "покажи структуру");
     const types = events.map((e) => e.type);
-    expect(types.filter((t) => t === "round")).toHaveLength(2);
+    expect(types.filter((t) => t === "round")).toHaveLength(3);
     expect(types.filter((t) => t === "reasoning").length).toBe(7);
     expect(types.filter((t) => t === "delta")).toHaveLength(3);
     expect(types[types.length - 1]).toBe("done");
 
-    const toolStart = events.find((e) => e.type === "tool_start");
-    expect(toolStart && "name" in toolStart ? toolStart.name : "").toBe("list_dir");
-    const toolEnd = events.find((e) => e.type === "tool_end");
-    expect(toolEnd && "ok" in toolEnd ? toolEnd.ok : false).toBe(true);
+    const starts = events.filter((e) => e.type === "tool_start").map((e) => ("name" in e ? e.name : ""));
+    expect(starts).toEqual(["list_dir", "exec"]);
+    const ends = events.filter((e) => e.type === "tool_end");
+    expect(ends.every((e) => "ok" in e && e.ok)).toBe(true);
+    const execCall = events.find((e) => e.type === "tool_start" && "name" in e && e.name === "exec");
+    const args = execCall && "arguments" in execCall ? execCall.arguments : "";
+    expect(args).toContain("cargo test");
+    expect(args).toContain("powershell");
+    // вывод exec приходит целиком — UI показывает его сворачиваемым блоком
+    const execOut = ends.find((e) => "name" in e && e.name === "exec");
+    const out = execOut && "output" in execOut ? execOut.output : "";
+    expect(out).toContain("test result: ok");
+    expect(out.length).toBeGreaterThan(400);
 
     const turnEnd = events.find((e) => e.type === "turn_end");
-    expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.rounds : 0).toBe(2);
+    expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.rounds : 0).toBe(3);
     expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.provider_tok_per_sec : 0).toBeCloseTo(32.6);
     expect((events.at(-1) as { error: string | null }).error).toBeNull();
+  });
+
+  it("profiles: list, edit prompt/tools, delete only custom, session lock", async () => {
+    const list = await b.listProfiles();
+    expect(list.length).toBeGreaterThanOrEqual(3);
+    expect(list.find((x) => x.id === "review")?.tools).toEqual(["read_file", "list_dir"]);
+
+    await b.saveProfile({
+      id: "gui-tester",
+      name: "Тестировщик UI",
+      description: "собирает GUI и снимает окно",
+      prompt: "Проверяй интерфейс скриншотами.",
+      tools: ["exec", "screenshot", "read_file"],
+      builtin: false,
+    });
+    const after = await b.listProfiles();
+    expect(after.find((x) => x.id === "gui-tester")?.prompt).toBe("Проверяй интерфейс скриншотами.");
+
+    await expect(b.deleteProfile("codex")).rejects.toThrow();
+    expect(await b.deleteProfile("gui-tester")).toBe(true);
+
+    await b.setSessionProfile("ws-demo1", "s-1003", "review");
+    const sess = await b.listSessions("ws-demo1");
+    expect(sess.find((x) => x.id === "s-1003")?.profile).toBe("review");
+    await expect(b.setSessionProfile("ws-demo1", "s-1001", "review")).rejects.toThrow();
   });
 
   it("unsubscribes cleanly", async () => {

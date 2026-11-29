@@ -31,6 +31,9 @@ pub struct SessionMeta {
     pub messages: usize,
     pub est_tokens: usize,
     pub updated_at: DateTime<Utc>,
+    /// профиль, зафиксированный при создании сессии (меняется только до первого хода)
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -104,6 +107,25 @@ pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Opt
     Ok(ws)
 }
 
+/// Смена профиля в ещё не начатом чате: если в сессии нет сообщений,
+/// служебная строка перезаписывается. Иначе — ошибка.
+pub fn set_session_profile(ws: &Workspace, session_id: &str, profile: &str) -> Result<bool> {
+    let path = sessions_dir(ws).join(format!("{session_id}.jsonl"));
+    if !path.exists() {
+        return Err(anyhow!("сессия не найдена: {session_id}"));
+    }
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let real = raw.lines().filter(|l| {
+        let l = l.trim();
+        !l.is_empty() && !serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| crate::session::is_meta(&v))
+    }).count();
+    if real > 0 {
+        return Err(anyhow!("в этом чате уже есть сообщения — профиль не меняется"));
+    }
+    std::fs::write(&path, format!("{}\n", crate::session::meta_line(profile).to_string()))?;
+    Ok(true)
+}
+
 pub fn remove_workspace(root: &Path, id: &str) -> Result<bool> {
     let mut items = load_workspaces(root)?;
     let before = items.len();
@@ -116,13 +138,15 @@ pub fn sessions_dir(ws: &Workspace) -> PathBuf {
     ws.path.join(SESSIONS_DIR)
 }
 
-/// Create a new session file; returns its metadata.
-pub fn create_session(ws: &Workspace, title: Option<&str>) -> Result<SessionMeta> {
+/// Create a new session file; returns its metadata. Профиль записывается служебной
+/// строкой в начало файла — с тех пор он «заморожен» для этой сессии.
+pub fn create_session(ws: &Workspace, title: Option<&str>, profile: Option<&str>) -> Result<SessionMeta> {
     let dir = sessions_dir(ws);
     std::fs::create_dir_all(&dir)?;
     let id = format!("s-{}", Utc::now().timestamp_millis());
     let path = dir.join(format!("{id}.jsonl"));
-    std::fs::write(&path, "")?;
+    let profile = profile.unwrap_or(crate::profiles::DEFAULT_PROFILE);
+    std::fs::write(&path, format!("{}\n", crate::session::meta_line(profile).to_string()))?;
     Ok(SessionMeta {
         id,
         path,
@@ -133,6 +157,7 @@ pub fn create_session(ws: &Workspace, title: Option<&str>) -> Result<SessionMeta
         messages: 0,
         est_tokens: 0,
         updated_at: Utc::now(),
+        profile: Some(profile.to_string()),
     })
 }
 
@@ -142,6 +167,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let mut messages = 0usize;
     let mut est_tokens = 0usize;
     let mut title = String::new();
+    let mut profile: Option<String> = None;
     for line in raw.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -150,6 +176,10 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        if crate::session::is_meta(&v) {
+            profile = v.get("profile").and_then(serde_json::Value::as_str).map(str::to_string);
+            continue;
+        }
         messages += 1;
         est_tokens += crate::session::estimate_tokens(&v.to_string());
         if title.is_empty() && v.get("role").and_then(serde_json::Value::as_str) == Some("user") {
@@ -175,6 +205,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         messages,
         est_tokens,
         updated_at,
+        profile,
     })
 }
 
@@ -240,7 +271,7 @@ mod tests {
             icon: default_icon(),
             added_at: Utc::now(),
         };
-        let s = create_session(&ws, None).unwrap();
+        let s = create_session(&ws, None, Some("codex")).unwrap();
         std::fs::write(
             &s.path,
             "{\"role\":\"user\",\"content\":\"привет мир\"}\n{\"role\":\"assistant\",\"content\":\"ok\"}\n",

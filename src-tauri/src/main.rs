@@ -4,7 +4,9 @@
 use harness::agent::{self, StreamEvent};
 use harness::config::discover_root;
 use harness::providers::{self, GuiSettings, ModelInfo};
-use harness::session::Session;
+use harness::profiles::{self, Profile};
+use harness::session::{Session, session_profile};
+use harness::tools;
 use harness::workspaces::{self, SessionMeta, Workspace, SESSIONS_DIR};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -110,9 +112,48 @@ fn create_session(
     state: State<AppState>,
     workspace_id: String,
     title: Option<String>,
+    profile: Option<String>,
 ) -> Result<SessionMeta, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    workspaces::create_session(&ws, title.as_deref()).map_err(err)
+    let profiles = profiles::load_profiles(&state.root);
+    let chosen = profile
+        .or_else(|| Some(providers::load_settings(&state.root).profile_id))
+        .filter(|p| profiles::find(&profiles, Some(p)).is_some());
+    workspaces::create_session(&ws, title.as_deref(), chosen.as_deref()).map_err(err)
+}
+
+/// Список профилей (встроенные + пользовательские).
+#[tauri::command]
+fn list_profiles(state: State<AppState>) -> Vec<Profile> {
+    profiles::load_profiles(&state.root)
+}
+
+/// Профиль ещё не начатого чата: меняется, пока в сессии нет сообщений.
+#[tauri::command]
+fn set_session_profile(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+    profile: String,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::set_session_profile(&ws, &session_id, &profile).map_err(err)
+}
+
+#[tauri::command]
+fn save_profile(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
+    profiles::upsert_profile(&state.root, profile).map_err(err)
+}
+
+#[tauri::command]
+fn delete_profile(state: State<AppState>, id: String) -> Result<bool, String> {
+    profiles::delete_profile(&state.root, &id).map_err(err)
+}
+
+/// Имена всех инструментов ядра — для чекбоксов в редакторе профиля.
+#[tauri::command]
+fn list_tools() -> Vec<String> {
+    tools::all_names()
 }
 
 #[tauri::command]
@@ -157,13 +198,18 @@ async fn run_turn(
     text: String,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
-    let settings = providers::load_settings(&state.root);
+    let mut settings = providers::load_settings(&state.root);
     let session_path = ws
         .path
         .join(SESSIONS_DIR)
         .join(format!("{session_id}.jsonl"));
-    let cfg = settings.effective_config(ws.path.clone(), session_path.clone());
-    let mut session = Session::load(session_path).map_err(err)?;
+    let mut session = Session::load(session_path.clone()).map_err(err)?;
+    // профиль заморожен в сессии: менять его можно только до начала чата
+    if let Some(p) = session_profile(&session.messages) {
+        settings.profile_id = p;
+    }
+    let profiles = profiles::load_profiles(&state.root);
+    let cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
 
     let emit = |ev: &StreamEvent<'_>| {
         let payload: Value = match ev {
@@ -247,6 +293,11 @@ fn main() {
             create_session,
             get_settings,
             save_settings,
+            list_profiles,
+            set_session_profile,
+            save_profile,
+            delete_profile,
+            list_tools,
             fetch_models,
             run_turn,
             win_minimize,

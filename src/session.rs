@@ -57,6 +57,27 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// Display-only keys: kept on disk for replay, never sent back to the provider.
 const DISPLAY_ONLY_KEYS: [&str; 1] = ["reasoning"];
 
+/// Первая строка сессии может быть служебной (`{"type":"meta", ...}`): она описывает
+/// сессию (например, профиль), но не участвует в запросе к модели.
+pub fn session_profile(messages: &[Value]) -> Option<String> {
+    messages.iter().find_map(|m| {
+        if m.get("type").and_then(Value::as_str) == Some("meta") {
+            m.get("profile").and_then(Value::as_str).map(str::to_string)
+        } else {
+            None
+        }
+    })
+}
+
+pub fn is_meta(msg: &Value) -> bool {
+    msg.get("type").and_then(Value::as_str) == Some("meta")
+}
+
+/// Строка meta для записи в начало новой сессии.
+pub fn meta_line(profile_id: &str) -> Value {
+    serde_json::json!({ "type": "meta", "profile": profile_id })
+}
+
 /// A message as it should appear in the request body.
 fn requestable(msg: &Value) -> Value {
     let mut m = msg.clone();
@@ -74,6 +95,9 @@ fn requestable(msg: &Value) -> Value {
 pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     let mut groups: Vec<Vec<&Value>> = Vec::new();
     for m in messages {
+        if is_meta(m) {
+            continue;
+        }
         let role = m.get("role").and_then(Value::as_str).unwrap_or("");
         if role == "tool" && !groups.is_empty() {
             groups.last_mut().unwrap().push(m);

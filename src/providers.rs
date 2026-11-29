@@ -139,6 +139,13 @@ pub struct GuiSettings {
     /// Внешность окна (прозрачность/цвет), применяется к CSS-переменным.
     #[serde(default)]
     pub ui: UiPrefs,
+    /// Профиль по умолчанию для новых чатов (для уже начатой сессии он заморожен).
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
+}
+
+fn default_profile_id() -> String {
+    crate::profiles::DEFAULT_PROFILE.to_string()
 }
 
 impl Default for GuiSettings {
@@ -165,6 +172,7 @@ impl Default for GuiSettings {
             reasoning_mode: Some("on".into()),
             fake: false,
             ui: UiPrefs::default(),
+            profile_id: crate::profiles::DEFAULT_PROFILE.to_string(),
         }
     }
 }
@@ -293,9 +301,17 @@ impl GuiSettings {
     }
 
     /// Build the runtime Config for a workspace out of the active provider.
-    pub fn effective_config(&self, workspace: PathBuf, session: PathBuf) -> Config {
+    /// Собирает `Config` для хода. `profiles` — реестр профилей; профиль даёт
+    /// системный промпт и набор разрешённых инструментов.
+    pub fn effective_config(
+        &self,
+        workspace: PathBuf,
+        session: PathBuf,
+        profiles: &[crate::profiles::Profile],
+    ) -> Config {
         let p = self.provider();
         let model = self.active_model();
+        let profile = crate::profiles::find(profiles, Some(&self.profile_id));
         // режим раздумий → значение для API по таблице уровней модели
         let effort = match (model, self.reasoning_mode.as_deref()) {
             (Some(m), Some(mode)) if m.reasoning_enabled && mode != "auto" => {
@@ -331,6 +347,9 @@ impl GuiSettings {
             fake: self.fake,
             // vision включаем только когда модель помечена как принимающая картинки
             vision: model.and_then(|m| m.images).unwrap_or(false),
+            profile_id: profile.map(|x| x.id.clone()).unwrap_or_else(|| self.profile_id.clone()),
+            profile_prompt: profile.and_then(|x| x.prompt.clone()),
+            allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),
         }
     }
 }
@@ -405,7 +424,7 @@ mod tests {
         save_settings(&root, &s).unwrap();
         let loaded = load_settings(&root);
         assert!(loaded.fake);
-        let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"));
+        let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"), &crate::profiles::default_profiles());
         assert_eq!(cfg.model, "scripted-1");
         assert!(cfg.fake);
         std::fs::remove_dir_all(root.join("gui")).ok();

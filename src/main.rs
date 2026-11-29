@@ -105,7 +105,12 @@ async fn main() -> Result<()> {
     let root = root.unwrap_or_else(|| {
         config::discover_root(&cwd, std::env::current_exe().ok().as_deref())
     });
-    let cfg = config::Config::load(root, session_override)?;
+    let mut cfg = config::Config::load(root.clone(), session_override)?;
+    let profiles = harness::profiles::load_profiles(&root);
+    if let Some(p) = harness::profiles::find(&profiles, Some(&cfg.profile_id)) {
+        cfg.profile_prompt = p.prompt.clone();
+        cfg.allowed_tools = p.tools.clone();
+    }
     let mut session = session::Session::load(cfg.session_path.clone())?;
 
     println!(

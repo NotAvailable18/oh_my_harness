@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { GuiSettings, MohEvent, ModelInfo, Provider, SessionMeta, Workspace } from "../types";
+import type { GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
 
 export interface Backend {
   appRoot(): Promise<string>;
@@ -10,9 +10,17 @@ export interface Backend {
   /** нативный пикер папок Windows; в mock — null */
   pickFolder(): Promise<string | null>;
   listSessions(workspaceId: string): Promise<SessionMeta[]>;
-  createSession(workspaceId: string, title?: string): Promise<SessionMeta>;
+  createSession(workspaceId: string, title?: string, profile?: string): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
+  /** профили агента (встроенные + пользовательские) */
+  listProfiles(): Promise<Profile[]>;
+  saveProfile(p: Profile): Promise<Profile>;
+  deleteProfile(id: string): Promise<boolean>;
+  /** профиль ещё не начатого чата (сообщений в сессии быть не должно) */
+  setSessionProfile(workspaceId: string, sessionId: string, profile: string): Promise<boolean>;
+  /** имена всех инструментов ядра — для чекбоксов профиля */
+  listTools(): Promise<string[]>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string): Promise<void>;
   onEvent(cb: (e: MohEvent) => void): () => void;
@@ -40,9 +48,16 @@ async function tauriBridge(): Promise<Backend> {
     removeWorkspace: (id) => invoke<boolean>("remove_workspace", { id }),
     pickFolder: () => invoke<string | null>("pick_folder"),
     listSessions: (workspaceId) => invoke<SessionMeta[]>("list_sessions", { workspaceId }),
-    createSession: (workspaceId, title) => invoke<SessionMeta>("create_session", { workspaceId, title }),
+    createSession: (workspaceId, title, profile) =>
+      invoke<SessionMeta>("create_session", { workspaceId, title, profile }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
     saveSettings: (settings) => invoke<void>("save_settings", { settings }),
+    listProfiles: () => invoke<Profile[]>("list_profiles"),
+    saveProfile: (profile) => invoke<Profile>("save_profile", { profile }),
+    deleteProfile: (id) => invoke<boolean>("delete_profile", { id }),
+    setSessionProfile: (workspaceId, sessionId, profile) =>
+      invoke<boolean>("set_session_profile", { workspaceId, sessionId, profile }),
+    listTools: () => invoke<string[]>("list_tools"),
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text) => invoke<void>("run_turn", { workspaceId, sessionId, text }),
     onEvent: (cb) => {
@@ -99,18 +114,48 @@ function fakeProvider(): Provider {
 
 export function mockBackend(): Backend {
   const listeners = new Set<(e: MohEvent) => void>();
+  const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
+  let profiles: Profile[] = [
+    { id: "codex", name: "Кодер", description: "Полный доступ: читает, пишет, исполняет, снимает экран", prompt: null, tools: [], builtin: true },
+    {
+      id: "chat",
+      name: "Собеседник",
+      description: "Отвечает и смотрит экран, но ничего не меняет в проекте",
+      prompt:
+        "Ты — собеседник. Отвечай по делу, без лишних рассуждений вслух.\nПроект не редактируй: читай файлы и снимай экран, если это нужно для ответа.\nЕсли задача требует правок — скажи, какой профиль для этого нужен.",
+      tools: ["read_file", "list_dir", "screenshot"],
+      builtin: true,
+    },
+    {
+      id: "review",
+      name: "Ревьюер",
+      description: "Только чтение: аудит кода, никаких изменений и команд",
+      prompt:
+        "Ты — ревьюер. Ищи баги, чтение только. Не предлагай патчи без просьбы;\nформатируй замечания списком: файл:строка — что не так — чем это грозит.",
+      tools: ["read_file", "list_dir"],
+      builtin: true,
+    },
+    {
+      id: "ops",
+      name: "Оператор",
+      description: "Сборка, тесты, снимки окна — без правки файлов",
+      prompt: "Ты — оператор: запускай команды, следи за выводом, снимай интерфейс после запуска.\nФайлы не меняй; результат описывай кратко, списком.",
+      tools: ["exec", "list_dir", "read_file", "screenshot"],
+      builtin: false,
+    },
+  ];
   const ws: Workspace[] = [
     { id: "ws-demo1", name: "oh_my_harness", path: "D:\\AI\\Documents\\oh_my_harness", icon: "⧉", added_at: "2026-11-29T05:20:00Z" },
     { id: "ws-demo2", name: "pet-project", path: "D:\\AI\\pet-project", icon: "✦", added_at: "2026-11-28T21:10:00Z" },
   ];
   const sessions: Record<string, SessionMeta[]> = {
     "ws-demo1": [
-      { id: "s-1001", path: ".moh/sessions/s-1001.jsonl", title: "Собрать GUI по UI_Plan", messages: 14, est_tokens: 3120, updated_at: "2026-11-29T05:58:00Z" },
-      { id: "s-1002", path: ".moh/sessions/s-1002.jsonl", title: "Парсер раздумий", messages: 8, est_tokens: 1740, updated_at: "2026-11-29T05:35:00Z" },
-      { id: "s-1003", path: ".moh/sessions/s-1003.jsonl", title: "новая сессия", messages: 0, est_tokens: 0, updated_at: "2026-11-29T04:50:00Z" },
+      { id: "s-1001", path: ".moh/sessions/s-1001.jsonl", title: "Собрать GUI по UI_Plan", messages: 14, est_tokens: 3120, updated_at: "2026-11-29T05:58:00Z", profile: "codex" },
+      { id: "s-1002", path: ".moh/sessions/s-1002.jsonl", title: "Парсер раздумий", messages: 8, est_tokens: 1740, updated_at: "2026-11-29T05:35:00Z", profile: "codex" },
+      { id: "s-1003", path: ".moh/sessions/s-1003.jsonl", title: "новая сессия", messages: 0, est_tokens: 0, updated_at: "2026-11-29T04:50:00Z", profile: "chat" },
     ],
     "ws-demo2": [
-      { id: "s-2001", path: ".moh/sessions/s-2001.jsonl", title: "Тест API", messages: 4, est_tokens: 900, updated_at: "2026-11-28T20:00:00Z" },
+      { id: "s-2001", path: ".moh/sessions/s-2001.jsonl", title: "Тест API", messages: 4, est_tokens: 900, updated_at: "2026-11-28T20:00:00Z", profile: "ops" },
     ],
   };
   let settings: GuiSettings = {
@@ -157,6 +202,7 @@ export function mockBackend(): Backend {
     reasoning_mode: "on",
     fake: true,
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
+    profile_id: "codex",
   };
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));
@@ -185,7 +231,7 @@ export function mockBackend(): Backend {
       return true;
     },
     listSessions: async (workspaceId) => sessions[workspaceId] ?? [],
-    createSession: async (workspaceId, title) => {
+    createSession: async (workspaceId, title, profile) => {
       const meta: SessionMeta = {
         id: `s-${Date.now()}`,
         path: `.moh/sessions/s-${Date.now()}.jsonl`,
@@ -193,6 +239,7 @@ export function mockBackend(): Backend {
         messages: 0,
         est_tokens: 0,
         updated_at: new Date().toISOString(),
+        profile: profile ?? settings.profile_id,
       };
       (sessions[workspaceId] ??= []).unshift(meta);
       return meta;
@@ -201,6 +248,28 @@ export function mockBackend(): Backend {
     saveSettings: async (s) => {
       settings = s;
     },
+    listProfiles: async () => profiles,
+    saveProfile: async (p) => {
+      const i = profiles.findIndex((x) => x.id === p.id);
+      if (i >= 0) profiles[i] = p;
+      else profiles.push(p);
+      return p;
+    },
+    deleteProfile: async (id) => {
+      const i = profiles.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      if (profiles[i].builtin) throw new Error("встроенный профиль удалить нельзя");
+      profiles.splice(i, 1);
+      return true;
+    },
+    setSessionProfile: async (workspaceId, sessionId, profile) => {
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      if (!s) throw new Error("сессия не найдена");
+      if (s.messages > 0) throw new Error("в этом чате уже есть сообщения — профиль не меняется");
+      s.profile = profile;
+      return true;
+    },
+    listTools: async () => TOOLS,
     fetchModels: async (providerId) => {
       await sleep(350);
       const p = settings.providers.find((x) => x.id === providerId) ?? fakeProvider();
@@ -230,6 +299,35 @@ export function mockBackend(): Backend {
         output: "agent.rs (4.6 KB)\nconfig.rs (3.9 KB)\nllm.rs (13.7 KB)\nrender.rs (13.2 KB)\nsession.rs (3.6 KB)\ntools.rs (8.4 KB)",
       });
       emit({ type: "round", round: 2 });
+      emit({ type: "tool_start", name: "exec", arguments: '{"command":"cargo test","shell":"powershell"}' });
+      await sleep(260);
+      emit({
+        type: "tool_end",
+        name: "exec",
+        ok: true,
+        ms: 2140,
+        output: [
+          "running 36 tests",
+          "test agent::tests::parses_tool_calls ... ok",
+          "test llm::tests::sse_splits_reasoning_and_delta ... ok",
+          "test metrics::tests::shares_sum_to_one ... ok",
+          "test profiles::tests::defaults_are_present_and_custom_roundtrips ... ok",
+          "test providers::tests::settings_roundtrip_and_effective_config ... ok",
+          "test render::tests::keeps_gutter_on_wrap ... ok",
+          "test screenshots::tests::slug_keeps_filename_safe ... ok",
+          "test session::tests::window_keeps_tool_groups_intact ... ok",
+          "test tools::tests::resolve_blocks_escape ... ok",
+          "test workspaces::tests::ids_are_stable_and_unique ... ok",
+          "",
+          "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+          "",
+          "running 1 test",
+          "test fake_turn_runs_end_to_end ... ok",
+          "",
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+        ].join("\n"),
+      });
+      emit({ type: "round", round: 3 });
       for (const part of ["Файлы прочитаны. ", "Соберу ответ: ", "ядро на Rust, GUI на Tauri."] as string[]) {
         emit({ type: "reasoning", text: part });
         await sleep(50);
@@ -246,16 +344,16 @@ export function mockBackend(): Backend {
       emit({
         type: "turn_end",
         stats: {
-          rounds: 2,
+          rounds: 3,
           reasoning_ms: 4000,
           answer_ms: 2600,
-          tools_ms: 180,
+          tools_ms: 2320,
           ttft_ms: 700,
-          total_ms: 7400,
+          total_ms: 9700,
           prompt_tokens: 5622,
           completion_tokens: 348,
           reasoning_tokens: 154,
-          tool_calls: 1,
+          tool_calls: 2,
           tool_errors: 0,
           provider_tok_per_sec: 32.6,
           provider_prompt_tok_per_sec: 18.3,

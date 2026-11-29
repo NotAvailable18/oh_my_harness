@@ -1836,3 +1836,125 @@ input[type="color"] {
     font-size: 1.3rem;
   }
 }
+
+/* ─── профили агента ─────────────────────────────────────────────── */
+.pickwrap.profile .menu button {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+
+.pickwrap.profile .menu .sub {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.pickwrap.profile .menu .ptl {
+  color: var(--text-3);
+  font: 10px var(--mono);
+}
+
+.pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* полный вывод инструмента: свёрнут/развёрнут на месте */
+.toutput {
+  margin-top: 6px;
+}
+
+.toutput summary {
+  font: 10.5px var(--mono);
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+}
+
+.toutput summary::-webkit-details-marker {
+  display: none;
+}
+
+.toutput summary::before {
+  content: "▸ ";
+  color: var(--accent);
+}
+
+.toutput[open] summary::before {
+  content: "▾ ";
+}
+
+.toutput pre {
+  max-height: 18rem;
+  overflow: auto;
+}
+
+.pf-row {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr auto;
+  gap: 0.6rem;
+  align-items: start;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--panel-2);
+  margin-bottom: 0.5rem;
+}
+
+.pf-pick {
+  padding-top: 2px;
+}
+
+.pf-main b {
+  font-size: 0.85rem;
+}
+
+.pf-id {
+  font: 10px var(--mono);
+  color: var(--text-3);
+  margin-left: 0.4rem;
+}
+
+.pf-desc {
+  margin: 0.25rem 0 0.15rem;
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.pf-tools {
+  color: var(--text-3);
+  font: 10.5px var(--mono);
+}
+
+.pf-prev {
+  margin-top: 0.4rem;
+  white-space: pre-wrap;
+  font: 10.5px/1.5 var(--mono);
+  color: var(--text-2);
+  background: var(--panel-3);
+  border-radius: var(--r-sm);
+  padding: 0.4rem 0.55rem;
+}
+
+.pf-acts {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.pf-prompt {
+  min-height: 11rem;
+  font: 12px/1.55 var(--mono);
+  resize: vertical;
+}
+
+.checks.tools .chk code {
+  font: 11px var(--mono);
+}
+
+.hint-inline {
+  display: block;
+  color: var(--text-3);
+  font: 10px var(--mono);
+  font-style: normal;
+}

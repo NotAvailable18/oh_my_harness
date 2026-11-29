@@ -16,6 +16,20 @@ export interface SessionMeta {
   messages: number;
   est_tokens: number;
   updated_at: string;
+  /** профиль заморожен при создании сессии */
+  profile?: string | null;
+}
+
+/** Профиль агента: свой системный промпт + разрешённые инструменты. */
+export interface Profile {
+  id: string;
+  name: string;
+  description: string;
+  /** null — базовый промпт ядра */
+  prompt: string | null;
+  /** пустой массив — все инструменты */
+  tools: string[];
+  builtin: boolean;
 }
 
 export interface ReasoningLevel {
@@ -73,6 +87,8 @@ export interface GuiSettings {
   reasoning_mode: string | null;
   fake: boolean;
   ui: UiPrefs;
+  /** профиль по умолчанию для новых чатов */
+  profile_id: string;
 }
 
 export interface TurnStats {
