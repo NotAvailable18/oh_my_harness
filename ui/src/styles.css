@@ -759,6 +759,11 @@ select:focus {
   .insp {
     transition: none;
   }
+
+  .modal,
+  .backdrop {
+    animation: none;
+  }
 }
 
 .insp .tabs {
@@ -908,13 +913,43 @@ select:focus {
   border: 1px solid var(--hair-2);
   border-radius: var(--r-lg);
   padding: 1rem 1.15rem;
+  animation: modal-in 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* настройки: слева навигация, справа содержимое */
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.7rem) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.backdrop {
+  animation: backdrop-in 0.16s ease-out;
+}
+
+/* настройки: фиксированный размер — секции не скачут, содержимое скроллится внутри */
 .modal.settings {
   width: min(56rem, 94vw);
+  height: min(34rem, 86vh);
+  max-height: none;
   display: grid;
   grid-template-columns: 12.5rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
 }
@@ -954,6 +989,7 @@ select:focus {
 }
 
 .set-body {
+  min-height: 0;
   padding: 0.9rem 1.15rem 1.1rem;
   overflow-y: auto;
 }
