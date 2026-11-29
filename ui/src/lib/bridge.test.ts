@@ -63,6 +63,19 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect((events.at(-1) as { error: string | null }).error).toBeNull();
   });
 
+  it("вложения: ход с картинкой и голосом даёт notice и растит счётчик сообщений", async () => {
+    const before = (await b.listSessions("ws-demo1")).find((s) => s.id === "s-1001")!.messages;
+    await b.runTurn("ws-demo1", "s-1001", "глянь картинку", [
+      { kind: "image", name: "shot.png", mime: "image/png", size: 1234, data: "AAA" },
+      { kind: "audio", name: "voice.webm", mime: "audio/webm", size: 2048, data: "BBB" },
+    ]);
+    const notice = events.find((e) => e.type === "notice");
+    expect(notice && "text" in notice ? notice.text : "").toContain("shot.png");
+    expect(notice && "text" in notice ? notice.text : "").toContain("voice.webm");
+    const after = (await b.listSessions("ws-demo1")).find((s) => s.id === "s-1001")!.messages;
+    expect(after).toBeGreaterThan(before);
+  });
+
   it("profiles: list, edit prompt/tools, delete only custom, session lock", async () => {
     const list = await b.listProfiles();
     expect(list.length).toBeGreaterThanOrEqual(3);

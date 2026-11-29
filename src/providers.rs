@@ -47,6 +47,9 @@ pub struct ModelInfo {
     pub max_output: Option<usize>,
     /// Vision support detected from `architecture.input_modalities`.
     pub images: Option<bool>,
+    /// Аудио (`input_audio`) — detection по модалитям, правится галкой в настройках.
+    #[serde(default)]
+    pub audio: Option<bool>,
     /// у этой модели есть уровни раздумий
     #[serde(default = "yes_bool")]
     pub reasoning_enabled: bool,
@@ -62,6 +65,7 @@ impl ModelInfo {
             context: None,
             max_output: None,
             images: None,
+            audio: None,
             reasoning_enabled: true,
             reasoning_levels: default_levels(),
         }
@@ -217,6 +221,16 @@ fn detect_images(v: &Value) -> Option<bool> {
     )
 }
 
+/// Аудио: модалиты с "audio"/"speech".
+fn detect_audio(v: &Value) -> Option<bool> {
+    let mods = v.get("architecture")?.get("input_modalities")?.as_array()?;
+    Some(
+        mods.iter()
+            .filter_map(Value::as_str)
+            .any(|m| m.eq_ignore_ascii_case("audio") || m.eq_ignore_ascii_case("speech")),
+    )
+}
+
 /// Parse `GET /v1/models` responses (OpenAI shape; tolerant to extra fields).
 pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
     let mut out = Vec::new();
@@ -238,6 +252,7 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 id: id.to_string(),
                 context,
                 images: detect_images(m),
+                audio: detect_audio(m),
                 ..ModelInfo::new(id.to_string())
             });
         }
@@ -272,6 +287,7 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
         out.push(ModelInfo {
             display: kept.and_then(|k| k.display.clone()).or(f.display),
             images: kept.and_then(|k| k.images).or(f.images),
+            audio: kept.and_then(|k| k.audio).or(f.audio),
             max_output: kept.and_then(|k| k.max_output).or(f.max_output),
             reasoning_enabled: kept.map(|k| k.reasoning_enabled).unwrap_or(f.reasoning_enabled),
             reasoning_levels: match kept {
@@ -347,6 +363,7 @@ impl GuiSettings {
             fake: self.fake,
             // vision включаем только когда модель помечена как принимающая картинки
             vision: model.and_then(|m| m.images).unwrap_or(false),
+            audio: model.and_then(|m| m.audio).unwrap_or(false),
             profile_id: profile.map(|x| x.id.clone()).unwrap_or_else(|| self.profile_id.clone()),
             profile_prompt: profile.and_then(|x| x.prompt.clone()),
             allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),
@@ -365,7 +382,7 @@ mod tests {
             "object": "list",
             "data": [
                 {"id": "qwen-vl", "context_length": 262144,
-                 "architecture": {"input_modalities": ["text", "image"]}},
+                 "architecture": {"input_modalities": ["text", "image", "audio"]}},
                 {"id": "qwen-text", "max_model_len": 8192,
                  "architecture": {"input_modalities": ["text"]}},
                 {"id": "no-meta"},
@@ -375,10 +392,13 @@ mod tests {
         let m = parse_models(&v);
         assert_eq!(m.len(), 3);
         assert_eq!(m[0].images, Some(true));
+        assert_eq!(m[0].audio, Some(true));
         assert_eq!(m[0].context, Some(262144));
         assert_eq!(m[1].images, Some(false));
+        assert_eq!(m[1].audio, Some(false));
         assert_eq!(m[1].context, Some(8192));
         assert_eq!(m[2].images, None);
+        assert_eq!(m[2].audio, None);
         assert_eq!(m[2].context, None);
     }
 
@@ -386,6 +406,7 @@ mod tests {
     fn merge_keeps_selection_and_manual_image_flag() {
         let mut own = ModelInfo::new("a");
         own.images = Some(true);
+        own.audio = Some(true);
         own.display = Some("Qwen VL".into());
         own.max_output = Some(8192);
         own.reasoning_levels = vec![ReasoningLevel {
@@ -405,6 +426,7 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].context, Some(4096));
         assert_eq!(m[0].images, Some(true));
+        assert_eq!(m[0].audio, Some(true));
         assert_eq!(m[0].display.as_deref(), Some("Qwen VL"));
         assert_eq!(m[0].max_output, Some(8192));
         assert_eq!(m[0].reasoning_levels.len(), 1);

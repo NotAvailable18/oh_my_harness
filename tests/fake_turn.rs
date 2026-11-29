@@ -37,6 +37,7 @@ async fn fake_turn_streams_everything() {
         reasoning_mode: None,
         fake: true,
         vision: false,
+        audio: false,
         profile_id: "codex".into(),
         profile_prompt: None,
         allowed_tools: Vec::new(),
@@ -64,7 +65,7 @@ async fn fake_turn_streams_everything() {
             }
             _ => {}
         };
-        run_turn(&cfg, &mut session, "покажи проект", &mut sink).await.unwrap();
+        run_turn(&cfg, &mut session, "покажи проект", &[], &mut sink).await.unwrap();
     }
 
     assert!(reasoning.contains("fake-режиме"), "reasoning streamed: {reasoning}");

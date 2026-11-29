@@ -78,6 +78,31 @@ pub fn meta_line(profile_id: &str) -> Value {
     serde_json::json!({ "type": "meta", "profile": profile_id })
 }
 
+/// base64-вложения не считаем по длине: картинка/аудио стоят константу,
+/// иначе одно фото выбрасывало бы всю историю из окна.
+const MEDIA_TOKENS: usize = 800;
+
+fn part_cost(part: &Value) -> usize {
+    match part.get("type").and_then(Value::as_str) {
+        Some("text") => estimate_tokens(part.get("text").and_then(Value::as_str).unwrap_or("")),
+        Some("image_url") | Some("input_audio") => MEDIA_TOKENS,
+        _ => estimate_tokens(&part.to_string()),
+    }
+}
+
+/// Стоимость сообщения для бюджета окна.
+fn request_cost(msg: &Value) -> usize {
+    let mut cost = match msg.get("content") {
+        Some(Value::Array(parts)) => parts.iter().map(part_cost).sum::<usize>(),
+        Some(Value::String(s)) => estimate_tokens(s),
+        _ => estimate_tokens(&requestable(msg).to_string()),
+    };
+    if let Some(calls) = msg.get("tool_calls") {
+        cost += estimate_tokens(&calls.to_string());
+    }
+    cost + 8
+}
+
 /// A message as it should appear in the request body.
 fn requestable(msg: &Value) -> Value {
     let mut m = msg.clone();
@@ -109,10 +134,7 @@ pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     let mut picked: Vec<&Value> = Vec::new();
     let mut used = 0usize;
     for g in groups.iter().rev() {
-        let cost: usize = g
-            .iter()
-            .map(|m| estimate_tokens(&requestable(m).to_string()))
-            .sum();
+        let cost: usize = g.iter().map(|m| request_cost(m)).sum();
         if used + cost > budget_tokens && !picked.is_empty() {
             break;
         }
@@ -145,6 +167,28 @@ mod tests {
 
         let w2 = window_messages(&msgs, 10_000);
         assert_eq!(w2.len(), 4);
+    }
+
+    #[test]
+    fn media_attachments_cost_a_constant_not_their_base64_length() {
+        let big = "A".repeat(200_000);
+        let msgs = vec![
+            json!({"role": "user", "content": "вопрос до картинки ".repeat(30)}),
+            json!({"role": "user", "content": [
+                {"type": "text", "text": "вот снимок"},
+                {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", big)}}
+            ]}),
+        ];
+        // ~800 токенов на фото: при бюджете 10k в окно попадает вся история,
+        // хотя base64 тут на ~66k токенов, если считать его по длине
+        let w = window_messages(&msgs, 10_000);
+        assert_eq!(w.len(), 2);
+        let cost = request_cost(&msgs[1]);
+        assert!(cost < 1000, "cost={cost}");
+        // маленький бюджет оставляет только самое свежее (само фото не выбрасывается)
+        let tight = window_messages(&msgs, 300);
+        assert_eq!(tight.len(), 1);
+        assert!(tight[0]["content"].is_array());
     }
 
     #[test]

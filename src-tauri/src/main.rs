@@ -189,6 +189,7 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
 }
 
 /// One agent turn; progress arrives as `moh://event`.
+/// `attachments` — файлы/голос, собранные на стороне GUI (base64 для картинок и аудио).
 #[tauri::command]
 async fn run_turn(
     app: tauri::AppHandle,
@@ -196,6 +197,7 @@ async fn run_turn(
     workspace_id: String,
     session_id: String,
     text: String,
+    attachments: Vec<harness::attachments::Attachment>,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
     let mut settings = providers::load_settings(&state.root);
@@ -230,7 +232,7 @@ async fn run_turn(
     };
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
-    let result = agent::run_turn(&cfg, &mut session, &text, &mut sink).await;
+    let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
     app.emit(
         "moh://event",
         json!({"type": "done", "error": result.as_ref().err().map(|e| format!("{e:#}"))}),

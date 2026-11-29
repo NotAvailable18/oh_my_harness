@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
+import type { Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
@@ -191,14 +191,22 @@ export default function App() {
     }
   }
 
-  async function send(text: string) {
-    if (!backend || !wsId || !sessionId || !text.trim() || running) return;
-    setBlocks((b) => [...b, { kind: "user", id: nid(), text }]);
+  async function send(text: string, attachments: Attachment[] = []) {
+    if (!backend || !wsId || !sessionId || (!text.trim() && attachments.length === 0) || running) return;
+    setBlocks((b) => [
+      ...b,
+      {
+        kind: "user",
+        id: nid(),
+        text,
+        meta: attachments.length ? { attachments } : undefined,
+      },
+    ]);
     setRunning(true);
     setStats(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
     try {
-      await backend.runTurn(wsId, sessionId, text);
+      await backend.runTurn(wsId, sessionId, text, attachments);
     } catch (err) {
       setError(String(err));
       setRunning(false);
@@ -302,6 +310,9 @@ export default function App() {
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
         onPickProfile={(id) => void pickProfile(id)}
+        onPickModel={(providerId, modelId) =>
+          void patchSettings((s) => ({ ...s, active_provider: providerId, selected_model: modelId }))
+        }
       />
       <Inspector
         stats={stats}

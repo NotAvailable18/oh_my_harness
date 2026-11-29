@@ -786,6 +786,10 @@ select:focus {
 }
 
 .row2 .send {
+  margin-left: 0.35rem;
+}
+
+.row2 .mic {
   margin-left: auto;
 }
 
@@ -1848,11 +1852,21 @@ input[type="color"] {
   color: var(--text-2);
   font-size: 11px;
   font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pickwrap.profile .menu .ptl {
   color: var(--text-3);
   font: 10px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pickwrap.profile .menu {
+  width: min(24rem, 80vw);
 }
 
 .pill:disabled {
@@ -1957,4 +1971,340 @@ input[type="color"] {
   color: var(--text-3);
   font: 10px var(--mono);
   font-style: normal;
+}
+
+/* ─── пикер моделей: поиск + группы по провайдерам ─────────────────── */
+.pickwrap.model .menu {
+  top: auto;
+  bottom: calc(100% + 0.4rem);
+  left: 0;
+  right: auto;
+  width: min(32rem, 84vw);
+  max-height: min(26rem, 60vh);
+  overflow: auto;
+}
+
+/* пилла не режет имя по-скриптовому: ширина ограничена, многоточие делает CSS */
+.pickwrap.model .pill {
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msearch {
+  position: sticky;
+  top: 0;
+  margin: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--panel-3);
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: 0.82rem var(--ui);
+}
+
+.msearch:focus {
+  outline: none;
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.msec {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.55rem 0.2rem;
+  color: var(--text-3);
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-top: 1px solid var(--hair);
+}
+
+.msec:first-child {
+  border-top: 0;
+}
+
+.msec b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.mcount {
+  margin-left: auto;
+  font: 10px var(--mono);
+  color: var(--text-3);
+}
+
+.mrow {
+  align-items: flex-start;
+  width: 100%;
+}
+
+.mtick {
+  color: var(--accent);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.mrow:not(.on) .mtick {
+  color: var(--text-3);
+}
+
+.mtext {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mtext b {
+  font: 12.5px var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mtext .sub {
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mtext .ptl {
+  color: var(--text-3);
+  font: 10px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mempty {
+  padding: 0.7rem 0.6rem;
+  color: var(--text-3);
+  font-size: 0.8rem;
+}
+
+.mfoot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.2rem 0.3rem;
+  border-top: 1px solid var(--hair);
+}
+
+/* ─── вложения: файлы и запись голоса ──────────────────────────────── */
+.att-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.1rem 0 0.35rem;
+}
+
+.att {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem;
+  background: var(--panel-2);
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  font-size: 11px;
+  max-width: 22rem;
+}
+
+.att b {
+  font: 11px var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.att span {
+  color: var(--text-3);
+  font: 10px var(--mono);
+  white-space: nowrap;
+}
+
+.att button {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 0.15rem;
+}
+
+.att button:hover {
+  color: #f87171;
+}
+
+.att.audio {
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+.att.image {
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+.att-note {
+  color: var(--text-2);
+  font-size: 11px;
+  padding: 0.15rem 0 0.35rem;
+}
+
+.att-note.bad {
+  color: #fca5a5;
+}
+
+.icon {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 1px solid var(--hair-2);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon:hover {
+  color: var(--text);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.icon.mic.rec {
+  width: auto;
+  padding: 0 0.7rem;
+  color: #fff;
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(239, 68, 68, 0.7);
+  animation: mic-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
+
+/* строка записанного голоса: удалить или отправить */
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem;
+  margin-bottom: 0.35rem;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.voice-row .vd {
+  font-size: 0.9rem;
+}
+
+.voice-row b {
+  font: 11px var(--mono);
+  color: var(--text);
+}
+
+.voice-row span {
+  font: 10px var(--mono);
+  color: var(--text-3);
+}
+
+.voice-row .ghost {
+  margin-left: auto;
+  border: 1px solid var(--hair-2);
+  background: none;
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 0.3rem 0.6rem;
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+
+.voice-row .ghost:hover {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+/* вложения в бабле пользователя: предпросмотр картинки, плеер голоса, текстовый файл */
+.msg-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.att-media {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 100%;
+}
+
+.att-media img {
+  display: block;
+  max-width: 280px;
+  max-height: 200px;
+  border-radius: 10px;
+  border: 1px solid var(--hair-2);
+  background: #000;
+}
+
+.att-media audio {
+  width: 240px;
+  height: 32px;
+}
+
+.att-media .dl {
+  font: 10px var(--mono);
+  color: var(--text-3);
+  text-decoration: none;
+}
+
+.att-media .dl:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.att-media.file {
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  padding: 0.4rem 0.5rem;
+  background: var(--panel-2);
+}
+
+.att-media.file b {
+  font: 11px var(--mono);
+  color: var(--text);
+}
+
+.att-media.file span {
+  font: 10px var(--mono);
+  color: var(--text-3);
+}
+
+.att-media.file details summary {
+  font: 10px var(--mono);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.att-media.file pre {
+  max-height: 8rem;
+  overflow: auto;
+  font: 10px var(--mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  margin-top: 0.3rem;
 }

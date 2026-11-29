@@ -155,6 +155,7 @@ export default function Providers(p: Props) {
               display: prev.display,
               max_output: prev.max_output,
               images: prev.images ?? m.images,
+              audio: prev.audio ?? m.audio,
               reasoning_enabled: prev.reasoning_enabled,
               reasoning_levels: prev.reasoning_levels,
             }
@@ -349,12 +350,13 @@ export default function Providers(p: Props) {
               <span className="mono">{m.display || m.id}</span>
               {m.context && <span className="k">контекст {m.context}</span>}
               {m.images === true && <span className="k">vision</span>}
+              {m.audio === true && <span className="k">аудио</span>}
             </label>
           ))
         )}
         <button
           className="add-wide"
-          onClick={() => setForm((f) => ({ ...f, models: [...f.models, { id: "new-model", context: null, images: null }] }))}
+          onClick={() => setForm((f) => ({ ...f, models: [...f.models, { id: "new-model", context: null, images: null, audio: null }] }))}
         >
           ＋ Добавить модель
         </button>
@@ -508,6 +510,14 @@ export default function Providers(p: Props) {
                       />
                       Изображения
                     </label>
+                    <label className="chk">
+                      <input
+                        type="checkbox"
+                        checked={m.audio === true}
+                        onChange={(e) => set((prov) => (prov.models.find((x) => x.id === m.id)!.audio = e.target.checked))}
+                      />
+                      Аудио
+                    </label>
                   </div>
                 </div>
 
@@ -593,6 +603,7 @@ export default function Providers(p: Props) {
               context: null,
               max_output: null,
               images: null,
+              audio: null,
               reasoning_enabled: true,
               reasoning_levels: DEFAULT_LEVELS(),
             })

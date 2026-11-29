@@ -3,6 +3,7 @@
 //! in Rust, the frontend is only a renderer.
 
 pub mod agent;
+pub mod attachments;
 pub mod config;
 pub mod fake;
 pub mod llm;

@@ -32,13 +32,36 @@ pub enum StreamEvent<'a> {
 }
 
 /// One user turn: loop model→tools→model until the model stops calling tools.
+/// `attachments` — файлы/голос из GUI; неподдерживаемые уходят в Notice, а не молча.
 pub async fn run_turn(
     cfg: &Config,
     session: &mut Session,
     user_text: &str,
+    attachments: &[crate::attachments::Attachment],
     sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
-    session.push(json!({ "role": "user", "content": user_text }))?;
+    let (content, skipped) =
+        crate::attachments::user_content(user_text, attachments, cfg.vision, cfg.audio);
+    if !skipped.is_empty() {
+        let note = format!(
+            "вложения не отправлены (модель {} их не принимает): {}",
+            cfg.model,
+            skipped.join(", ")
+        );
+        sink(StreamEvent::Notice(&note));
+    }
+    session.push(json!({ "role": "user", "content": content }))?;
+    // медиа (картинки/аудио) сохраняем рядом с сессией: предпросмотр, воспроизведение,
+    // выгрузка. В запрос это не попадает — служебная строка типа `meta`.
+    let saved = crate::attachments::save_media(&cfg.session_path, attachments);
+    if !saved.is_empty() {
+        session.push(json!({
+            "type": "meta",
+            "media": saved.iter().map(|(p, n)| json!({ "path": p, "name": n })).collect::<Vec<_>>()
+        }))?;
+        let note = format!("сохранено в сессию: {}", saved.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", "));
+        sink(StreamEvent::Notice(&note));
+    }
     let system = build_system_prompt(cfg);
     let turn_started = Instant::now();
     let mut stats = TurnStats::default();

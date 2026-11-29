@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
+import type { Attachment, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
 
 export interface Backend {
   appRoot(): Promise<string>;
@@ -22,7 +22,7 @@ export interface Backend {
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
-  runTurn(workspaceId: string, sessionId: string, text: string): Promise<void>;
+  runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** управление нативным окном (в mock — no-op) */
   win: {
@@ -59,7 +59,8 @@ async function tauriBridge(): Promise<Backend> {
       invoke<boolean>("set_session_profile", { workspaceId, sessionId, profile }),
     listTools: () => invoke<string[]>("list_tools"),
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
-    runTurn: (workspaceId, sessionId, text) => invoke<void>("run_turn", { workspaceId, sessionId, text }),
+    runTurn: (workspaceId, sessionId, text, attachments) =>
+      invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -89,8 +90,18 @@ function model(
   max_output: number,
   images: boolean | null,
   reasoning = true,
+  audio: boolean | null = null,
 ): ModelInfo {
-  return { id, display, context, max_output, images, reasoning_enabled: reasoning, reasoning_levels: LEVELS };
+  return {
+    id,
+    display,
+    context,
+    max_output,
+    images,
+    audio,
+    reasoning_enabled: reasoning,
+    reasoning_levels: LEVELS,
+  };
 }
 
 function fakeProvider(): Provider {
@@ -103,7 +114,7 @@ function fakeProvider(): Provider {
     models: [
       model("qwen3.8-flash-next-gyro-gyro-m", "qwen3.8-flash-next-gyro", 262144, 131072, false),
       model("qwen3.8-flash-next-iq2_xs", "qwen3.8-flash-next-iq", 262144, 131072, false),
-      model("inking-2-mini-gsq-rco-iq3_s", "inking-2-mini-gsq-rco", 131072, 65536, true),
+      model("inking-2-mini-gsq-rco-iq3_s", "inking-2-mini-gsq-rco", 131072, 65536, true, true, true),
     ],
     selected_model: "qwen3.8-flash-next-gyro-gyro-m",
     send_images: null,
@@ -274,15 +285,24 @@ export function mockBackend(): Backend {
       await sleep(350);
       const p = settings.providers.find((x) => x.id === providerId) ?? fakeProvider();
       const fresh: ModelInfo[] = [
-        { id: p.models[0]?.id ?? "scripted-model", context: 262144, images: false },
-        { id: "llama-3.3-70b-instruct", context: 131072, images: false },
-        { id: "qwen3-vl-8b-instruct", context: 32768, images: true },
+        { id: p.models[0]?.id ?? "scripted-model", context: 262144, images: false, audio: false },
+        { id: "llama-3.3-70b-instruct", context: 131072, images: false, audio: false },
+        { id: "qwen3-vl-8b-instruct", context: 32768, images: true, audio: true },
       ];
       p.models = fresh;
       p.selected_model = fresh[0].id;
       return fresh;
     },
-    runTurn: async (_workspaceId, _sessionId, text) => {
+    runTurn: async (workspaceId, sessionId, text, attachments = []) => {
+      const list = sessions[workspaceId] ?? [];
+      const meta = list.find((s) => s.id === sessionId);
+      if (meta) meta.messages += 2 + attachments.length;
+      if (attachments.length) {
+        emit({
+          type: "notice",
+          text: `вложений: ${attachments.length} — ${attachments.map((a) => `${a.name} (${a.kind})`).join(", ")}`,
+        });
+      }
       emit({ type: "round", round: 1 });
       for (const part of ["Разбираю запрос: ", `«${text.slice(0, 40)}». `, "Сначала посмотрю ", "структуру проекте."]) {
         emit({ type: "reasoning", text: part });

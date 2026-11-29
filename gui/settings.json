@@ -52,5 +52,6 @@
     "veil": 0.05,
     "panel": 0.3,
     "bg": "#2a2a2e"
-  }
+  },
+  "profile_id": "chat"
 }

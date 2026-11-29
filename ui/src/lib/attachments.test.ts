@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { acceptedBy, activeModel, fromBlob, fromFile, kindOf } from "./attachments";
+import type { Attachment, GuiSettings, ModelInfo } from "../types";
+
+const settings = {
+  providers: [
+    {
+      id: "local",
+      name: "Локальный",
+      base_url: "http://x/v1",
+      api_key: "local",
+      api_key_env: null,
+      models: [
+        { id: "text-model", context: 8192, images: false, audio: false },
+        { id: "vl", context: 32768, images: true, audio: true },
+      ],
+      selected_model: "text-model",
+      send_images: null,
+      protocol: "openai",
+    },
+  ],
+  active_provider: "local",
+  selected_model: null,
+  context_budget_tokens: 16000,
+  max_tool_rounds: 12,
+  show_reasoning: true,
+  pretty: true,
+  reasoning_mode: "on",
+  fake: true,
+  ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
+  profile_id: "codex",
+} as unknown as GuiSettings;
+
+describe("attachments: типы и чтение файлов", () => {
+  it("классифицирует по mime и расширению", () => {
+    expect(kindOf({ name: "a.png", type: "image/png" })).toBe("image");
+    expect(kindOf({ name: "voice.webm", type: "" })).toBe("audio");
+    expect(kindOf({ name: "main.rs", type: "" })).toBe("text");
+    expect(kindOf({ name: "Cargo.toml", type: "application/octet-stream" })).toBe("text");
+    expect(kindOf({ name: "bin.exe", type: "application/octet-stream" })).toBeNull();
+  });
+
+  it("текстовый файл читается целиком до лимита", async () => {
+    const body = "fn main() {}\n".repeat(10);
+    const f = new File([body], "main.rs", { type: "text/plain" });
+    const a = await fromFile(f);
+    expect(a?.kind).toBe("text");
+    expect(a?.text).toContain("fn main()");
+    expect(a?.data).toBeUndefined();
+  });
+
+  it("картинка отдаётся base64 без data:-префикса", async () => {
+    const png = new Uint8Array([137, 80, 78, 71]);
+    const f = new File([png], "shot.png", { type: "image/png" });
+    const a = await fromFile(f);
+    expect(a?.kind).toBe("image");
+    // 89 50 4E 47 → iVBORw== (base64 без data:-префикса)
+    expect(a?.data).toBe("iVBORw==");
+    expect(a?.data).not.toContain(",");
+  });
+
+  it("запись голоса → аудио-вложение", async () => {
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" });
+    const a = await fromBlob(blob, "voice-20261130-0200.webm");
+    expect(a.kind).toBe("audio");
+    expect(a.name).toBe("voice-20261130-0200.webm");
+    expect(a.size).toBe(4);
+    expect(a.mime).toBe("audio/webm");
+  });
+});
+
+describe("attachments: что принимает модель", () => {
+  const img: Attachment = { kind: "image", name: "a.png", mime: "image/png", size: 10, data: "AAA" };
+  const voice: Attachment = { kind: "audio", name: "v.webm", mime: "audio/webm", size: 10, data: "BBB" };
+  const txt: Attachment = { kind: "text", name: "x.rs", mime: "text/plain", size: 10, text: "fn x(){}" };
+
+  it("текстовая модель refuses картинки и аудио", () => {
+    const m = activeModel(settings) as ModelInfo;
+    expect(m.id).toBe("text-model");
+    expect(acceptedBy(m, [txt]).ok).toBe(true);
+    expect(acceptedBy(m, [img]).ok).toBe(false);
+    expect(acceptedBy(m, [voice]).why).toContain("Аудио");
+  });
+
+  it("vl+audio модель принимает всё", () => {
+    settings.selected_model = "vl";
+    const m = activeModel(settings) as ModelInfo;
+    expect(acceptedBy(m, [img, voice, txt]).ok).toBe(true);
+    settings.selected_model = null;
+  });
+});

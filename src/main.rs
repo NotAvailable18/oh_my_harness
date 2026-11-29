@@ -196,7 +196,7 @@ async fn main() -> Result<()> {
             std::io::stdout().flush().ok();
         };
 
-        match agent::run_turn(&cfg, &mut session, &line, &mut sink).await {
+        match agent::run_turn(&cfg, &mut session, &line, &[], &mut sink).await {
             Ok(()) => {
                 print!("{}", renderer.finalize());
                 std::io::stdout().flush().ok();

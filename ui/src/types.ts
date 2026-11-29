@@ -47,6 +47,8 @@ export interface ModelInfo {
   /** лимит генерации (max_tokens) */
   max_output?: number | null;
   images: boolean | null;
+  /** модель принимает аудио (input_audio) — галка в настройках модели */
+  audio?: boolean | null;
   /** есть ли у модели уровни раздумий */
   reasoning_enabled?: boolean;
   reasoning_levels?: ReasoningLevel[];
@@ -133,4 +135,16 @@ export interface Block {
   id: number;
   text?: string;
   meta?: Record<string, unknown>;
+}
+
+/** Вложение сообщения: файл с диска или запись голоса. */
+export interface Attachment {
+  kind: "text" | "image" | "audio";
+  name: string;
+  mime: string;
+  size: number;
+  /** base64 без префикса `data:` (image/audio) */
+  data?: string | null;
+  /** содержимое текстового файла */
+  text?: string | null;
 }
