@@ -65,7 +65,7 @@ cargo run
 
 ## Тесты
 ```
-cargo test                     # ядро: 46 unit + 4 integration (fake-ход и реальный exec без сети)
+cargo test                     # ядро: 47 unit + 4 integration (fake-ход и реальный exec без сети)
 cd ui && npx vitest run        # frontend: format-хелперы, mock-бэкенд, профили, пикер моделей, вложения
 ```
 

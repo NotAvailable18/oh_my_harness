@@ -203,12 +203,26 @@ export default function App() {
       setError("нет соединения с ядром — перезапусти npm run tauri dev");
       return;
     }
-    if (!wsId || !sessionId) {
-      setError("не выбраны проект или сессия");
+    if (!wsId) {
+      setError("не выбран проект");
       return;
     }
     if (!text.trim() && attachments.length === 0) return;
     if (running) return;
+
+    // в пустом проекте первое сообщение само создаёт сессию
+    let sid = sessionId;
+    if (!sid) {
+      try {
+        const created = await backend.createSession(wsId, undefined, profileId ?? settings?.profile_id);
+        setSessions(await backend.listSessions(wsId));
+        setSessionId(created.id);
+        sid = created.id;
+      } catch (err) {
+        setError(String(err));
+        return;
+      }
+    }
     setBlocks((b) => [
       ...b,
       {
@@ -222,7 +236,7 @@ export default function App() {
     setStats(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
     try {
-      await backend.runTurn(wsId, sessionId, text, attachments);
+      await backend.runTurn(wsId, sid, text, attachments);
     } catch (err) {
       setError(String(err));
       setRunning(false);

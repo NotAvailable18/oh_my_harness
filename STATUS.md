@@ -207,7 +207,7 @@
   акцент фиолетовый, моно для путей).
 
 ## Тесты
-- Rust: 46 unit + 4 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`) — зелёные.
+- Rust: 47 unit + 4 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`) — зелёные.
   Integration проверяет: раздумья стримятся, тул отработал, ответ собран, 2 раунда,
   скорость посчитана, `reasoning` вырезан из окна запроса и остался в JSONL;
   `exec` реально запускает PowerShell и возвращает вывод.

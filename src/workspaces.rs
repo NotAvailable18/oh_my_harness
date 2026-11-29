@@ -54,7 +54,14 @@ pub fn load_workspaces(root: &Path) -> Result<Vec<Workspace>> {
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let file: RegistryFile = serde_json::from_str(&raw)
         .with_context(|| format!("parse {}", path.display()))?;
-    Ok(file.workspaces)
+    Ok(file
+        .workspaces
+        .into_iter()
+        .map(|mut w| {
+            w.path = strip_device_prefix(w.path);
+            w
+        })
+        .collect())
 }
 
 pub fn save_workspaces(root: &Path, items: &[Workspace]) -> Result<()> {
@@ -77,16 +84,34 @@ pub fn workspace_id(path: &Path) -> String {
     format!("ws-{:08x}", (h & 0xffff_ffff) as u32)
 }
 
+/// Диалог выбора папки Windows возвращает `\\?\D:\...`, а `canonicalize()`
+/// сохраняет префикс устройства: он уродует отображение и мешает части API.
+/// Снимаем его: `\\?\D:\x` → `D:\x`, `\\?\UNC\srv\share` → `\\srv\share`.
+pub fn strip_device_prefix(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+        return PathBuf::from(format!("\\\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
 pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Option<String>) -> Result<Workspace> {
-    let canonical = path
-        .canonicalize()
-        .with_context(|| format!("not a directory: {}", path.display()))?;
+    let canonical = strip_device_prefix(
+        path.canonicalize()
+            .with_context(|| format!("not a directory: {}", path.display()))?,
+    );
     if !canonical.is_dir() {
         return Err(anyhow!("not a directory: {}", canonical.display()));
     }
     let id = workspace_id(&canonical);
     let mut items = load_workspaces(root)?;
-    if let Some(existing) = items.iter().find(|w| w.id == id) {
+    if let Some(existing) = items
+        .iter()
+        .find(|w| w.id == id || strip_device_prefix(w.path.clone()) == canonical)
+    {
         return Ok(existing.clone());
     }
     let name = name.unwrap_or_else(|| {
@@ -245,6 +270,22 @@ mod tests {
     fn ids_are_stable_and_unique() {
         assert_eq!(workspace_id(Path::new("D:/a/b")), workspace_id(Path::new("d:/A/B")));
         assert_ne!(workspace_id(Path::new("D:/a")), workspace_id(Path::new("D:/b")));
+    }
+
+    #[test]
+    fn strips_windows_device_prefix() {
+        assert_eq!(
+            strip_device_prefix(PathBuf::from("\\\\?\\D:\\AI\\proj")).to_string_lossy(),
+            "D:\\AI\\proj"
+        );
+        assert_eq!(
+            strip_device_prefix(PathBuf::from("\\\\?\\UNC\\srv\\share")).to_string_lossy(),
+            "\\\\srv\\share"
+        );
+        assert_eq!(
+            strip_device_prefix(PathBuf::from("D:\\AI\\proj")).to_string_lossy(),
+            "D:\\AI\\proj"
+        );
     }
 
     #[test]
