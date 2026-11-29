@@ -65,6 +65,19 @@ async function tauriBridge(): Promise<Backend> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const LEVELS = ["off", "low", "medium", "high"].map((l) => ({ level: l, api_value: l }));
+
+function model(
+  id: string,
+  display: string,
+  context: number,
+  max_output: number,
+  images: boolean | null,
+  reasoning = true,
+): ModelInfo {
+  return { id, display, context, max_output, images, reasoning_enabled: reasoning, reasoning_levels: LEVELS };
+}
+
 function fakeProvider(): Provider {
   return {
     id: "local",
@@ -73,11 +86,14 @@ function fakeProvider(): Provider {
     api_key: "local",
     api_key_env: null,
     models: [
-      { id: "qwen3.8-flash-next-gyro-gyro-m", context: 262144, images: false },
-      { id: "qwen3-vl-8b-instruct", context: 32768, images: true },
+      model("qwen3.8-flash-next-gyro-gyro-m", "qwen3.8-flash-next-gyro", 262144, 131072, false),
+      model("qwen3.8-flash-next-iq2_xs", "qwen3.8-flash-next-iq", 262144, 131072, false),
+      model("inking-2-mini-gsq-rco-iq3_s", "inking-2-mini-gsq-rco", 131072, 65536, true),
     ],
     selected_model: "qwen3.8-flash-next-gyro-gyro-m",
     send_images: null,
+    protocol: "openai",
+    kind: null,
   };
 }
 
@@ -100,13 +116,37 @@ export function mockBackend(): Backend {
   let settings: GuiSettings = {
     providers: [fakeProvider(), {
       id: "cloud",
-      name: "DeepSeek (cloud)",
+      name: "DeepSeek",
       base_url: "https://api.deepseek.com/v1",
       api_key: null,
       api_key_env: "DEEPSEEK_API_KEY",
-      models: [{ id: "deepseek-chat", context: 65536, images: null }],
+      models: [model("deepseek-chat", "deepseek-chat", 65536, 8192, null, false)],
       selected_model: "deepseek-chat",
       send_images: false,
+      protocol: "openai",
+      kind: null,
+    }, {
+      id: "strata",
+      name: "strata",
+      base_url: "https://gateway.strata.example/v1",
+      api_key: "sk-…",
+      api_key_env: null,
+      models: [model("strata-large", "strata-large", 131072, 32768, true)],
+      selected_model: "strata-large",
+      send_images: null,
+      protocol: "openai",
+      kind: "custom",
+    }, {
+      id: "llm",
+      name: "llm",
+      base_url: "http://192.168.0.7:8080/v1",
+      api_key: "local",
+      api_key_env: null,
+      models: [model("llama-3.3-70b", "llama-3.3-70b", 131072, 16384, false)],
+      selected_model: "llama-3.3-70b",
+      send_images: null,
+      protocol: "openai",
+      kind: "custom",
     }],
     active_provider: "local",
     selected_model: null,

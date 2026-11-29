@@ -11,6 +11,8 @@ pub struct Config {
     pub workspace: PathBuf,
     pub session_path: PathBuf,
     pub context_budget_tokens: usize,
+    /// лимит генерации конкретной модели (из настроек провайдера)
+    pub max_tokens: Option<usize>,
     pub max_tool_rounds: usize,
     /// REPL display defaults (toggled live with /reasoning and /pretty).
     pub show_reasoning: bool,
@@ -33,6 +35,7 @@ struct FileConfig {
     api_key: Option<String>,
     api_key_env: Option<String>,
     context_budget_tokens: Option<usize>,
+    max_tokens: Option<usize>,
     max_tool_rounds: Option<usize>,
     show_reasoning: Option<bool>,
     pretty: Option<bool>,
@@ -101,6 +104,7 @@ impl Config {
             workspace,
             session_path,
             context_budget_tokens: file_cfg.context_budget_tokens.unwrap_or(8000),
+            max_tokens: file_cfg.max_tokens,
             max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(12),
             show_reasoning: file_cfg.show_reasoning.unwrap_or(true),
             pretty: file_cfg.pretty.unwrap_or(true),

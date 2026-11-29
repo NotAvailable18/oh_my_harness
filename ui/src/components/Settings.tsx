@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { GuiSettings, ModelInfo } from "../types";
+import type { GuiSettings } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 
@@ -38,34 +38,16 @@ export default function Settings(p: Props) {
     });
   }
 
-  async function loadModels() {
-    if (!active) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const models = await p.backend.fetchModels(active.id);
-      patch((s) => {
-        const prov = s.providers.find((x) => x.id === active.id);
-        if (prov) {
-          prov.models = models;
-          prov.selected_model = models[0]?.id ?? null;
-        }
-        s.selected_model = models[0]?.id ?? null;
-      });
-      setMessage(`моделей: ${models.length}`);
-    } catch (e) {
-      setMessage(`ошибка: ${String(e)}`);
-    } finally {
-      setBusy(false);
-    }
+  async function persist() {
+    await p.backend.saveSettings(draft);
+    p.onSaved(draft);
+    savedRef.current = draft;
   }
 
   async function save() {
     setBusy(true);
     try {
-      await p.backend.saveSettings(draft);
-      p.onSaved(draft);
-      savedRef.current = draft;
+      await persist();
       setMessage("сохранено");
       setTimeout(p.onClose, 350);
     } catch (e) {
@@ -98,120 +80,8 @@ export default function Settings(p: Props) {
             </button>
           </div>
 
-          {tab === "providers" && active && (
-            <>
-              <div className="field">
-                <label>Активный провайдер</label>
-                <select value={draft.active_provider} onChange={(e) => patch((s) => (s.active_provider = e.target.value))}>
-                  {draft.providers.map((pr) => (
-                    <option key={pr.id} value={pr.id}>
-                      {pr.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Имя</label>
-                <input
-                  type="text"
-                  value={active.name}
-                  onChange={(e) => patch((s) => (s.providers.find((x) => x.id === active.id)!.name = e.target.value))}
-                />
-              </div>
-              <div className="field">
-                <label>Base URL (v1)</label>
-                <input
-                  type="text"
-                  value={active.base_url}
-                  onChange={(e) => patch((s) => (s.providers.find((x) => x.id === active.id)!.base_url = e.target.value))}
-                />
-              </div>
-              <div className="field">
-                <label>Переменная с ключом</label>
-                <input
-                  type="text"
-                  value={active.api_key_env ?? ""}
-                  placeholder="DEEPSEEK_API_KEY (сам ключ не хранится)"
-                  onChange={(e) => patch((s) => (s.providers.find((x) => x.id === active.id)!.api_key_env = e.target.value || null))}
-                />
-              </div>
-              <div className="field">
-                <label>Режим раздумий</label>
-                <select value={draft.reasoning_mode ?? ""} onChange={(e) => patch((s) => (s.reasoning_mode = e.target.value || null))}>
-                  <option value="">не слать</option>
-                  <option value="on">on</option>
-                  <option value="off">off</option>
-                  <option value="auto">auto</option>
-                </select>
-              </div>
-
-              <div className="set-actions">
-                <button className="btn primary" disabled={busy} onClick={loadModels}>
-                  {busy ? "загрузка…" : "Загрузить модели из API"}
-                </button>
-                <button
-                  className="btn"
-                  onClick={() =>
-                    patch((s) =>
-                      s.providers.push({
-                        id: `p-${Math.random().toString(36).slice(2, 8)}`,
-                        name: "Новый провайдер",
-                        base_url: "http://127.0.0.1:8080/v1",
-                        api_key: "local",
-                        api_key_env: null,
-                        models: [],
-                        selected_model: null,
-                        send_images: null,
-                      })
-                    )
-                  }
-                >
-                  ＋ провайдер
-                </button>
-                <button className="btn" onClick={() => patch((s) => (s.providers = s.providers.filter((x) => x.id !== active.id)))}>
-                  Удалить
-                </button>
-              </div>
-
-              <div className="side-label" style={{ padding: "8px 0 4px" }}>
-                Модели ({active.models.length})
-              </div>
-              {active.models.length === 0 && (
-                <div className="empty" style={{ padding: "10px 0" }}>
-                  моделей нет — загрузите из API или впишите вручную позже
-                </div>
-              )}
-              {active.models.map((m) => (
-                <ModelRow
-                  key={m.id}
-                  model={m}
-                  selected={(draft.selected_model ?? active.selected_model) === m.id}
-                  onPick={() =>
-                    patch((s) => {
-                      s.selected_model = m.id;
-                      s.providers.find((x) => x.id === active.id)!.selected_model = m.id;
-                    })
-                  }
-                />
-              ))}
-
-              <div className="field">
-                <label>Картинки</label>
-                <select
-                  value={active.send_images === null ? "auto" : active.send_images ? "yes" : "no"}
-                  onChange={(e) =>
-                    patch(
-                      (s) =>
-                        (s.providers.find((x) => x.id === active.id)!.send_images = e.target.value === "auto" ? null : e.target.value === "yes")
-                    )
-                  }
-                >
-                  <option value="auto">авто (по данным API)</option>
-                  <option value="yes">слать даже если не подтверждено</option>
-                  <option value="no">не слать</option>
-                </select>
-              </div>
-            </>
+          {tab === "providers" && (
+            <Providers draft={draft} patch={patch} persist={persist} backend={p.backend} busy={busy} setBusy={setBusy} />
           )}
 
           {tab === "tokens" && (
@@ -235,6 +105,50 @@ export default function Settings(p: Props) {
                   value={draft.max_tool_rounds}
                   onChange={(e) => patch((s) => (s.max_tool_rounds = Number(e.target.value) || 12))}
                 />
+              </div>
+              <div className="field">
+                <label>Модель</label>
+                <select
+                  value={draft.selected_model ?? active?.selected_model ?? ""}
+                  onChange={(e) =>
+                    patch((s) => {
+                      s.selected_model = e.target.value || null;
+                      const pr = s.providers.find((x) => x.id === s.active_provider);
+                      if (pr) pr.selected_model = e.target.value || null;
+                    })
+                  }
+                >
+                  {(active?.models ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.display || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Режим раздумий</label>
+                <select value={draft.reasoning_mode ?? ""} onChange={(e) => patch((s) => (s.reasoning_mode = e.target.value || null))}>
+                  <option value="">не слать</option>
+                  <option value="on">on (значение «high» из таблицы модели)</option>
+                  <option value="off">off</option>
+                  <option value="auto">auto</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Картинки</label>
+                <select
+                  value={active?.send_images === null || !active ? "auto" : active.send_images ? "yes" : "no"}
+                  onChange={(e) =>
+                    patch((s) => {
+                      const pr = s.providers.find((x) => x.id === s.active_provider);
+                      if (pr) pr.send_images = e.target.value === "auto" ? null : e.target.value === "yes";
+                    })
+                  }
+                >
+                  <option value="auto">авто (по данным API)</option>
+                  <option value="yes">слать даже если не подтверждено</option>
+                  <option value="no">не слать</option>
+                </select>
               </div>
               <div className="sec" style={{ marginTop: 10 }}>
                 <div className="mini">
@@ -311,29 +225,20 @@ export default function Settings(p: Props) {
 
           {message && <div className="warn-note" style={{ marginTop: 10 }}>⚠ {message}</div>}
 
-          <div className="set-actions">
-            <button className="btn primary" disabled={busy} onClick={save}>
-              Сохранить
-            </button>
-            <button className="btn" onClick={p.onClose}>
-              Отмена
-            </button>
-          </div>
+          {tab !== "providers" && (
+            <div className="set-actions">
+              <button className="btn primary" disabled={busy} onClick={save}>
+                Сохранить
+              </button>
+              <button className="btn" onClick={p.onClose}>
+                Отмена
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function ModelRow({ model, selected, onPick }: { model: ModelInfo; selected: boolean; onPick: () => void }) {
-  return (
-    <div className="mrow" onClick={onPick} role="button" tabIndex={0}>
-      <input type="radio" checked={selected} readOnly />
-      <span style={{ flex: 1 }}>{model.id}</span>
-      {model.context && <span>контекст {group(model.context)}</span>}
-      {model.images === true && <span className="img-badge" style={{ color: "var(--ok)" }}>⛨ vision</span>}
-      {model.images === false && <span className="img-badge" style={{ color: "var(--text-2)" }}>текст</span>}
-      {model.images === null && <span className="img-badge" style={{ color: "var(--warn)" }}>неизвестно</span>}
-    </div>
-  );
-}
+import Providers from "./Providers";

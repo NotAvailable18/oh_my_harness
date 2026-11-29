@@ -18,10 +18,24 @@ export interface SessionMeta {
   updated_at: string;
 }
 
+export interface ReasoningLevel {
+  /** уровень в UI: off / low / medium / high */
+  level: string;
+  /** значение, которое уходит в API */
+  api_value: string;
+}
+
 export interface ModelInfo {
   id: string;
+  /** имя для показа; пусто = сам id */
+  display?: string | null;
   context: number | null;
+  /** лимит генерации (max_tokens) */
+  max_output?: number | null;
   images: boolean | null;
+  /** есть ли у модели уровни раздумий */
+  reasoning_enabled?: boolean;
+  reasoning_levels?: ReasoningLevel[];
 }
 
 export interface Provider {
@@ -33,6 +47,10 @@ export interface Provider {
   models: ModelInfo[];
   selected_model: string | null;
   send_images: boolean | null;
+  /** openai | anthropic | gemini */
+  protocol?: string;
+  /** "custom" — добавлен пользователем */
+  kind?: string | null;
 }
 
 export interface UiPrefs {

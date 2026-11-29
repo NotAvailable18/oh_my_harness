@@ -328,6 +328,9 @@ async fn http_stream(
         "stream": true,
     });
     // Optional thinking knobs: only sent when configured, so strict servers stay happy.
+    if let Some(n) = cfg.max_tokens {
+        body["max_tokens"] = json!(n);
+    }
     if let Some(on) = cfg.enable_thinking {
         body["enable_thinking"] = json!(on);
     }

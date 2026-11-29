@@ -9,12 +9,63 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReasoningLevel {
+    /// уровень в UI: off / low / medium / high …
+    pub level: String,
+    /// значение, которое уходит в API
+    pub api_value: String,
+}
+
+fn default_levels() -> Vec<ReasoningLevel> {
+    ["off", "low", "medium", "high"]
+        .iter()
+        .map(|l| ReasoningLevel {
+            level: l.to_string(),
+            api_value: l.to_string(),
+        })
+        .collect()
+}
+
+fn default_protocol() -> String {
+    "openai".to_string()
+}
+
+fn yes_bool() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
     pub id: String,
+    /// имя для показа; если пусто — сам id
+    #[serde(default)]
+    pub display: Option<String>,
     /// Context window if the server exposes it (`context_length`, `max_model_len`).
     pub context: Option<usize>,
+    /// лимит генерации, который подставляем в max_tokens
+    #[serde(default)]
+    pub max_output: Option<usize>,
     /// Vision support detected from `architecture.input_modalities`.
     pub images: Option<bool>,
+    /// у этой модели есть уровни раздумий
+    #[serde(default = "yes_bool")]
+    pub reasoning_enabled: bool,
+    #[serde(default = "default_levels")]
+    pub reasoning_levels: Vec<ReasoningLevel>,
+}
+
+impl ModelInfo {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            display: None,
+            context: None,
+            max_output: None,
+            images: None,
+            reasoning_enabled: true,
+            reasoning_levels: default_levels(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,6 +80,12 @@ pub struct Provider {
     pub selected_model: Option<String>,
     /// Force image sending when detection said nothing ("нет инфы" → решаем сами).
     pub send_images: Option<bool>,
+    /// протокол API: openai | anthropic | gemini
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    /// "custom" — добавлен пользователем; иначе встроенный
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 impl Provider {
@@ -96,6 +153,8 @@ impl Default for GuiSettings {
                 models: Vec::new(),
                 selected_model: None,
                 send_images: None,
+                protocol: "openai".into(),
+                kind: None,
             }],
             active_provider: "local".into(),
             selected_model: None,
@@ -171,6 +230,7 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 id: id.to_string(),
                 context,
                 images: detect_images(m),
+                ..ModelInfo::new(id.to_string())
             });
         }
     }
@@ -196,13 +256,20 @@ pub async fn fetch_models(p: &Provider) -> Result<Vec<ModelInfo>> {
     Ok(parse_models(&v))
 }
 
-/// Merge fetched models, keeping the user's selected model when it still exists.
+/// Merge fetched models, keeping the user's own settings (имя, лимиты, раздумья).
 pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<ModelInfo> {
     let mut out = Vec::new();
     for f in fetched {
         let kept = existing.iter().find(|e| e.id == f.id);
         out.push(ModelInfo {
+            display: kept.and_then(|k| k.display.clone()).or(f.display),
             images: kept.and_then(|k| k.images).or(f.images),
+            max_output: kept.and_then(|k| k.max_output).or(f.max_output),
+            reasoning_enabled: kept.map(|k| k.reasoning_enabled).unwrap_or(f.reasoning_enabled),
+            reasoning_levels: match kept {
+                Some(k) if !k.reasoning_levels.is_empty() => k.reasoning_levels.clone(),
+                _ => f.reasoning_levels,
+            },
             ..f
         });
     }
@@ -214,9 +281,33 @@ impl GuiSettings {
         self.providers.iter().find(|p| p.id == self.active_provider)
     }
 
+    /// Модель, которая реально будет использована в этом тре.
+    pub fn active_model(&self) -> Option<&ModelInfo> {
+        let p = self.provider()?;
+        let id = self
+            .selected_model
+            .as_deref()
+            .or(p.selected_model.as_deref())
+            .or_else(|| p.models.first().map(|m| m.id.as_str()))?;
+        p.models.iter().find(|m| m.id == id)
+    }
+
     /// Build the runtime Config for a workspace out of the active provider.
     pub fn effective_config(&self, workspace: PathBuf, session: PathBuf) -> Config {
         let p = self.provider();
+        let model = self.active_model();
+        // режим раздумий → значение для API по таблице уровней модели
+        let effort = match (model, self.reasoning_mode.as_deref()) {
+            (Some(m), Some(mode)) if m.reasoning_enabled && mode != "auto" => {
+                let level = if mode == "off" { "off" } else { "high" };
+                m.reasoning_levels
+                    .iter()
+                    .find(|l| l.level == level)
+                    .map(|l| l.api_value.clone())
+                    .filter(|v| !v.is_empty())
+            }
+            _ => None,
+        };
         Config {
             name: p.map(|x| x.name.clone()).unwrap_or_else(|| "Moh".into()),
             base_url: p.map(|x| x.base_url.clone()).unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()),
@@ -230,11 +321,12 @@ impl GuiSettings {
             workspace,
             session_path: session,
             context_budget_tokens: self.context_budget_tokens,
+            max_tokens: model.and_then(|m| m.max_output),
             max_tool_rounds: self.max_tool_rounds,
             show_reasoning: self.show_reasoning,
             pretty: self.pretty,
             enable_thinking: None,
-            reasoning_effort: None,
+            reasoning_effort: effort,
             reasoning_mode: self.reasoning_mode.clone(),
             fake: self.fake,
         }
@@ -271,14 +363,31 @@ mod tests {
 
     #[test]
     fn merge_keeps_selection_and_manual_image_flag() {
-        let existing = vec![ModelInfo { id: "a".into(), context: None, images: None }];
+        let mut own = ModelInfo::new("a");
+        own.images = Some(true);
+        own.display = Some("Qwen VL".into());
+        own.max_output = Some(8192);
+        own.reasoning_levels = vec![ReasoningLevel {
+            level: "off".into(),
+            api_value: "".into(),
+        }];
+        let existing = vec![own];
         let fetched = vec![
-            ModelInfo { id: "a".into(), context: Some(4096), images: Some(true) },
-            ModelInfo { id: "b".into(), context: None, images: None },
+            ModelInfo {
+                context: Some(4096),
+                images: None,
+                ..ModelInfo::new("a")
+            },
+            ModelInfo::new("b"),
         ];
         let m = merge_models(&existing, fetched);
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].context, Some(4096));
+        assert_eq!(m[0].images, Some(true));
+        assert_eq!(m[0].display.as_deref(), Some("Qwen VL"));
+        assert_eq!(m[0].max_output, Some(8192));
+        assert_eq!(m[0].reasoning_levels.len(), 1);
+        assert_eq!(m[1].reasoning_levels.len(), 4);
     }
 
     #[test]

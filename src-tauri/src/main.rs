@@ -8,7 +8,6 @@ use harness::session::Session;
 use harness::workspaces::{self, SessionMeta, Workspace, SESSIONS_DIR};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -16,8 +15,6 @@ use tauri_plugin_dialog::DialogExt;
 
 struct AppState {
     root: PathBuf,
-    /// bounds окна до «развернуть на весь экран»; Some = сейчас на весь экран
-    restored: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -43,31 +40,19 @@ fn win_minimize(app: tauri::AppHandle) -> Result<(), String> {
     main_window(&app)?.minimize().map_err(err)
 }
 
-/// «Развернуть на весь экран» без нативного maximize: у decorated:false окна Windows
-/// на maximize рисует недоступные кнопки заголовка и ломает таскбар, поэтому просто
-/// ставим окно в рабочую область монитора и запоминаем прежние координаты.
+/// «Развернуть на весь экран» — нативный maximize (с виндовской анимацией), но после смены
+/// состояния переставляем decorations: у decorated:false окна Windows в maximize остаются
+/// невидимые, но кликабельные кнопки заголовка, которые ловят клики в правом верхнем углу.
 #[tauri::command]
-fn win_toggle_maximize(state: State<AppState>, app: tauri::AppHandle) -> Result<(), String> {
+fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
     let w = main_window(&app)?;
-    let mut guard = state.restored.lock().map_err(err)?;
-    if let Some((x, y, width, height)) = *guard {
-        *guard = None;
-        drop(guard);
-        w.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
-            .map_err(err)?;
-        w.set_size(tauri::Size::Physical(tauri::PhysicalSize { width, height }))
-            .map_err(err)?;
-        return Ok(());
+    if w.is_maximized().unwrap_or(false) {
+        w.unmaximize()
+    } else {
+        w.maximize()
     }
-    let monitor = w.current_monitor().map_err(err)?.ok_or("нет монитора")?;
-    let work = monitor.work_area();
-    let pos = w.outer_position().map_err(err)?;
-    let size = w.inner_size().map_err(err)?;
-    *guard = Some((pos.x, pos.y, size.width, size.height));
-    drop(guard);
-    w.set_position(tauri::Position::Physical(work.position)).map_err(err)?;
-    w.set_size(tauri::Size::Physical(work.size)).map_err(err)?;
-    Ok(())
+    .map_err(err)?;
+    w.set_decorations(false).map_err(err)
 }
 
 /// Нативный пикер папок Windows через tauri-plugin-dialog.
@@ -215,10 +200,7 @@ fn main() {
     );
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState {
-            root,
-            restored: Mutex::new(None),
-        })
+        .manage(AppState { root })
         // закрытие окна = спрятать в трей, приложение остаётся живым
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
