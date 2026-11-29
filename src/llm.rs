@@ -94,6 +94,8 @@ pub struct SseParser {
     finish: String,
     usage: Usage,
     timings: Option<ProviderTimings>,
+    /// сервер может прислать ошибку внутри потока (HTTP 200 + `{"error": …}`)
+    error: Option<String>,
 }
 
 impl SseParser {
@@ -132,6 +134,17 @@ impl SseParser {
         let Ok(v) = serde_json::from_str::<Value>(payload) else {
             return; // keep-going: a malformed frame must not kill the turn
         };
+
+        if let Some(e) = v.get("error") {
+            let msg = e
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| e.as_str())
+                .unwrap_or("ошибка сервера в потоке")
+                .to_string();
+            self.error = Some(msg);
+            return;
+        }
 
         if let Some(u) = v.get("usage").and_then(usage_of_opt) {
             self.usage = u;
@@ -369,7 +382,18 @@ async fn http_stream(
     for delta in parser.flush() {
         on_delta(&delta);
     }
-    Ok(parser.into_result())
+    if let Some(msg) = parser.error.clone() {
+        return Err(anyhow!("сервер: {msg}"));
+    }
+    let result = parser.into_result();
+    if result.text.is_empty() && result.reasoning.is_empty() && result.tool_calls.is_empty() {
+        return Err(anyhow!(
+            "сервер вернул пустой ответ ({}/chat/completions, модель {})",
+            cfg.base_url,
+            cfg.model
+        ));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -401,6 +425,19 @@ mod tests {
         let r = p.into_result();
         assert_eq!(r.text, "privet");
         assert_eq!(r.reasoning, "думал много");
+    }
+
+    #[test]
+    fn captures_in_stream_error_frame() {
+        let mut p = SseParser::default();
+        p.feed(
+            &frame(json!({"error": {"message": "WebM/Matroska audio is not supported"}}))
+                .into_bytes(),
+        );
+        assert_eq!(
+            p.error.as_deref(),
+            Some("WebM/Matroska audio is not supported")
+        );
     }
 
     #[test]

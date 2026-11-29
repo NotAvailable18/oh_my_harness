@@ -841,6 +841,27 @@ select:focus {
   background: #ef4444;
 }
 
+/* статус активного хода над композером */
+.runbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font: 11px var(--mono);
+  color: var(--accent);
+  padding: 0 0.35rem 0.4rem;
+}
+
+.runbar .spin {
+  animation: spin 1.6s linear infinite;
+  display: inline-block;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ─── правая панель ───────────────────────────────────────── */
 .insp {
   display: flex;

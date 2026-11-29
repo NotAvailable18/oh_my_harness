@@ -1,6 +1,19 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
 import type { Attachment, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
+import { silentWav } from "./attachments";
+
+export interface MicRecording {
+  wav_b64: string;
+  ms: number;
+  sample_rate: number;
+}
+
+/** то, что нужно композеру для записи: старт/стоп нативного микрофона */
+export interface MicApi {
+  start(): Promise<void>;
+  stop(): Promise<MicRecording>;
+}
 
 export interface Backend {
   appRoot(): Promise<string>;
@@ -23,6 +36,9 @@ export interface Backend {
   listTools(): Promise<string[]>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
+  /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
+  micStart(): Promise<void>;
+  micStop(): Promise<MicRecording>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** управление нативным окном (в mock — no-op) */
   win: {
@@ -61,6 +77,8 @@ async function tauriBridge(): Promise<Backend> {
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text, attachments) =>
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
+    micStart: () => invoke<void>("mic_start"),
+    micStop: () => invoke<MicRecording>("mic_stop"),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -125,6 +143,7 @@ function fakeProvider(): Provider {
 
 export function mockBackend(): Backend {
   const listeners = new Set<(e: MohEvent) => void>();
+  let micT0 = 0;
   const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
   let profiles: Profile[] = [
     { id: "codex", name: "Кодер", description: "Полный доступ: читает, пишет, исполняет, снимает экран", prompt: null, tools: [], builtin: true },
@@ -380,6 +399,15 @@ export function mockBackend(): Backend {
         },
       });
       emit({ type: "done", error: null });
+    },
+    micStart: async () => {
+      micT0 = Date.now();
+      await sleep(80);
+    },
+    micStop: async () => {
+      const ms = micT0 ? Date.now() - micT0 : 1200;
+      micT0 = 0;
+      return { wav_b64: silentWav(Math.max(0.5, ms / 1000), 8000), ms, sample_rate: 8000 };
     },
     onEvent: (cb) => {
       listeners.add(cb);

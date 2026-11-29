@@ -17,6 +17,8 @@ use tauri_plugin_dialog::DialogExt;
 
 struct AppState {
     root: PathBuf,
+    /// активная нативная запись микрофона (cpal)
+    mic: std::sync::Mutex<Option<harness::mic::MicRecorder>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -69,6 +71,25 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
         Some(tauri_plugin_dialog::FilePath::Path(p)) => Some(p.display().to_string()),
         _ => None,
     })
+}
+
+/// Начать нативную запись микрофона (cpal → WAV PCM16), без разрешений WebView.
+#[tauri::command]
+fn mic_start(state: State<AppState>) -> Result<(), String> {
+    let mut slot = state.mic.lock().map_err(err)?;
+    if slot.is_some() {
+        return Ok(());
+    }
+    *slot = Some(harness::mic::start().map_err(err)?);
+    Ok(())
+}
+
+/// Остановить запись и вернуть WAV в base64 + длительность.
+#[tauri::command]
+fn mic_stop(state: State<AppState>) -> Result<harness::mic::Recording, String> {
+    let mut slot = state.mic.lock().map_err(err)?;
+    let mut rec = slot.take().ok_or_else(|| "запись не идёт".to_string())?;
+    Ok(harness::mic::stop(&mut rec))
 }
 
 #[tauri::command]
@@ -248,7 +269,10 @@ fn main() {
     );
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { root })
+        .manage(AppState {
+            root,
+            mic: std::sync::Mutex::new(None),
+        })
         // закрытие окна = спрятать в трей, приложение остаётся живым
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -270,7 +294,20 @@ fn main() {
                 .menu(&menu)
                 .tooltip("Moh — harness")
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        // WebView2 печатает «Failed to unregister class Chrome_WidgetWin_0
+                        // (error 1412)», если процесс выходит при живых webview:
+                        // сначала гасим окна, потом выходим.
+                        let wins: Vec<tauri::WebviewWindow> =
+                            app.webview_windows().values().cloned().collect();
+                        for w in &wins {
+                            w.hide().ok();
+                        }
+                        for w in wins {
+                            w.close().ok();
+                        }
+                        app.exit(0);
+                    }
                     "toggle" => {
                         if let Some(w) = app.get_webview_window("main") {
                             if w.is_visible().unwrap_or(false) {
@@ -305,6 +342,8 @@ fn main() {
             win_minimize,
             win_toggle_maximize,
             win_hide,
+            mic_start,
+            mic_stop,
             pick_folder
         ])
         .run(tauri::generate_context!())

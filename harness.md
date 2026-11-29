@@ -42,6 +42,6 @@ mail/gates-модель и computer-use протокол).
 
 ## Конвенции
 - Reply in Russian to the user; code and identifiers in English.
-- Никаких лишних зависимостей: только tokio/reqwest/serde/anyhow/chrono (+xcap и base64 в Phase 3).
+- Никаких лишних зависимостей: только tokio/reqwest/serde/anyhow/chrono (+xcap и base64 в Phase 3, +cpal для нативного микрофона).
 - Системный промпт держим ~1k токенов; схемы инструментов — только в `tools`.
 - Провайдер = OpenAI-compatible base_url; никаких привязок к cloud-SDK.

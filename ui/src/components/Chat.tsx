@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Block, GuiSettings, Profile, Workspace } from "../types";
 import { fmtBytes, fmtMs, oneLine } from "../lib/format";
-import { acceptedBy, activeModel, fromBlob, fromFile, stamp } from "../lib/attachments";
+import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
+import type { MicApi } from "../lib/bridge";
 import ModelPicker from "./ModelPicker";
 
 interface Props {
@@ -29,6 +30,8 @@ interface Props {
   onPickProfile: (id: string) => void;
   /** выбор модели: делает провайдера активным и ставит модель */
   onPickModel: (providerId: string, modelId: string) => void;
+  /** нативная запись микрофона (cpal); null — микрофон недоступен */
+  mic: MicApi | null;
 }
 
 const HINTS = [
@@ -46,7 +49,7 @@ export default function Chat(p: Props) {
     // ?voice=1 — демо-скриншот строки записи без реального микрофона (проигрываемый WAV)
     const q = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
     if (q.get("voice") !== "1") return null;
-    const data = tinyWav();
+    const data = silentWav(0.5);
     return { kind: "audio", name: "voice-demo.wav", mime: "audio/wav", size: data.length, data };
   }, []);
   const [voice, setVoice] = useState<{ att: Attachment; ms: number } | null>(
@@ -54,11 +57,23 @@ export default function Chat(p: Props) {
   );
   const [recMs, setRecMs] = useState<number | null>(null);
   const [asking, setAsking] = useState(false);
-  const askingRef = useRef(false);
   const [note, setNote] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const recorder = useRef<{ mr: MediaRecorder; chunks: Blob[]; t0: number; timer: number; dur: number } | null>(null);
+  const recorder = useRef<{ t0: number; timer: number } | null>(null);
+  const runT0 = useRef<number | null>(null);
+  const [, setTick] = useState(0);
+
+  // статус «что делает агент» живёт на тике, чтобы счётчик времени шевелился
+  useEffect(() => {
+    if (!p.running) {
+      runT0.current = null;
+      return;
+    }
+    runT0.current = Date.now();
+    const t = window.setInterval(() => setTick((n) => n + 1), 400);
+    return () => clearInterval(t);
+  }, [p.running]);
 
   // при смене чата вложения не должны переезжать в новую сессию
   useEffect(() => {
@@ -72,7 +87,6 @@ export default function Chat(p: Props) {
       const r = recorder.current;
       if (r) {
         clearInterval(r.timer);
-        if (r.mr.state !== "inactive") r.mr.stop();
         recorder.current = null;
       }
     };
@@ -142,70 +156,48 @@ export default function Chat(p: Props) {
     if (skipped.length) setNote(`пропущено: ${skipped.join(", ")} — тип не поддерживается или больше 4 МБ`);
   }
 
-  function startRec() {
-    if (recorder.current || askingRef.current) return;
-    const md = navigator.mediaDevices as MediaDevices | undefined;
-    if (!md?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setNote("микрофон недоступен в этом окружении");
+  async function startRec() {
+    if (recorder.current || asking) return;
+    if (!p.mic) {
+      setNote("микрофон недоступен: нет нативного захвата");
       return;
     }
-    askingRef.current = true;
-    setAsking(true);
     setNote(null);
-    window.setTimeout(() => {
-      if (askingRef.current && !recorder.current) {
-        askingRef.current = false;
-        setAsking(false);
-        setNote("микрофон не ответил — разреши доступ в браузере и повтори");
-      }
-    }, 4000);
-    md
-      .getUserMedia({ audio: true })
-      .then((stream) => {
-        askingRef.current = false;
-        setAsking(false);
-        const mr = new MediaRecorder(stream);
-        const chunks: Blob[] = [];
-        mr.ondataavailable = (e) => {
-          if (e.data.size) chunks.push(e.data);
-        };
-        mr.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const r = recorder.current;
-          recorder.current = null;
-          const mime = mr.mimeType || "audio/webm";
-          const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
-          const blob = new Blob(chunks, { type: mime });
-          const name = `voice-${stamp()}.${ext}`;
-          const a = await fromBlob(blob, name);
-          // запись — не файл в списке: отдельная строка с «удалить» и «отправить»
-          setVoice({ att: a, ms: r?.dur ?? 0 });
-          setNote(null);
-        };
-        mr.start();
-        recorder.current = {
-          mr,
-          chunks,
-          t0: Date.now(),
-          dur: 0,
-          timer: window.setInterval(() => setRecMs(Date.now() - (recorder.current?.t0 ?? Date.now())), 200),
-        };
-        setRecMs(0);
-      })
-      .catch((e: Error) => {
-        askingRef.current = false;
-        setAsking(false);
-        setNote(`микрофон: ${e.message}`);
-      });
+    setAsking(true);
+    try {
+      await p.mic.start();
+    } catch (e) {
+      setAsking(false);
+      setNote(`микрофон: ${(e as Error).message}`);
+      return;
+    }
+    setAsking(false);
+    const t0 = Date.now();
+    recorder.current = { t0, timer: window.setInterval(() => setRecMs(Date.now() - t0), 200) };
+    setRecMs(0);
   }
 
-  function stopRec() {
+  async function stopRec() {
     const r = recorder.current;
-    if (!r) return;
+    if (!r || !p.mic) return;
     clearInterval(r.timer);
-    r.dur = Date.now() - r.t0;
-    if (r.mr.state !== "inactive") r.mr.stop();
+    recorder.current = null;
     setRecMs(null);
+    try {
+      const rec = await p.mic.stop();
+      const att: Attachment = {
+        kind: "audio",
+        name: `voice-${stamp()}.wav`,
+        mime: "audio/wav",
+        size: Math.round((rec.wav_b64.length * 3) / 4),
+        data: rec.wav_b64,
+      };
+      // запись — не файл в списке: отдельная строка с «удалить» и «отправить»
+      setVoice({ att, ms: rec.ms });
+      setNote(null);
+    } catch (e) {
+      setNote(`запись не получилась: ${(e as Error).message}`);
+    }
   }
 
   const mode = p.settings?.reasoning_mode ?? "auto";
@@ -313,6 +305,12 @@ export default function Chat(p: Props) {
       )}
 
       <footer className="composer">
+        {p.running && (
+          <div className="runbar" title="ход агента">
+            <span className="spin">⏳</span>
+            {statusOf(p.blocks)} · {fmtMs(runT0.current ? Date.now() - runT0.current : 0)}
+          </div>
+        )}
         <div className="pill-box">
           {attachments.length > 0 && (
             <div className="att-row">
@@ -484,46 +482,21 @@ function demoImages(): Attachment[] {
   return [{ kind: "image", name: "shot-demo.png", mime: "image/png", size: data.length, data }];
 }
 
-function dataUrl(a: Attachment): string {
-  const mime = a.mime || (a.kind === "audio" ? "audio/webm" : "image/png");
-  return `data:${mime};base64,${a.data ?? ""}`;
+/** Что агент делает прямо сейчас — по последнему блоку таймлайна. */
+function statusOf(blocks: Block[]): string {
+  const b = [...blocks].reverse().find((x) => x.kind !== "notice");
+  if (!b) return "запрос отправлен…";
+  if (b.kind === "reasoning") return "думаю…";
+  if (b.kind === "tool") return b.meta?.done ? "жду продолжение…" : `выполняю ${String(b.meta?.name ?? "инструмент")}…`;
+  if (b.kind === "answer") return "пишу ответ…";
+  if (b.kind === "round") return `раунд ${b.meta?.round ?? "?"}…`;
+  if (b.kind === "user") return "отправляю…";
+  return "работает…";
 }
 
-/** Полсекунды тонкого WAV (8 бит, 8 кГц) — для демо-строки записи. */
-function tinyWav(): string {
-  const sr = 8000;
-  const n = sr / 2;
-  const bytes = new Uint8Array(44 + n);
-  const put = (o: number, s: string) => {
-    for (let i = 0; i < s.length; i++) bytes[o + i] = s.charCodeAt(i);
-  };
-  const u32 = (o: number, v: number) => {
-    bytes[o] = v & 255;
-    bytes[o + 1] = (v >> 8) & 255;
-    bytes[o + 2] = (v >> 16) & 255;
-    bytes[o + 3] = (v >> 24) & 255;
-  };
-  const u16 = (o: number, v: number) => {
-    bytes[o] = v & 255;
-    bytes[o + 1] = (v >> 8) & 255;
-  };
-  put(0, "RIFF");
-  u32(4, 36 + n);
-  put(8, "WAVE");
-  put(12, "fmt ");
-  u32(16, 16);
-  u16(20, 1);
-  u16(22, 1);
-  u32(24, sr);
-  u32(28, sr);
-  u16(32, 1);
-  u16(34, 8);
-  put(36, "data");
-  u32(40, n);
-  for (let i = 0; i < n; i++) bytes[44 + i] = 128 + Math.round(60 * Math.sin(i / 12));
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s);
+function dataUrl(a: Attachment): string {
+  const mime = a.mime || (a.kind === "audio" ? "audio/wav" : "image/png");
+  return `data:${mime};base64,${a.data ?? ""}`;
 }
 
 /** Вложение в таймлайне: картинка с предпросмотром, голос с воспроизведением, текст файлом. */

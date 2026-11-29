@@ -99,3 +99,45 @@ export function stamp(): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
+
+/** WAV PCM16 mono с мягким тоном: mock-запись и демо-скриншоты. */
+export function silentWav(seconds = 0.5, sampleRate = 8000): string {
+  const n = Math.max(1, Math.round(seconds * sampleRate));
+  const dataLen = n * 2;
+  const bytes = new Uint8Array(44 + dataLen);
+  const put = (o: number, s: string) => {
+    for (let i = 0; i < s.length; i++) bytes[o + i] = s.charCodeAt(i);
+  };
+  const u32 = (o: number, v: number) => {
+    bytes[o] = v & 255;
+    bytes[o + 1] = (v >> 8) & 255;
+    bytes[o + 2] = (v >> 16) & 255;
+    bytes[o + 3] = (v >> 24) & 255;
+  };
+  const u16 = (o: number, v: number) => {
+    bytes[o] = v & 255;
+    bytes[o + 1] = (v >> 8) & 255;
+  };
+  put(0, "RIFF");
+  u32(4, 36 + dataLen);
+  put(8, "WAVE");
+  put(12, "fmt ");
+  u32(16, 16);
+  u16(20, 1);
+  u16(22, 1);
+  u32(24, sampleRate);
+  u32(28, sampleRate * 2);
+  u16(32, 2);
+  u16(34, 16);
+  put(36, "data");
+  u32(40, dataLen);
+  for (let i = 0; i < n; i++) {
+    const v = Math.round(4000 * Math.sin(i / 12));
+    const o = 44 + i * 2;
+    bytes[o] = v & 255;
+    bytes[o + 1] = (v >> 8) & 255;
+  }
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}

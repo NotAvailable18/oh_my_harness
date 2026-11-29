@@ -335,6 +335,7 @@ export default function App() {
         activeWorkspaceId={wsId}
         onSend={send}
         onAbort={stop}
+        mic={backend ? { start: backend.micStart, stop: backend.micStop } : null}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
