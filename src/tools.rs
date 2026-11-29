@@ -47,6 +47,21 @@ pub fn schemas() -> Value {
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"}
             }}
+        }},
+        {"type": "function", "function": {
+            "name": "screenshot",
+            "description": "Capture the screen or a window as PNG into shots/ in the workspace. \
+target='list' first enumerates capturable windows (pid, title, size) — use it to pick a window. \
+target='window' captures one window by title substring or pid; target='screen' captures a monitor \
+(monitor index, 0 = primary). Call it after changing the GUI to get visual evidence of the result; \
+on vision models the PNG is attached to the next round automatically, otherwise report the path.",
+            "parameters": {"type": "object", "properties": {
+                "target": {"type": "string", "enum": ["list", "window", "screen"]},
+                "title": {"type": "string"},
+                "pid": {"type": "integer"},
+                "monitor": {"type": "integer"},
+                "label": {"type": "string"}
+            }}
         }}
     ])
 }
@@ -200,6 +215,34 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
                 ));
             }
             Ok(if out.is_empty() { "(empty)".into() } else { out })
+        }
+        "screenshot" => {
+            let req = crate::screenshots::ShotRequest {
+                target: args.get("target").and_then(Value::as_str).unwrap_or("screen").to_string(),
+                title: args.get("title").and_then(Value::as_str).map(str::to_string),
+                pid: args.get("pid").and_then(Value::as_i64),
+                monitor: args.get("monitor").and_then(Value::as_u64).map(|v| v as usize),
+                label: args.get("label").and_then(Value::as_str).map(str::to_string),
+            };
+            // xcap блокирующий: захват и перечисление окон уводим в отдельный поток.
+            if req.target == "list" {
+                let out = tokio::task::spawn_blocking(crate::screenshots::window_list)
+                    .await
+                    .context("spawn window_list")??;
+                return Ok(trunc_out(out, 6_000));
+            }
+            let root = root.to_path_buf();
+            let shot = tokio::task::spawn_blocking(move || crate::screenshots::capture(&root, &req))
+                .await
+                .context("spawn screenshot")??;
+            Ok(format!(
+                "saved {} ({}x{}, {} КБ) — {}",
+                shot.rel,
+                shot.width,
+                shot.height,
+                shot.bytes / 1024,
+                shot.subject
+            ))
         }
         other => Err(anyhow!("unknown tool: {}", other)),
     }

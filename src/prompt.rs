@@ -24,6 +24,10 @@ pub fn build_system_prompt(cfg: &Config) -> String {
          - Answer in the user's language. Be concise; act rather than narrate.\n\
          - Never guess file contents — read_file first, then edit_file with exact old_text.\n\
          - Use exec for builds/tests; its output may be truncated, read the file for more.\n\
+          - Visual evidence: use `screenshot` after GUI changes. target='list' shows capturable
+            windows (pid, title, size); target='window' grabs one by title/pid; target='screen'
+            grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
+            next round so you can look at it; otherwise cite the path.\n\
          - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
          - End each task with a 2-3 line summary of what changed.",
         name = cfg.name,

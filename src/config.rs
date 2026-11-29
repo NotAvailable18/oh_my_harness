@@ -25,6 +25,9 @@ pub struct Config {
     pub reasoning_mode: Option<String>,
     /// Scripted provider (no network): tests and UI screenshots.
     pub fake: bool,
+    /// Снимки экрана подклеиваются в контекст через OpenAI `image_url`.
+    /// По умолчанию включается только если модель помечена как vision.
+    pub vision: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -43,6 +46,7 @@ struct FileConfig {
     reasoning_effort: Option<String>,
     reasoning: Option<String>,
     fake: Option<bool>,
+    vision: Option<bool>,
 }
 
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
@@ -113,6 +117,7 @@ impl Config {
             reasoning_mode: file_cfg.reasoning,
             fake: file_cfg.fake.unwrap_or(false)
                 || std::env::var("MOH_FAKE").is_ok_and(|v| v == "1" || v == "true"),
+            vision: file_cfg.vision.unwrap_or(false),
         })
     }
 }

@@ -136,6 +136,21 @@ pub async fn run_turn(
                 "tool_call_id": call.id,
                 "content": out
             }))?;
+            // Phase 3: на vision-моделях снимок уходит следующим сообщением как image_url.
+            if call.name == "screenshot" && cfg.vision && !out.starts_with("ERROR:") {
+                if let Some(rel) = out.split_whitespace().find(|t| t.starts_with("shots/")) {
+                    let path = cfg.workspace.join(rel.trim_end_matches(','));
+                    if let Some(url) = crate::screenshots::png_data_url(&path, 2_000_000) {
+                        session.push(json!({
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": format!("Снимок {rel}, снят инструментом screenshot.")},
+                                {"type": "image_url", "image_url": {"url": url}}
+                            ]
+                        }))?;
+                    }
+                }
+            }
         }
     }
 

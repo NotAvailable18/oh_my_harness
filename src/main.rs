@@ -1,12 +1,78 @@
 use anyhow::Result;
-use harness::{agent, config, render, session};
+use harness::{agent, config, render, screenshots, session};
 use std::io::Write;
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+/// `harness shot` — снимок без агента: для скриншотов интерфейса и смоук-теста Phase 3.
+async fn shot_mode(args: &[String]) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    let root = config::discover_root(&cwd, std::env::current_exe().ok().as_deref());
+    let mut req = screenshots::ShotRequest::default();
+
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" if i + 1 < args.len() => {
+                req.target = args[i + 1].clone();
+                i += 2;
+            }
+            "--window" if i + 1 < args.len() => {
+                req.target = "window".into();
+                req.title = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--pid" if i + 1 < args.len() => {
+                req.target = "window".into();
+                req.pid = Some(args[i + 1].parse::<i64>()?);
+                i += 2;
+            }
+            "--monitor" if i + 1 < args.len() => {
+                req.target = "screen".into();
+                req.monitor = Some(args[i + 1].parse::<usize>()?);
+                i += 2;
+            }
+            "--label" if i + 1 < args.len() => {
+                req.label = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "usage: harness shot [--target screen|window|list] [--window TITLE] [--pid N] [--monitor N] [--label NAME]"
+                );
+                return Ok(());
+            }
+            other => {
+                eprintln!("unknown argument: {other}");
+                return Ok(());
+            }
+        }
+    }
+    if req.target.is_empty() {
+        req.target = "screen".into();
+    }
+    if req.target == "list" {
+        println!("{}", screenshots::window_list()?);
+        return Ok(());
+    }
+    let shot = tokio::task::spawn_blocking(move || screenshots::capture(&root, &req)).await??;
+    println!(
+        "saved {} ({}x{}, {} КБ) — {}",
+        shot.rel,
+        shot.width,
+        shot.height,
+        shot.bytes / 1024,
+        shot.subject
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("shot") {
+        return shot_mode(&args).await;
+    }
     let cwd = std::env::current_dir()?;
     let mut root: Option<PathBuf> = None;
     let mut session_override: Option<PathBuf> = None;
@@ -25,6 +91,7 @@ async fn main() -> Result<()> {
             "--help" | "-h" => {
                 println!("usage: harness [--root DIR] [--session FILE]");
                 println!("  slash commands in the REPL: /status /reset /exit");
+                println!("  harness shot [--target screen|window|list] [--window TITLE] [--pid N]");
                 return Ok(());
             }
             other => {

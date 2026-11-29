@@ -27,7 +27,7 @@ mail/gates-модель и computer-use протокол).
 - [ ] Phase 2.5: Оркестратор в Rust core: engine/gates/route/run.json (концепции
       purpleflow), стадии plan→implement→checks→review→finish; runners-инъекция
       для тестов оркестра без LLM
-- [ ] Phase 3 (ОБЯЗАТЕЛЬНО): Система скриншотов процесса — xcap (окна/PID/экраны),
+- [x] Phase 3: Система скриншотов процесса — xcap (окна/PID/экраны),
       инструмент screenshot → PNG → vision-модель через OpenAI image_url; снимок окна
       по PID процесса как визуальные доказательства
 - [ ] Phase 4: Полноценный Computer Use (UIA + ввод); протокол — с опорой на orca runtime.ps1

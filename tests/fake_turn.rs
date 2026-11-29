@@ -36,6 +36,7 @@ async fn fake_turn_streams_everything() {
         reasoning_effort: None,
         reasoning_mode: None,
         fake: true,
+        vision: false,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

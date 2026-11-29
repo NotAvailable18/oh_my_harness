@@ -329,6 +329,8 @@ impl GuiSettings {
             reasoning_effort: effort,
             reasoning_mode: self.reasoning_mode.clone(),
             fake: self.fake,
+            // vision включаем только когда модель помечена как принимающая картинки
+            vision: model.and_then(|m| m.images).unwrap_or(false),
         }
     }
 }

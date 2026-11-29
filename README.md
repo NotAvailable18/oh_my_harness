@@ -46,17 +46,44 @@ cargo run
       загрузка моделей из `/v1/models`, vision-флаги, бюджет токенов, fake-режим)
 - [~] Phase 2d: нативное окно `moh-shell` (собирается; запуск вне песочницы — см. `BUGS.md`)
 - [ ] Phase 2e: история сессии из JSONL в GUI, отмена хода, диалог выбора папки
-- [ ] Phase 3: фоновые процессы + tail логов, approvals-очередь в трей
+- [x] Phase 3: система скриншотов процесса — `xcap`, инструмент `screenshot`, PNG в `shots/`,
+      подклейка картинки через OpenAI `image_url` на vision-моделях
+- [ ] Phase 4: фоновые процессы + tail логов, approvals-очередь в трей
 
 Состояние и известные баги: [STATUS.md](STATUS.md), [BUGS.md](BUGS.md).
 Скриншоты интерфейса: `UI_Plan/shots/`.
 
 ## Тесты
 ```
-cargo test                     # ядро: 29 unit + 1 integration (fake-ход без сети)
+cargo test                     # ядро: 32 unit + 1 integration (fake-ход без сети)
 cd ui && npx vitest run        # frontend: format-хелперы, mock-бэкенд, монтирование App
 ```
 
 GUI без живых запросов: `MOH_FAKE=1` (ядро) или mock-мост в браузере —
 `npx vite preview --port 4173 --host 127.0.0.1`, затем `http://127.0.0.1:4173/?demo=1`.
+
+## Скриншоты процесса (инструмент `screenshot`)
+
+Агент снимает экран/окна через `xcap` и сохраняет PNG в `shots/` внутри воркспейса
+(не в `UI_Plan/shots/` — там курируемые скриншоты интерфейса). Схема инструмента лежит
+в `src/tools.rs`, правила «когда снимать» — в системном промпте (`src/prompt.rs`),
+вся логика захвата — в `src/screenshots.rs`.
+
+- `target="list"` — список снимаемых окон: `pid · заголовок · размер`. С него начинают,
+  чтобы не гадать заголовок.
+- `target="window"` + `title` (подстрока) или `pid` — снимок одного окна.
+- `target="screen"` + `monitor` (0 = основной) — снимок монитора.
+
+Если модель помечена как принимающая картинки (`images: true` в каталоге модели →
+`Config.vision`), PNG сразу уходит следующим сообщением как OpenAI
+`image_url` (`data:image/png;base64,…`, лимит 2 МБ) — модель реально «видит» результат.
+Для обычной модели в ответ инструмента попадает путь, и агент ссылается на файл.
+
+Снимок без агента (для smoke-тестов и документации):
+```
+cargo run -- shot --target list
+cargo run -- shot --window "Moh" --label settings
+cargo run -- shot --monitor 0 --label full-screen
+```
+Файлы в `shots/` в git не попадают (`.gitignore`).
 

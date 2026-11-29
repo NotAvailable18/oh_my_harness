@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod prompt;
 pub mod providers;
 pub mod render;
+pub mod screenshots;
 pub mod session;
 pub mod tools;
 pub mod workspaces;

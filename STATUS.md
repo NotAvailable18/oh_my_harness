@@ -42,6 +42,25 @@
 - `src/fake.rs`: скриптовый ход из 2 раундов (раздумья → `read_file` → раздумья → ответ),
   pacing 35 мс, синтетические `usage.timings` — тесты и скриншоты без живых запросов.
 
+### Скриншоты процесса (Phase 3)
+- Зависимости `xcap = "0.9"` (захват экрана/окон: Windows 8.1+, X11, macOS) и `base64`.
+- `src/screenshots.rs`: `ShotRequest {target, title, pid, monitor, label}` → `capture()` кладёт
+  PNG в `<воркспейс>/shots/<stamp>_<slug>.png` и возвращает `Shot {rel, width, height, bytes, subject}`;
+  `window_list()` — снимаемые окна (`pid · заголовок · размер`), уменьшенные пропускаются;
+  `png_data_url(path, 2MB)` — data-URL для vision-запроса.
+- Инструмент `screenshot` в `src/tools.rs` (schema + execute): `target=list|window|screen`,
+  захват блокирующий → `tokio::task::spawn_blocking`. Результат — строка
+  `saved shots/….png (WxH, N КБ) — monitor/window …`, путь видит модель.
+- «Как им пользоваться» объясняем самой системе: описание в схеме инструмента + правило в
+  системном промпте (`src/prompt.rs`): после правок GUI сначала `target=list`, затем снимок окна.
+- `Config.vision` (по умолчанию выкл; включается, если модель помечена `images: true` —
+  см. `GuiSettings::effective_config`, либо `"vision": true` в harness.json). В `agent.rs`
+  после успешного `screenshot` в сессию добавляется сообщение `user` с частью
+  `image_url` (`data:image/png;base64,…`), то есть модель реально видит кадр.
+- CLI без агента: `cargo run -- shot [--target screen|window|list] [--window TITLE] [--pid N]
+  [--monitor N] [--label NAME]`. Проверено: `shot --target list` даёт окна, `shot --label smoke`
+  пишет `shots/20261129-221112_smoke.png` 2560x1440. `shots/` в `.gitignore`.
+
 ## GUI (Tauri 2 + React + Vite)
 - `src-tauri/` (`moh-shell`): команды `app_root, list_workspaces, add_workspace, remove_workspace,
   list_sessions, create_session, get_settings, save_settings, fetch_models, run_turn`;
