@@ -1,0 +1,4 @@
+# MSVC chokes (D8050) on the long `src-tauri/target/...` paths when compiling ring's C.
+# Reuse the parent crate's target dir — shorter paths, and shared dependency builds.
+[build]
+target-dir = "../target"

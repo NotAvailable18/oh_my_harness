@@ -39,5 +39,24 @@ cargo run
 
 ## Roadmap
 - [x] Phase 1: Rust core + REPL
-- [ ] Phase 2: Tauri 2 GUI (acrylic blur, sidebar/composer/inspector по UI_Plan)
+- [x] Phase 2a: раздумья/тулы/ответы в визуальном виде (REPL-рендер + `StreamEvent`)
+- [x] Phase 2b: метрики — токены, время по фазам, ток/с (локально и от провайдера)
+- [x] Phase 2c: frontend React/Vite по `UI_Plan/` (сайдбар воркспейсов → сессии,
+      чат-таймлайн, инспектор метрик, композер, модалка настроек с секцией «Провайдеры»:
+      загрузка моделей из `/v1/models`, vision-флаги, бюджет токенов, fake-режим)
+- [~] Phase 2d: нативное окно `moh-shell` (собирается; запуск вне песочницы — см. `BUGS.md`)
+- [ ] Phase 2e: история сессии из JSONL в GUI, отмена хода, диалог выбора папки
 - [ ] Phase 3: фоновые процессы + tail логов, approvals-очередь в трей
+
+Состояние и известные баги: [STATUS.md](STATUS.md), [BUGS.md](BUGS.md).
+Скриншоты интерфейса: `UI_Plan/shots/`.
+
+## Тесты
+```
+cargo test                     # ядро: 29 unit + 1 integration (fake-ход без сети)
+cd ui && npx vitest run        # frontend: format-хелперы, mock-бэкенд, монтирование App
+```
+
+GUI без живых запросов: `MOH_FAKE=1` (ядро) или mock-мост в браузере —
+`npx vite preview --port 4173 --host 127.0.0.1`, затем `http://127.0.0.1:4173/?demo=1`.
+

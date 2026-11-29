@@ -36,7 +36,7 @@ pub async fn run_turn(
     cfg: &Config,
     session: &mut Session,
     user_text: &str,
-    sink: &mut dyn FnMut(StreamEvent<'_>),
+    sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
     session.push(json!({ "role": "user", "content": user_text }))?;
     let system = build_system_prompt(cfg);

@@ -1,0 +1,247 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isTauri, makeBackend, type Backend } from "./lib/bridge";
+import type { Block, GuiSettings, MohEvent, SessionMeta, TurnStats, Workspace } from "./types";
+import Sidebar from "./components/Sidebar";
+import Chat from "./components/Chat";
+import Inspector from "./components/Inspector";
+import Settings from "./components/Settings";
+
+let nextId = 1;
+const nid = () => nextId++;
+
+export default function App() {
+  const [backend, setBackend] = useState<Backend | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [wsId, setWsId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionMeta[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [running, setRunning] = useState(false);
+  const [stats, setStats] = useState<TurnStats | null>(null);
+  const [settings, setSettings] = useState<GuiSettings | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // live streaming counters for the inspector
+  const live = useRef({ startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" });
+
+  useEffect(() => {
+    let cancelled = false;
+    makeBackend().then(async (b) => {
+      if (cancelled) return;
+      setBackend(b);
+      const ws = await b.listWorkspaces();
+      if (cancelled) return;
+      setWorkspaces(ws);
+      setSettings(await b.getSettings());
+      // pick the first workspace with the fresh backend (state isn't visible yet here)
+      if (ws[0]) {
+        setWsId(ws[0].id);
+        const list = await b.listSessions(ws[0].id);
+        setSessions(list);
+        if (list[0]) setSessionId(list[0].id);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!backend) return;
+    return backend.onEvent((e) => applyEvent(e));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend]);
+
+  // ?demo=1 — one scripted turn as soon as a workspace+session exist (screenshots, smoke)
+  const demoWanted = useRef(new URLSearchParams(window.location.search).get("demo") === "1");
+  useEffect(() => {
+    if (demoWanted.current && wsId && sessionId && !running) {
+      demoWanted.current = false;
+      send("Покажи структуру проекта и посчитай 12*13");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsId, sessionId, running, backend]);
+
+  async function selectWorkspace(id: string) {
+    setWsId(id);
+    setSessionId(null);
+    setBlocks([]);
+    setStats(null);
+    if (!backend) return;
+    const list = await backend.listSessions(id);
+    setSessions(list);
+    if (list[0]) setSessionId(list[0].id);
+  }
+
+  async function selectSession(id: string) {
+    setSessionId(id);
+    setBlocks([]);
+    setStats(null);
+  }
+
+  function applyEvent(e: MohEvent) {
+    setError(null);
+    switch (e.type) {
+      case "round":
+        setBlocks((b) => [...b, { kind: "round", id: nid(), meta: { round: e.round } }]);
+        break;
+      case "reasoning": {
+        live.current.reasoningChars += e.text.length;
+        live.current.phase = "reasoning";
+        if (!live.current.startedAt) live.current.startedAt = Date.now();
+        setBlocks((b) => {
+          const last = b[b.length - 1];
+          if (last && last.kind === "reasoning" && !last.meta?.closed) {
+            const copy = [...b];
+            copy[copy.length - 1] = { ...last, text: (last.text ?? "") + e.text };
+            return copy;
+          }
+          return [...b, { kind: "reasoning", id: nid(), text: e.text }];
+        });
+        break;
+      }
+      case "reasoning_end":
+        setBlocks((b) => {
+          const last = b[b.length - 1];
+          if (last?.kind === "reasoning") {
+            const copy = [...b];
+            copy[copy.length - 1] = { ...last, meta: { closed: true, chars: e.chars, ms: e.ms } };
+            return copy;
+          }
+          return b;
+        });
+        break;
+      case "delta": {
+        live.current.answerChars += e.text.length;
+        live.current.phase = "answer";
+        if (!live.current.startedAt) live.current.startedAt = Date.now();
+        setBlocks((b) => {
+          const last = b[b.length - 1];
+          if (last && last.kind === "answer") {
+            const copy = [...b];
+            copy[copy.length - 1] = { ...last, text: (last.text ?? "") + e.text };
+            return copy;
+          }
+          return [...b, { kind: "answer", id: nid(), text: e.text }];
+        });
+        break;
+      }
+      case "tool_start":
+        setBlocks((b) => [
+          ...b,
+          { kind: "tool", id: nid(), meta: { name: e.name, arguments: e.arguments } },
+        ]);
+        break;
+      case "tool_end":
+        setBlocks((b) => {
+          const idx = [...b].reverse().findIndex((x) => x.kind === "tool" && !x.meta?.done);
+          if (idx < 0) return b;
+          const i = b.length - 1 - idx;
+          const copy = [...b];
+          copy[i] = { ...copy[i], meta: { ...copy[i].meta, done: true, ok: e.ok, ms: e.ms, output: e.output } };
+          return copy;
+        });
+        break;
+      case "notice":
+        setBlocks((b) => [...b, { kind: "notice", id: nid(), text: e.text }]);
+        break;
+      case "turn_end":
+        setStats(e.stats);
+        break;
+      case "done": {
+        setRunning(false);
+        if (e.error) setError(e.error);
+        if (wsId && backend) backend.listSessions(wsId).then(setSessions);
+        break;
+      }
+    }
+  }
+
+  async function send(text: string) {
+    if (!backend || !wsId || !sessionId || !text.trim() || running) return;
+    setBlocks((b) => [...b, { kind: "user", id: nid(), text }]);
+    setRunning(true);
+    setStats(null);
+    live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
+    try {
+      await backend.runTurn(wsId, sessionId, text);
+    } catch (err) {
+      setError(String(err));
+      setRunning(false);
+    }
+  }
+
+  const liveRate = useMemo(() => {
+    if (!running || !live.current.startedAt) return 0;
+    const ms = Date.now() - live.current.startedAt;
+    const tokens = (live.current.phase === "answer" ? live.current.answerChars : live.current.reasoningChars) / 4;
+    return ms > 200 ? (tokens * 1000) / ms : 0;
+  }, [running, blocks]);
+
+  async function newSession() {
+    if (!backend || !wsId) return;
+    const s = await backend.createSession(wsId);
+    setSessions(await backend.listSessions(wsId));
+    setSessionId(s.id);
+    setBlocks([]);
+    setStats(null);
+  }
+
+  async function addWorkspace() {
+    if (!backend) return;
+    const path = window.prompt("Путь к воркспейсу", "D:\\AI\\Documents\\oh_my_harness");
+    if (!path) return;
+    const ws = await backend.addWorkspace(path);
+    setWorkspaces(await backend.listWorkspaces());
+    selectWorkspace(ws.id);
+  }
+
+  async function removeWs(id: string) {
+    if (!backend) return;
+    await backend.removeWorkspace(id);
+    setWorkspaces(await backend.listWorkspaces());
+    if (wsId === id) {
+      setWsId(null);
+      setSessions([]);
+      setSessionId(null);
+    }
+  }
+
+  return (
+    <div className="app">
+      <Sidebar
+        workspaces={workspaces}
+        activeId={wsId}
+        sessions={sessions}
+        activeSessionId={sessionId}
+        onSelect={selectWorkspace}
+        onAdd={addWorkspace}
+        onRemove={removeWs}
+        onSelectSession={selectSession}
+        onNewSession={newSession}
+        fake={settings?.fake ?? false}
+        tauri={isTauri()}
+      />
+      <Chat
+        blocks={blocks}
+        running={running}
+        settings={settings}
+        error={error}
+        onSend={send}
+        onOpenSettings={() => setShowSettings(true)}
+        sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
+      />
+      <Inspector stats={stats} running={running} liveRate={liveRate} blocks={blocks} settings={settings} />
+      {showSettings && settings && backend && (
+        <Settings
+          settings={settings}
+          backend={backend}
+          onClose={() => setShowSettings(false)}
+          onSaved={(s) => setSettings(s)}
+        />
+      )}
+    </div>
+  );
+}

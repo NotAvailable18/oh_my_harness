@@ -107,7 +107,8 @@ impl Config {
             enable_thinking: file_cfg.enable_thinking,
             reasoning_effort: file_cfg.reasoning_effort,
             reasoning_mode: file_cfg.reasoning,
-            fake: file_cfg.fake.unwrap_or(false),
+            fake: file_cfg.fake.unwrap_or(false)
+                || std::env::var("MOH_FAKE").is_ok_and(|v| v == "1" || v == "true"),
         })
     }
 }

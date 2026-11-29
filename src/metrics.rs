@@ -47,7 +47,7 @@ impl RoundMetrics {
 }
 
 /// Whole user turn, accumulated over rounds and tool executions.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct TurnStats {
     pub rounds: usize,
     pub reasoning_ms: u128,

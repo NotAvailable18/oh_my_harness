@@ -259,7 +259,7 @@ pub async fn chat_stream(
     cfg: &Config,
     system: &str,
     history: &[Value],
-    on_delta: &mut dyn FnMut(&LlmDelta),
+    on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
 ) -> Result<ChatResult> {
     let started = Instant::now();
     let mut first_reasoning: Option<Instant> = None;
@@ -309,7 +309,7 @@ async fn http_stream(
     cfg: &Config,
     system: &str,
     history: &[Value],
-    on_delta: &mut dyn FnMut(&LlmDelta),
+    on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
 ) -> Result<ChatResult> {
     if cfg.api_key.is_empty() {
         return Err(anyhow!(

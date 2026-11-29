@@ -1,0 +1,18 @@
+[package]
+name = "moh-shell"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone package: keep it out of the parent crate's directory semantics.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+harness = { path = "../" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

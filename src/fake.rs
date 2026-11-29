@@ -9,7 +9,11 @@ use std::time::{Duration, Instant};
 
 const PACING: Duration = Duration::from_millis(35);
 
-async fn drip(on_delta: &mut dyn FnMut(&LlmDelta), kind: fn(String) -> LlmDelta, parts: &[&str]) {
+async fn drip(
+    on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
+    kind: fn(String) -> LlmDelta,
+    parts: &[&str],
+) {
     for p in parts {
         on_delta(&kind(p.to_string()));
         tokio::time::sleep(PACING).await;
@@ -27,23 +31,20 @@ fn rounds_done(history: &[Value]) -> usize {
 pub async fn chat_fake(
     system: &str,
     history: &[Value],
-    on_delta: &mut dyn FnMut(&LlmDelta),
+    on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
 ) -> ChatResult {
     let round = rounds_done(history);
     let started = Instant::now();
 
     let mut text = String::new();
-    let reasoning = String::new();
+    let reasoning;
     let mut calls = Vec::new();
     let finish;
 
     if round == 0 {
-        drip(
-            on_delta,
-            LlmDelta::Reasoning,
-            &["Пользователь ", "спрашивает в fake-режиме. ", "Проверю ", "README, ", "чтобы ответ был ", "не пустым."],
-        )
-        .await;
+        let parts = ["Пользователь ", "спрашивает в fake-режиме. ", "Проверю ", "README, ", "чтобы ответ был ", "не пустым."];
+        drip(on_delta, LlmDelta::Reasoning, &parts).await;
+        reasoning = parts.concat();
         // tool_calls arrive without a content delta
         calls.push(ToolCall {
             id: "fake-call-1".into(),
@@ -52,14 +53,20 @@ pub async fn chat_fake(
         });
         finish = "tool_calls";
     } else {
-        drip(
-            on_delta,
-            LlmDelta::Reasoning,
-            &["Файл прочитан. ", "Соберу короткий ответ ", "по структуре проекта."],
-        )
-        .await;
+        let parts = ["Файл прочитан. ", "Соберу короткий ответ ", "по структуре проекта."];
+        drip(on_delta, LlmDelta::Reasoning, &parts).await;
+        reasoning = parts.concat();
         let answer = "Fake-ответ: это Rust-ядро харнесса — `src/` с агентным циклом, SSE-парсером, JSONL-сессиями, инструментами и рендером. GUI на Tauri 2 подключается к этому же ядру через IPC.";
-        drip(on_delta, LlmDelta::Content, &[&answer[..40], &answer[40..80], &answer[80..]]).await;
+        // chunk by chars, never mid-multibyte
+        let chars: Vec<char> = answer.chars().collect();
+        let third = chars.len() / 3;
+        let parts: [String; 3] = [
+            chars[..third].iter().collect(),
+            chars[third..2 * third].iter().collect(),
+            chars[2 * third..].iter().collect(),
+        ];
+        let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        drip(on_delta, LlmDelta::Content, &refs).await;
         text = answer.to_string();
         finish = "stop";
     }
