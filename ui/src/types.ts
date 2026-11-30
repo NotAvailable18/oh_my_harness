@@ -93,6 +93,10 @@ export interface GuiSettings {
   active_provider: string;
   selected_model: string | null;
   context_budget_tokens: number;
+  /** автосжатие старой части разговора перед ходом */
+  auto_compact: boolean;
+  /** процент бюджета контекста, при котором начинается автосжатие */
+  compact_trigger_percent: number;
   max_tool_rounds: number;
   show_reasoning: boolean;
   pretty: boolean;
@@ -135,6 +139,8 @@ export interface ContextReport {
   history_total: number;
   summary: number;
   covered: number;
+  /** сколько сообщений вошло в конспект */
+  count: number;
   compacted: boolean;
   budget: number;
   model: string;
@@ -153,6 +159,8 @@ export interface SessionMetrics {
   toolsMs: number;
   /** бюджет контекста из настроек */
   contextBudget: number;
+  /** есть ли записанные метрики ходов (в старых сессиях их нет) */
+  hasStats: boolean;
   /** сколько контекста было в последнем запросе (0, если сервер не сообщил) */
   contextTokens: number;
   /** метрики последнего хода — строка под ответом */
@@ -167,6 +175,8 @@ export type MohEvent =
   | { type: "tool_start"; name: string; arguments: string }
   | { type: "tool_end"; name: string; ok: boolean; ms: number; output: string }
   | { type: "notice"; text: string }
+  | { type: "compact_start"; messages: number }
+  | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number }
   | { type: "turn_end"; stats: TurnStats }
   | { type: "done"; error: string | null };
 
@@ -181,7 +191,7 @@ export interface ToolCallView {
 }
 
 export interface Block {
-  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn";
+  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn" | "compact";
   id: number;
   text?: string;
   meta?: Record<string, unknown>;

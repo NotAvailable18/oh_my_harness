@@ -73,6 +73,12 @@ pub fn is_meta(msg: &Value) -> bool {
     msg.get("type").and_then(Value::as_str) == Some("meta")
 }
 
+/// Служебные строки JSONL: `meta`, конспект сжатия, метрики хода. У них нет `role`,
+/// поэтому в запрос к модели они не попадают ни в каком окне.
+pub fn is_service(msg: &Value) -> bool {
+    msg.get("type").and_then(Value::as_str).is_some()
+}
+
 /// Строка meta для записи в начало новой сессии.
 pub fn meta_line(profile_id: &str) -> Value {
     serde_json::json!({ "type": "meta", "profile": profile_id })
@@ -120,7 +126,7 @@ fn requestable(msg: &Value) -> Value {
 pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     let mut groups: Vec<Vec<&Value>> = Vec::new();
     for m in messages {
-        if is_meta(m) {
+        if is_service(m) {
             continue;
         }
         let role = m.get("role").and_then(Value::as_str).unwrap_or("");
@@ -152,13 +158,15 @@ pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
 #[derive(Debug, Clone)]
 pub struct Summary {
     pub text: String,
-    /// Сколько первых сообщений (кроме meta-строк) покрыто конспектом.
+    /// Позиция в `session.messages`, до которой всё свернуто (первое оставшееся сообщение).
     pub covered: usize,
+    /// Сколько обычных сообщений (без служебных строк) вошло в конспект — для показа.
+    pub count: usize,
 }
 
 /// Строка конспекта в JSONL сессии.
-pub fn compact_line(text: &str, covered: usize) -> Value {
-    json!({ "type": "compact", "summary": text, "covered": covered })
+pub fn compact_line(text: &str, covered: usize, count: usize) -> Value {
+    json!({ "type": "compact", "summary": text, "covered": covered, "count": count })
 }
 
 /// Актуальный конспект сессии (последняя compact-строка).
@@ -169,7 +177,65 @@ pub fn read_summary(messages: &[Value]) -> Option<Summary> {
         }
         let text = m.get("summary").and_then(Value::as_str)?.to_string();
         let covered = m.get("covered").and_then(Value::as_u64).unwrap_or(0) as usize;
-        Some(Summary { text, covered })
+        let count = m.get("count").and_then(Value::as_u64).unwrap_or(covered as u64) as usize;
+        Some(Summary { text, covered, count })
+    })
+}
+
+/// Строка метрик завершённого хода: их не отправляем модели, но по ним GUI
+/// восстанавливает статистику сессии при открытии старой истории.
+pub fn turn_stats_line(stats: &crate::metrics::TurnStats) -> Value {
+    let mut v = serde_json::to_value(stats).unwrap_or_else(|_| json!({}));
+    v["type"] = json!("turn_stats");
+    v
+}
+
+/// Все записанные метрики ходов, в порядке появления.
+pub fn read_turn_stats(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter(|m| m.get("type").and_then(Value::as_str) == Some("turn_stats"))
+        .cloned()
+        .collect()
+}
+
+/// Сводка по сессии для нижней панели: считается из записанных метрик; если их нет
+/// (старые сессии), ходов — число вопросов пользователя, метрик — ноль.
+pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value {
+    let stats = read_turn_stats(messages);
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut prompt = 0usize;
+    let mut completion = 0usize;
+    let mut cached = 0usize;
+    let mut steps = 0usize;
+    let mut llm = 0usize;
+    let mut tools = 0usize;
+    for s in &stats {
+        prompt += num(s, "prompt_tokens");
+        completion += num(s, "completion_tokens");
+        cached += num(s, "cached_tokens");
+        steps += num(s, "tool_calls");
+        llm += num(s, "reasoning_ms") + num(s, "answer_ms");
+        tools += num(s, "tools_ms");
+    }
+    let user_turns = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(Value::as_str) == Some("user"))
+        .count();
+    let last = stats.last();
+    json!({
+        "turns": if stats.is_empty() { user_turns } else { stats.len() },
+        "steps": steps,
+        "promptTokens": prompt,
+        "completionTokens": completion,
+        "cachedTokens": cached,
+        "llmMs": llm,
+        "toolsMs": tools,
+        "contextTokens": last.map(|s| num(s, "context_tokens")).unwrap_or(0),
+        "hasStats": !stats.is_empty(),
+        "lastTurn": last.cloned().unwrap_or(Value::Null),
+        "contextBudget": budget,
+        "model": model,
     })
 }
 
@@ -181,22 +247,27 @@ pub fn context_messages(messages: &[Value], budget_tokens: usize, summary: Optio
     };
     let note = format!(
         "Конспект предыдущей части разговора ({} сообщений):\n{}",
-        s.covered, s.text
+        s.count, s.text
     );
     let rest = budget_tokens.saturating_sub(estimate_tokens(&note) + 8);
     let mut out = vec![json!({ "role": "user", "content": note })];
-    out.extend(window_messages(&messages[s.covered.min(messages.len())..], rest));
+    let tail: Vec<Value> = messages[s.covered.min(messages.len())..]
+        .iter()
+        .filter(|m| !is_service(m))
+        .cloned()
+        .collect();
+    out.extend(window_messages(&tail, rest));
     out
 }
 
 /// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект).
 /// Оценка our-эvaluator'ом (~3 символа на токен), для панели метрик.
 pub fn breakdown(system: &str, tools: &Value, messages: &[Value], summary: Option<&Summary>) -> Value {
-    let history: usize = messages.iter().filter(|m| !is_meta(m)).map(request_cost).sum();
+    let history: usize = messages.iter().filter(|m| !is_service(m)).map(request_cost).sum();
     let covered = summary.map(|s| s.covered).unwrap_or(0);
     let tail: usize = messages[covered.min(messages.len())..]
         .iter()
-        .filter(|m| !is_meta(m))
+        .filter(|m| !is_service(m))
         .map(request_cost)
         .sum();
     let summary_tok = summary.map(|s| estimate_tokens(&s.text)).unwrap_or(0);
@@ -207,6 +278,7 @@ pub fn breakdown(system: &str, tools: &Value, messages: &[Value], summary: Optio
         "history_total": history,
         "summary": summary_tok,
         "covered": covered,
+        "count": summary.map(|s| s.count).unwrap_or(0),
         "compacted": summary.is_some(),
     })
 }
@@ -221,6 +293,44 @@ pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Va
     let mut last_user: Option<usize> = None;
 
     for m in messages {
+        if is_service(m) && !is_meta(m) {
+            match m.get("type").and_then(Value::as_str) {
+                // сжатие показываем в истории как строку сжатия
+                Some("compact") => out.push(json!({
+                    "kind": "compact",
+                    "text": format!(
+                        "контекст сжат: {} сообщений → конспект ~{} ток.",
+                        m.get("count").and_then(Value::as_u64).unwrap_or(0),
+                        estimate_tokens(m.get("summary").and_then(Value::as_str).unwrap_or(""))
+                    ),
+                    "meta": { "done": true },
+                })),
+                // метрики хода — строка под ответом
+                Some("turn_stats") => out.push(json!({
+                    "kind": "turn",
+                    "meta": {
+                        "total_ms": m.get("total_ms").and_then(Value::as_u64).unwrap_or(0),
+                        "ttft_ms": m.get("ttft_ms").and_then(Value::as_u64).unwrap_or(0),
+                        "tok_per_sec": m
+                            .get("provider_tok_per_sec")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                        "answer_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0)
+                            - m.get("reasoning_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        "completion_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        "prompt_tokens": m.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        "cached_tokens": m.get("cached_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        "context_tokens": m.get("context_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        "finish": m.get("finish").and_then(Value::as_str).unwrap_or(""),
+                        "rounds": m.get("rounds").and_then(Value::as_u64).unwrap_or(0),
+                        "steps": m.get("tool_calls").and_then(Value::as_u64).unwrap_or(0),
+                        "compacted": m.get("compacted").and_then(Value::as_bool).unwrap_or(false),
+                    },
+                })),
+                _ => {}
+            }
+            continue;
+        }
         if is_meta(m) {
             let Some(items) = m.get("media").and_then(Value::as_array) else {
                 continue;
@@ -419,7 +529,7 @@ mod tests {
             json!({"role": "assistant", "content": "старый ответ ".repeat(60)}),
             json!({"role": "user", "content": "новый вопрос"}),
         ];
-        let s = Summary { text: "обсудили X, сделали Y".to_string(), covered: 2 };
+        let s = Summary { text: "обсудили X, сделали Y".to_string(), covered: 2, count: 2 };
         let w = context_messages(&msgs, 400, Some(&s));
         assert_eq!(w.len(), 2);
         assert!(w[0]["content"].as_str().unwrap().contains("обсудили X"));
@@ -427,15 +537,64 @@ mod tests {
         // без конспекта окно работает как раньше: бюджет 200 оставляет только свежий вопрос
         assert_eq!(context_messages(&msgs, 200, None).len(), 1);
         // read_summary берёт последнюю compact-строку
-        let with_line = vec![compact_line("первый", 1), compact_line("второй", 2)];
+        let with_line = vec![compact_line("первый", 1, 1), compact_line("второй", 2, 2)];
         let got = read_summary(&with_line).unwrap();
         assert_eq!(got.text, "второй");
         assert_eq!(got.covered, 2);
+        assert_eq!(got.count, 2);
         let b = breakdown("системный промпт", &json!([{"name": "exec"}]), &msgs, Some(&s));
         assert!(b["system"].as_u64().unwrap() > 0);
         assert!(b["tools"].as_u64().unwrap() > 0);
         assert_eq!(b["covered"], 2);
         assert_eq!(b["compacted"], true);
+    }
+
+    #[test]
+    fn turn_stats_and_compact_lines_stay_out_of_the_request() {
+        use crate::metrics::TurnStats;
+        let st = TurnStats {
+            rounds: 2,
+            tool_calls: 1,
+            prompt_tokens: 900,
+            completion_tokens: 120,
+            cached_tokens: 600,
+            answer_ms: 3000,
+            context_tokens: 900,
+            finish: "stop".to_string(),
+            ..Default::default()
+        };
+        let msgs = vec![
+            meta_line("codex"),
+            json!({"role": "user", "content": "вопрос"}),
+            compact_line("конспект", 1, 1),
+            turn_stats_line(&st),
+            json!({"role": "user", "content": "второй вопрос"}),
+        ];
+        // в запросе только обычные сообщения
+        let w = window_messages(&msgs, 10_000);
+        assert_eq!(w.len(), 2);
+        assert!(w.iter().all(|m| m.get("role").is_some()));
+        // сводка сессии считает метрики
+        let sum = session_summary(&msgs, 8000, "test-model");
+        assert_eq!(sum["turns"], 1);
+        assert_eq!(sum["steps"], 1);
+        assert_eq!(sum["promptTokens"], 900);
+        assert_eq!(sum["cachedTokens"], 600);
+        assert_eq!(sum["llmMs"], 3000);
+        assert_eq!(sum["contextTokens"], 900);
+        assert_eq!(sum["hasStats"], true);
+        assert_eq!(sum["model"], "test-model");
+        // старая сессия без метрик: ходы = число вопросов, hasStats = false
+        let legacy = vec![json!({"role": "user", "content": "а"}), json!({"role": "assistant", "content": "б"})];
+        let s2 = session_summary(&legacy, 8000, "m");
+        assert_eq!(s2["turns"], 1);
+        assert_eq!(s2["hasStats"], false);
+        // таймлайн показывает и конспект, и строку хода
+        let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
+        assert!(blocks.iter().any(|b| b["kind"] == "compact"));
+        let turn = blocks.iter().find(|b| b["kind"] == "turn").expect("блок метрик хода");
+        assert_eq!(turn["meta"]["finish"], "stop");
+        assert_eq!(turn["meta"]["context_tokens"], 900);
     }
 
     #[test]

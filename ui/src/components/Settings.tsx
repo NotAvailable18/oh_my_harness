@@ -129,6 +129,31 @@ export default function Settings(p: Props) {
                   <option value="auto">auto</option>
                 </select>
               </div>
+              <div className="field">
+                <label>Автосжатие контекста</label>
+                <input
+                  type="checkbox"
+                  checked={draft.auto_compact}
+                  onChange={(e) => patch((s) => (s.auto_compact = e.target.checked))}
+                />
+              </div>
+              <div className="field">
+                <label>Порог сжатия, % бюджета</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={95}
+                  value={draft.compact_trigger_percent}
+                  onChange={(e) =>
+                    patch((s) => (s.compact_trigger_percent = Math.min(95, Math.max(5, Number(e.target.value) || 72))))
+                  }
+                />
+              </div>
+              <p className="set-sub">
+                Когда запрос занимает больше порога, ядро сворачивает старую часть разговора в
+                конспект: модели уходит конспект + свежий хвост, а чат остаётся полным. Вручную
+                сжать всегда можно командой <code>/compact</code> в поле ввода.
+              </p>
               <p className="set-sub">
                 Модель, лимит генерации и картинки настраиваются у каждого провайдера: активный
                 провайдер — кликом по карточке, модель — радио в его каталоге.
@@ -139,6 +164,14 @@ export default function Settings(p: Props) {
                     <span className="k">окно истории</span>
                     <b>{group(draft.context_budget_tokens)} ток.</b>
                     <span className="k">≈ {Math.round((draft.context_budget_tokens * 3) / 1000)}k симв.</span>
+                  </div>
+                  <div>
+                    <span className="k">автосжатие срабатывает на</span>
+                    <b>
+                      {draft.auto_compact
+                        ? `${draft.compact_trigger_percent}% ≈ ${group(Math.round((draft.context_budget_tokens * draft.compact_trigger_percent) / 100))} ток.`
+                        : "выключено"}
+                    </b>
                   </div>
                 </div>
               </div>

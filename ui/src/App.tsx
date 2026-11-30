@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
 import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
-import { answerRate } from "./lib/format";
+import { answerRate, fmtTok } from "./lib/format";
 import ProjectDialog from "./components/ProjectDialog";
 import ConfirmModal from "./components/ConfirmModal";
 import Sidebar from "./components/Sidebar";
@@ -199,6 +199,10 @@ export default function App() {
     setMetrics(null);
     setError(null);
     refreshReport(wsId, id);
+    backend
+      .sessionStats(wsId, id)
+      .then(setMetrics)
+      .catch(() => setMetrics(null));
     try {
       const raw = await backend.loadSession(wsId, id);
       setBlocks(raw.map((b) => ({ ...b, id: nid() })));
@@ -213,6 +217,11 @@ export default function App() {
     if (loadedRef.current === sessionId) return;
     loadedRef.current = sessionId;
     if (running && runSidRef.current === sessionId) return; // ход идёт: блоки уже собираются из событий
+    refreshReport(wsId, sessionId);
+    backend
+      .sessionStats(wsId, sessionId)
+      .then(setMetrics)
+      .catch(() => setMetrics(null));
     let alive = true;
     backend
       .loadSession(wsId, sessionId)
@@ -295,6 +304,25 @@ export default function App() {
       case "notice":
         setBlocks((b) => [...b, { kind: "notice", id: nid(), text: e.text }]);
         break;
+      case "compact_start":
+        setBlocks((b) => [
+          ...b,
+          { kind: "compact", id: nid(), text: `сжимаю контекст: ${e.messages} сообщений…`, meta: { done: false } },
+        ]);
+        break;
+      case "compact_end": {
+        const line = `контекст сжат: ${e.messages} сообщений → конспект ~${fmtTok(e.summary_tokens)} ток., освобождено ~${fmtTok(Math.max(0, e.freed_tokens - e.summary_tokens))} ток. · ${(e.ms / 1000).toFixed(1)} с`;
+        setBlocks((b) => {
+          const idx = [...b].reverse().findIndex((x) => x.kind === "compact" && !x.meta?.done);
+          if (idx < 0) return [...b, { kind: "compact", id: nid(), text: line, meta: { done: true } }];
+          const i = b.length - 1 - idx;
+          const copy = [...b];
+          copy[i] = { ...copy[i], text: line, meta: { done: true } };
+          return copy;
+        });
+        refreshReport(wsId, sessionId);
+        break;
+      }
       case "turn_end": {
         const s = e.stats;
         setStats(s);
@@ -331,6 +359,7 @@ export default function App() {
               llmMs: 0,
               toolsMs: 0,
               contextBudget: budget,
+              hasStats: true,
               contextTokens: 0,
               lastTurn: null,
             };
@@ -344,6 +373,7 @@ export default function App() {
             toolsMs: base.toolsMs + s.tools_ms,
             contextBudget: budget,
             contextTokens: s.context_tokens ?? s.prompt_tokens,
+            hasStats: true,
             lastTurn: s,
           };
         });
@@ -368,6 +398,39 @@ export default function App() {
     setError("ход остановлен локально — ядро может ещё дописывать ответ в сессию");
   }
 
+  /** ручное сжатие контекста: `/compact` в поле ввода */
+  async function manualCompact() {
+    if (!backend || !wsId || !sessionId) {
+      setError("нечего сжимать: чат ещё не начат");
+      return;
+    }
+    try {
+      setBlocks((b) => [...b, { kind: "compact", id: nid(), text: "сжимаю контекст по команде…", meta: { done: false } }]);
+      const r = await backend.compactNow(wsId, sessionId);
+      const line = r
+        ? `контекст сжат: ${r.count} сообщений → конспект ~${fmtTok(r.summaryTokens)} ток. (чат полный)`
+        : "сжатие не потребовалось";
+      setBlocks((b) => {
+        const idx = [...b].reverse().findIndex((x) => x.kind === "compact" && !x.meta?.done);
+        if (idx < 0) return [...b, { kind: "compact", id: nid(), text: line, meta: { done: true } }];
+        const i = b.length - 1 - idx;
+        const copy = [...b];
+        copy[i] = { ...copy[i], text: line, meta: { done: true } };
+        return copy;
+      });
+      refreshReport(wsId, sessionId);
+    } catch (e) {
+      setBlocks((b) => {
+        const idx = [...b].reverse().findIndex((x) => x.kind === "compact" && !x.meta?.done);
+        if (idx < 0) return b;
+        const i = b.length - 1 - idx;
+        const copy = [...b];
+        copy[i] = { ...copy[i], text: `сжатие не удалось: ${String(e)}`, meta: { done: true, failed: true } };
+        return copy;
+      });
+    }
+  }
+
   async function send(text: string, attachments: Attachment[] = []) {
     if (!backend) {
       setError("нет соединения с ядром — перезапусти npm run tauri dev");
@@ -379,6 +442,12 @@ export default function App() {
     }
     if (!text.trim() && attachments.length === 0) return;
     if (running) return;
+
+    // `/compact` — служебная команда: сжимает контекст, ход не запускается
+    if (text.trim() === "/compact" && attachments.length === 0) {
+      await manualCompact();
+      return;
+    }
 
     // в пустом проекте первое сообщение само создаёт сессию
     let sid = sessionId;
@@ -551,6 +620,7 @@ export default function App() {
         metrics={metrics}
         report={ctxReport}
         onReport={() => refreshReport(wsId, sessionId)}
+        onCompact={() => void manualCompact()}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}

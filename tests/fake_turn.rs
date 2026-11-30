@@ -30,6 +30,8 @@ async fn fake_turn_streams_everything() {
         media_dir: dir.clone(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
+        auto_compact: true,
+        compact_trigger: harness::compact::DEFAULT_TRIGGER,
         max_tokens: None,
         max_tool_rounds: 4,
         show_reasoning: true,

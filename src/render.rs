@@ -161,6 +161,28 @@ impl Renderer {
                 out.push_str(&self.close_line());
                 out.push_str(&self.paint(&format!("⚠ {s}\n"), YELLOW));
             }
+            StreamEvent::CompactStart { messages } => {
+                out.push_str(&self.close_line());
+                out.push_str(&self.paint(&format!("› сжимаю контекст: {} сообщений…\n", messages), CYAN));
+            }
+            StreamEvent::CompactEnd {
+                messages,
+                freed_tokens,
+                summary_tokens,
+                ms,
+            } => {
+                out.push_str(&self.close_line());
+                out.push_str(&self.paint(
+                    &format!(
+                        "✓ контекст сжат: {} сообщений → конспект ~{} ток., освобождено ~{} ток. · {:.1} с\n",
+                        messages,
+                        summary_tokens,
+                        freed_tokens.saturating_sub(summary_tokens),
+                        ms as f64 / 1000.0
+                    ),
+                    GREEN,
+                ));
+            }
             StreamEvent::TurnEnd { stats } => {
                 out.push_str(&self.close_line());
                 out.push_str(&metrics_block(stats));

@@ -135,6 +135,12 @@ pub struct GuiSettings {
     /// Model picked in the Providers settings; overrides the provider's own.
     pub selected_model: Option<String>,
     pub context_budget_tokens: usize,
+    /// Автоматическое сжатие контекста перед ходом (вручную всегда можно `/compact`).
+    #[serde(default = "default_auto_compact")]
+    pub auto_compact: bool,
+    /// Процент бюджета контекста, при котором начинается автосжатие (5–95).
+    #[serde(default = "default_compact_trigger")]
+    pub compact_trigger_percent: u32,
     pub max_tool_rounds: usize,
     pub show_reasoning: bool,
     pub pretty: bool,
@@ -151,6 +157,14 @@ pub struct GuiSettings {
 
 fn default_profile_id() -> String {
     crate::profiles::DEFAULT_PROFILE.to_string()
+}
+
+fn default_auto_compact() -> bool {
+    true
+}
+
+fn default_compact_trigger() -> u32 {
+    (crate::compact::DEFAULT_TRIGGER * 100.0) as u32
 }
 
 impl Default for GuiSettings {
@@ -171,6 +185,8 @@ impl Default for GuiSettings {
             active_provider: "local".into(),
             selected_model: None,
             context_budget_tokens: 16_000,
+            auto_compact: true,
+            compact_trigger_percent: default_compact_trigger(),
             max_tool_rounds: 12,
             show_reasoning: true,
             pretty: true,
@@ -376,6 +392,8 @@ impl GuiSettings {
             media_dir: session.parent().map(Path::to_path_buf).unwrap_or_else(|| workspace.clone()),
             temp_dir: workspace.join("shots"),
             context_budget_tokens: self.context_budget_tokens,
+            auto_compact: self.auto_compact,
+            compact_trigger: (self.compact_trigger_percent.clamp(5, 95) as f64) / 100.0,
             max_tokens: model.and_then(|m| m.max_output),
             max_tool_rounds: self.max_tool_rounds,
             show_reasoning: self.show_reasoning,

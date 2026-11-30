@@ -40,6 +40,8 @@ interface Props {
   report: ContextReport | null;
   /** пересчитать структуру контекста (кнопка в меню) */
   onReport: () => void;
+  /** ручное сжатие контекста (кнопка в меню и `/compact`) */
+  onCompact: () => void;
 }
 
 const HINTS = [
@@ -465,7 +467,7 @@ export default function Chat(p: Props) {
             }}
           />
         </div>
-        <StatBar m={p.metrics} report={p.report} onReport={p.onReport} />
+        <StatBar m={p.metrics} report={p.report} onReport={p.onReport} onCompact={p.onCompact} />
       </footer>
     </section>
   );
@@ -512,6 +514,16 @@ function BlockView({
             ))}
           </div>
         )}
+      </div>
+    );
+  }
+  if (block.kind === "compact") {
+    const done = Boolean(block.meta?.done);
+    const failed = Boolean(block.meta?.failed);
+    return (
+      <div className={`compactline ${done ? "done" : "busy"} ${failed ? "failed" : ""}`}>
+        <span className="ci">{done ? "✓" : <span className="spin">…</span>}</span>
+        <span>{block.text}</span>
       </div>
     );
   }
@@ -610,18 +622,25 @@ function ShotPreview({ readImage, rel }: { readImage: (rel: string) => Promise<s
   );
 }
 
-/** нижняя панель метрик (как композер, затемнённая): последний ход, контекст, cache.
-    Клик по строке открывает подробное меню — разбивка контекста как в DSH. */
+/** нижняя панель метрик: три отдельные плитки (контекст / токены / сессия),
+    каждая кликабельна и раскрывает своё меню — как отдельные панели в DSH. */
 function StatBar({
   m,
   report,
   onReport,
+  onCompact,
 }: {
   m: SessionMetrics | null;
   report: ContextReport | null;
   onReport: () => void;
+  onCompact: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"ctx" | "tok" | "sess" | null>(null);
+  const toggle = (k: "ctx" | "tok" | "sess") => {
+    const next = open === k ? null : k;
+    setOpen(next);
+    if (next) onReport();
+  };
   const budget = m?.contextBudget ?? report?.budget ?? 0;
   const ctx = m?.contextTokens ?? report?.messages ?? 0;
   const pct = budget > 0 ? Math.min(100, Math.round((ctx / budget) * 100)) : 0;
@@ -629,58 +648,83 @@ function StatBar({
     m && m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
   const t = m?.lastTurn ?? null;
   const rate = t ? turnRate(t) : 0;
+  const total = (m?.promptTokens ?? 0) + (m?.completionTokens ?? 0);
+  const sessLabel = !m || m.turns === 0 ? "ходов не было" : m.hasStats ? `${m.turns} ход. · ${m.steps} шагов` : `${m.turns} ход. · метрик нет`;
   return (
     <div className="statbar">
-      <button
-        className="sb-main"
-        onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) onReport();
-        }}
-        title="метрики сессии — клик для подробностей"
-      >
-        {t ? (
-          <>
-            <span>⏱ <b>{fmtMs(Number(t.total_ms))}</b></span>
-            <span>⚡ <b>{rate.toFixed(1)}</b> tok/s</span>
-            <span>▣ <b>{Number(t.completion_tokens) - Number(t.reasoning_tokens)}</b> ток</span>
-            <span>⤹ <b>{stopText(t.finish ?? "")}</b></span>
-          </>
-        ) : (
-          <span className="sb-idle">ход ещё не делался</span>
-        )}
-        <span className="sb-ctx" title={`${fmtTok(ctx)} из ${fmtTok(budget)}`}>
-          <i style={{ width: `${pct}%` }} />
-        </span>
-        <span><b>{pct}%</b> контекст · ~{fmtTok(ctx)} / {fmtTok(budget)}</span>
-        {cache > 0 && <span><b>{cache}%</b> cache hit</span>}
-        {m && <span><b>{m.turns}</b> ход. · <b>{m.steps}</b> шагов</span>}
-        <span className="sb-caret">{open ? "⌃" : "⌄"}</span>
-      </button>
-      {open && (
-        <div className="sb-menu">
-          <div className="sb-sec">Контекст запроса</div>
+      <div className="sb-cells">
+        <button className={`sb-cell ${open === "ctx" ? "on" : ""}`} onClick={() => toggle("ctx")} title="занятый контекст — клик для разбивки">
+          <span className="sb-l">контекст</span>
+          <span className="sb-v">{pct}%</span>
+          <span className="sb-bar" title={`${fmtTok(ctx)} из ${fmtTok(budget)}`}>
+            <i style={{ width: `${pct}%` }} />
+          </span>
+        </button>
+        <button className={`sb-cell ${open === "tok" ? "on" : ""}`} onClick={() => toggle("tok")} title="токены за сессию — клик для разбивки">
+          <span className="sb-l">токены</span>
+          <span className="sb-v">{fmtTok(total)}</span>
+          {cache > 0 && <span className="sb-tag">{cache}% cache</span>}
+        </button>
+        <button className={`sb-cell ${open === "sess" ? "on" : ""}`} onClick={() => toggle("sess")} title="статистика сессии — клик для подробностей">
+          <span className="sb-l">сессия</span>
+          <span className="sb-v">{sessLabel}</span>
+        </button>
+      </div>
+
+      {open === "ctx" && (
+        <div className="sb-pop">
+          <div className="sb-pop-h">
+            <b>Контекст запроса</b>
+            <span className="k">клик по плитке закрывает</span>
+          </div>
           <div className="sb-row"><span>System prompt</span><b>~{fmtTok(report?.system ?? 0)}</b></div>
           <div className="sb-row"><span>Tool definitions</span><b>~{fmtTok(report?.tools ?? 0)}</b></div>
           <div className="sb-row"><span>Messages</span><b>~{fmtTok(report?.messages ?? 0)}</b></div>
           {report?.compacted && (
-            <div className="sb-row"><span>из них конспект</span><b>~{fmtTok(report.summary)} · покрыто {report.covered}</b></div>
+            <div className="sb-row"><span>из них конспект</span><b>~{fmtTok(report.summary)} · покрыто {report.count}</b></div>
           )}
-          <div className="sb-row">
-            <span>Всего в запросе</span>
-            <b>~{fmtTok((report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0))}</b>
-          </div>
+          <div className="sb-div" />
+          <div className="sb-row"><span>Всего в запросе</span><b>~{fmtTok((report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0))}</b></div>
           <div className="sb-row"><span>Бюджет</span><b>{fmtTok(budget)}</b></div>
           {report?.model && <div className="sb-row"><span>Модель</span><b>{report.model}</b></div>}
-          <div className="sb-sec">Сессия</div>
-          <div className="sb-row"><span>Ходы · шаги</span><b>{m?.turns ?? 0} · {m?.steps ?? 0}</b></div>
-          <div className="sb-row"><span>Токены (вход · выход)</span><b>{fmtTok(m?.promptTokens ?? 0)} · {fmtTok(m?.completionTokens ?? 0)}</b></div>
+          <div className="sb-actions">
+            <button className="sb-btn" onClick={onReport}>пересчитать</button>
+            <button className="sb-btn" onClick={onCompact}>сжать сейчас (/compact)</button>
+          </div>
+        </div>
+      )}
+
+      {open === "tok" && (
+        <div className="sb-pop">
+          <div className="sb-pop-h">
+            <b>Токены</b>
+            <span className="k">за всю сессию</span>
+          </div>
+          <div className="sb-row"><span>Uncached input</span><b>{fmtTok(Math.max(0, (m?.promptTokens ?? 0) - (m?.cachedTokens ?? 0)))}</b></div>
+          <div className="sb-row"><span>Cached input</span><b>{fmtTok(m?.cachedTokens ?? 0)}</b></div>
+          <div className="sb-row"><span>Output</span><b>{fmtTok(m?.completionTokens ?? 0)}</b></div>
+          <div className="sb-div" />
+          <div className="sb-row"><span>Всего</span><b>{fmtTok(total)}</b></div>
           <div className="sb-row"><span>Cache hit</span><b>{cache}%</b></div>
+          <div className="sb-row"><span>Скорость последнего хода</span><b>{rate > 0 ? `${rate.toFixed(1)} tok/s` : "—"}</b></div>
+        </div>
+      )}
+
+      {open === "sess" && (
+        <div className="sb-pop">
+          <div className="sb-pop-h">
+            <b>Статистика сессии</b>
+            <span className="k">{m?.hasStats ? "из метрик ходов" : "ходов без метрик"}</span>
+          </div>
+          <div className="sb-row"><span>Ходы</span><b>{m?.turns ?? 0}</b></div>
+          <div className="sb-row"><span>Шаги (вызовы инструментов)</span><b>{m?.steps ?? 0}</b></div>
           <div className="sb-row"><span>Время модели</span><b>{fmtMs(m?.llmMs ?? 0)}</b></div>
           <div className="sb-row"><span>Время инструментов</span><b>{fmtMs(m?.toolsMs ?? 0)}</b></div>
-          <div className="sb-row"><span>Первый символ (TTFT)</span><b>{fmtMs(t ? Number(t.ttft_ms) : 0)}</b></div>
-          <button className="sb-refresh" onClick={onReport}>пересчитать контекст</button>
+          <div className="sb-div" />
+          <div className="sb-row"><span>Последний ход</span><b>{t ? fmtMs(Number(t.total_ms)) : "—"}</b></div>
+          <div className="sb-row"><span>Первый символ (TTFT)</span><b>{t ? fmtMs(Number(t.ttft_ms)) : "—"}</b></div>
+          <div className="sb-row"><span>Раундов в последнем ходе</span><b>{t ? Number(t.rounds) : "—"}</b></div>
+          <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "")}</b></div>
         </div>
       )}
     </div>

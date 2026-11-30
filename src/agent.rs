@@ -27,6 +27,15 @@ pub enum StreamEvent<'a> {
         output: &'a str,
     },
     Notice(&'a str),
+    /// Ядро начало сжимать контекст (служебный запрос к модели-конспектору).
+    CompactStart { messages: usize },
+    /// Сжатие готово: сколько сообщений свернуто и сколько токенов освобождено.
+    CompactEnd {
+        messages: usize,
+        freed_tokens: usize,
+        summary_tokens: usize,
+        ms: u128,
+    },
     /// Full turn accounting: phases, tokens, speeds.
     TurnEnd { stats: &'a TurnStats },
 }
@@ -69,24 +78,38 @@ pub async fn run_turn(
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
     let tool_schemas = tools::schemas_for(&cfg.allowed_tools);
     let existing = crate::session::read_summary(&session.messages);
-    if let Some(sum) =
-        crate::compact::maybe_compact(cfg, &system, &tool_schemas, &session.messages, existing.as_ref()).await
-    {
-        let saved = crate::session::estimate_tokens(
-            &session.messages[..sum.covered.min(session.messages.len())]
-                .iter()
-                .filter(|m| !crate::session::is_meta(m))
-                .map(|m| m.to_string())
-                .collect::<String>()
-                .as_str(),
-        );
-        session.push(crate::session::compact_line(&sum.text, sum.covered))?;
-        stats.compacted = true;
-        sink(StreamEvent::Notice(&format!(
-            "контекст сжат: {} сообщений свернуто в конспект (~{saved} ток. заменено ~{} ток.)",
-            sum.covered,
-            crate::session::estimate_tokens(&sum.text)
-        )));
+    if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages) {
+        let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
+        let candidates = session.messages[from..]
+            .iter()
+            .filter(|m| !crate::session::is_service(m))
+            .count();
+        sink(StreamEvent::CompactStart { messages: candidates });
+        let t0 = Instant::now();
+        match crate::compact::run_compact(cfg, &session.messages, existing.as_ref(), crate::compact::KEEP_GROUPS).await
+        {
+            Some(sum) => {
+                let freed = crate::session::estimate_tokens(
+                    &session.messages[from..sum.covered.min(session.messages.len())]
+                        .iter()
+                        .filter(|m| !crate::session::is_service(m))
+                        .map(|m| m.to_string())
+                        .collect::<String>()
+                        .as_str(),
+                );
+                session.push(crate::session::compact_line(&sum.text, sum.covered, sum.count))?;
+                stats.compacted = true;
+                sink(StreamEvent::CompactEnd {
+                    messages: sum.count,
+                    freed_tokens: freed,
+                    summary_tokens: crate::session::estimate_tokens(&sum.text),
+                    ms: elapsed_ms(t0),
+                });
+            }
+            None => sink(StreamEvent::Notice(
+                "сжатие не удалось: история слишком короткая или конспект пустой",
+            )),
+        }
     }
 
     for round in 1..=cfg.max_tool_rounds {
@@ -155,8 +178,7 @@ pub async fn run_turn(
         session.push(msg)?;
 
         if res.tool_calls.is_empty() {
-            stats.total_ms = elapsed_ms(turn_started);
-            sink(StreamEvent::TurnEnd { stats: &stats });
+            finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
 
@@ -215,8 +237,21 @@ pub async fn run_turn(
     }
 
     sink(StreamEvent::Notice("stopped: reached max tool rounds"));
-    stats.total_ms = elapsed_ms(turn_started);
-    sink(StreamEvent::TurnEnd { stats: &stats });
+    finish_turn(session, &mut stats, turn_started, sink)?;
+    Ok(())
+}
+
+/// Итог хода: метрики пишутся в JSONL служебной строкой (`turn_stats`), чтобы GUI
+/// восстанавливал сводку при открытии старой сессии; затем событие TurnEnd.
+fn finish_turn(
+    session: &mut Session,
+    stats: &mut TurnStats,
+    t0: Instant,
+    sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
+) -> Result<()> {
+    stats.total_ms = elapsed_ms(t0);
+    session.push(crate::session::turn_stats_line(stats))?;
+    sink(StreamEvent::TurnEnd { stats });
     Ok(())
 }
 

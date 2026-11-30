@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, SessionMetrics, TurnStats, Workspace } from "../types";
 import { silentWav } from "./attachments";
 
 /** блок таймлайна без id: id назначает App */
@@ -47,6 +47,10 @@ export interface Backend {
   listTools(): Promise<string[]>;
   /** что занимает контекст (системный промпт / схемы тулов / история / конспект) */
   contextReport(workspaceId: string, sessionId: string): Promise<ContextReport | null>;
+  /** сводка по сессии из записанных метрик ходов — для нижней панели */
+  sessionStats(workspaceId: string, sessionId: string): Promise<SessionMetrics | null>;
+  /** ручное сжатие контекста (`/compact`); null — сжимать нечего */
+  compactNow(workspaceId: string, sessionId: string): Promise<{ covered: number; count: number; summaryTokens: number } | null>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
   /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
@@ -95,6 +99,10 @@ async function tauriBridge(): Promise<Backend> {
     listTools: () => invoke<string[]>("list_tools"),
     contextReport: (workspaceId, sessionId) =>
       invoke<ContextReport | null>("context_report", { workspaceId, sessionId }),
+    sessionStats: (workspaceId, sessionId) =>
+      invoke<SessionMetrics>("session_stats", { workspaceId, sessionId }),
+    compactNow: (workspaceId, sessionId) =>
+      invoke<{ covered: number; count: number; summaryTokens: number }>("compact_now", { workspaceId, sessionId }),
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text, attachments) =>
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
@@ -119,6 +127,27 @@ async function tauriBridge(): Promise<Backend> {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** метрики scripted-хода — их отдаёт sessionStats в mock */
+const MOCK_TURN: TurnStats = {
+  rounds: 3,
+  reasoning_ms: 4000,
+  answer_ms: 2600,
+  tools_ms: 2320,
+  ttft_ms: 700,
+  total_ms: 9700,
+  prompt_tokens: 5622,
+  completion_tokens: 348,
+  reasoning_tokens: 154,
+  tool_calls: 2,
+  tool_errors: 0,
+  provider_tok_per_sec: 32.6,
+  provider_prompt_tok_per_sec: 18.3,
+  cached_tokens: 5120,
+  finish: "stop",
+  context_tokens: 5622,
+  compacted: false,
+};
 
 const LEVELS = ["off", "low", "medium", "high"].map((l) => ({ level: l, api_value: l }));
 
@@ -250,6 +279,8 @@ export function mockBackend(): Backend {
     active_provider: "local",
     selected_model: null,
     context_budget_tokens: 16000,
+    auto_compact: true,
+    compact_trigger_percent: 72,
     max_tool_rounds: 12,
     show_reasoning: true,
     pretty: true,
@@ -371,11 +402,36 @@ export function mockBackend(): Backend {
         history_total: history,
         summary: 0,
         covered: 0,
+        count: 0,
         compacted: false,
         budget: settings.context_budget_tokens,
         model: settings.selected_model ?? "scripted-model",
         messages_total: used,
       };
+    },
+    sessionStats: async (workspaceId, sessionId) => {
+      await sleep(30);
+      const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
+      const turns = used > 0 ? Math.max(1, Math.floor(used / 3)) : 0;
+      return {
+        turns,
+        steps: turns * 2,
+        promptTokens: turns * 5622,
+        completionTokens: turns * 348,
+        cachedTokens: turns * 5120,
+        llmMs: turns * 6600,
+        toolsMs: turns * 2320,
+        contextBudget: settings.context_budget_tokens,
+        hasStats: turns > 0,
+        contextTokens: turns * 5622,
+        lastTurn: turns > 0 ? MOCK_TURN : null,
+      };
+    },
+    compactNow: async (workspaceId, sessionId) => {
+      await sleep(120);
+      const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
+      if (used < 6) throw new Error("сжимать нечего: история короткая");
+      return { covered: used - 2, count: used - 2, summaryTokens: 120 };
     },
     fetchModels: async (providerId) => {
       await sleep(350);
@@ -393,6 +449,18 @@ export function mockBackend(): Backend {
       const list = sessions[workspaceId] ?? [];
       const meta = list.find((s) => s.id === sessionId);
       if (meta) meta.messages += 2 + attachments.length;
+      // демо-сжатие: в «длинном» чате ядро сначала сворачивает старую часть
+      if ((meta?.messages ?? 0) > 8) {
+        emit({ type: "compact_start", messages: (meta?.messages ?? 0) - 2 });
+        await sleep(260);
+        emit({
+          type: "compact_end",
+          messages: (meta?.messages ?? 0) - 2,
+          freed_tokens: ((meta?.messages ?? 0) - 2) * 900,
+          summary_tokens: 120,
+          ms: 260,
+        });
+      }
       if (attachments.length) {
         emit({
           type: "notice",

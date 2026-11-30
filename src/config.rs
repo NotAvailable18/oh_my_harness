@@ -15,6 +15,10 @@ pub struct Config {
     /// Куда инструменты пишут временные файлы проекта (скриншоты и т. п.).
     pub temp_dir: PathBuf,
     pub context_budget_tokens: usize,
+    /// Сжимать старую часть разговора автоматически (иначе только `/compact` вручную).
+    pub auto_compact: bool,
+    /// Доля бюджета контекста, при которой начинается автосжатие (0.05–0.95).
+    pub compact_trigger: f64,
     /// лимит генерации конкретной модели (из настроек провайдера)
     pub max_tokens: Option<usize>,
     pub max_tool_rounds: usize,
@@ -50,6 +54,8 @@ struct FileConfig {
     api_key: Option<String>,
     api_key_env: Option<String>,
     context_budget_tokens: Option<usize>,
+    auto_compact: Option<bool>,
+    compact_trigger_percent: Option<u32>,
     max_tokens: Option<usize>,
     max_tool_rounds: Option<usize>,
     show_reasoning: Option<bool>,
@@ -129,6 +135,11 @@ impl Config {
             media_dir,
             temp_dir,
             context_budget_tokens: file_cfg.context_budget_tokens.unwrap_or(8000),
+            auto_compact: file_cfg.auto_compact.unwrap_or(true),
+            compact_trigger: file_cfg
+                .compact_trigger_percent
+                .map(|p| (p.clamp(5, 95) as f64) / 100.0)
+                .unwrap_or(crate::compact::DEFAULT_TRIGGER),
             max_tokens: file_cfg.max_tokens,
             max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(12),
             show_reasoning: file_cfg.show_reasoning.unwrap_or(true),

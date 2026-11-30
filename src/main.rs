@@ -1,5 +1,5 @@
 use anyhow::Result;
-use harness::{agent, config, render, screenshots, session};
+use harness::{agent, compact, config, render, screenshots, session};
 use std::io::Write;
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -161,6 +161,7 @@ async fn main() -> Result<()> {
                     if renderer.show_reasoning() { "on" } else { "off" });
                 println!("/pretty    toggle ANSI colour (currently {})",
                     if renderer.color_enabled() { "on" } else { "off" });
+                println!("/compact   сжать старую часть разговора в конспект (чат остаётся полным)");
                 println!("/reset     clear the session");
                 println!("/exit      quit");
                 continue;
@@ -173,6 +174,21 @@ async fn main() -> Result<()> {
             "/pretty" => {
                 let on = renderer.toggle_color();
                 println!("colour: {}", if on { "on" } else { "off" });
+                continue;
+            }
+            "/compact" => {
+                let existing = session::read_summary(&session.messages);
+                match compact::force_compact(&cfg, &session.messages, existing.as_ref()).await {
+                    Some(s) => {
+                        session.push(session::compact_line(&s.text, s.covered, s.count))?;
+                        println!(
+                            "контекст сжат: {} сообщений → конспект ~{} ток. (чат на диске полный)",
+                            s.count,
+                            session::estimate_tokens(&s.text)
+                        );
+                    }
+                    None => println!("сжимать нечего: история короткая или конспект не получился"),
+                }
                 continue;
             }
             "/status" => {

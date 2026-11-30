@@ -2,7 +2,7 @@
 //! Every agent event is mirrored to the webview as `moh://event`.
 
 use harness::agent::{self, StreamEvent};
-use harness::config::discover_root;
+use harness::config::{discover_root, Config};
 use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
 use harness::session::{Session, session_profile};
@@ -248,6 +248,61 @@ fn list_tools() -> Vec<String> {
     tools::all_names()
 }
 
+/// Конфиг хода + загруженная сессия для одной и той же пары (проект, сессия).
+fn session_ctx(
+    state: &State<'_, AppState>,
+    workspace_id: &str,
+    session_id: &str,
+) -> Result<(Config, Session), String> {
+    let ws = find_ws(state, workspace_id)?;
+    let dirs = project(state, &ws);
+    let mut settings = providers::load_settings(&state.root);
+    let session_path = session_file(&dirs, &ws, session_id);
+    let session = Session::load(session_path.clone()).map_err(err)?;
+    if let Some(p) = session_profile(&session.messages) {
+        settings.profile_id = p;
+    }
+    let profiles = profiles::load_profiles(&state.root);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    cfg.media_dir = dirs.root.clone();
+    cfg.temp_dir = dirs.temp.clone();
+    Ok((cfg, session))
+}
+
+/// Сводка по сессии для нижней панели: метрики записанных ходов (ходы, шаги, токены,
+/// время модели/инструментов) плюс бюджет и модель.
+#[tauri::command]
+fn session_stats(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
+    let (cfg, session) = session_ctx(&state, &workspace_id, &session_id)?;
+    Ok(harness::session::session_summary(
+        &session.messages,
+        cfg.context_budget_tokens,
+        &cfg.model,
+    ))
+}
+
+/// Ручное сжатие контекста (`/compact` в композере): независимо от порога.
+#[tauri::command]
+async fn compact_now(
+    state: State<'_, AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<Value, String> {
+    let (cfg, mut session) = session_ctx(&state, &workspace_id, &session_id)?;
+    let existing = harness::session::read_summary(&session.messages);
+    let sum = harness::compact::force_compact(&cfg, &session.messages, existing.as_ref())
+        .await
+        .ok_or_else(|| "сжимать нечего: история короткая или конспект не получился".to_string())?;
+    session
+        .push(harness::session::compact_line(&sum.text, sum.covered, sum.count))
+        .map_err(err)?;
+    Ok(json!({
+        "covered": sum.covered,
+        "count": sum.count,
+        "summaryTokens": harness::session::estimate_tokens(&sum.text),
+    }))
+}
+
 /// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект
 /// сжатия), бюджет и модель. Для нижней панели метрик.
 #[tauri::command]
@@ -345,6 +400,19 @@ async fn run_turn(
                 json!({"type": "tool_end", "name": name, "ok": ok, "ms": ms, "output": output})
             }
             StreamEvent::Notice(s) => json!({"type": "notice", "text": s}),
+            StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
+            StreamEvent::CompactEnd {
+                messages,
+                freed_tokens,
+                summary_tokens,
+                ms,
+            } => json!({
+                "type": "compact_end",
+                "messages": messages,
+                "freed_tokens": freed_tokens,
+                "summary_tokens": summary_tokens,
+                "ms": ms
+            }),
             StreamEvent::TurnEnd { stats } => json!({"type": "turn_end", "stats": stats}),
         };
         app.emit("moh://event", payload).ok();
@@ -445,6 +513,8 @@ fn main() {
             delete_profile,
             list_tools,
             context_report,
+            session_stats,
+            compact_now,
             fetch_models,
             run_turn,
             win_minimize,

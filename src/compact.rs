@@ -4,13 +4,13 @@
 
 use crate::config::Config;
 use crate::llm::chat_stream;
-use crate::session::{estimate_tokens, is_meta, request_cost, Summary};
+use crate::session::{estimate_tokens, is_service, request_cost, Summary};
 use anyhow::Result;
 use serde_json::{json, Value};
 
-/// Начинать сжатие, когда история занимает 72% бюджета контекста (до того, как
-/// `window_messages` начнёт выбрасывать старые группы целиком).
-pub const TRIGGER: f64 = 0.72;
+/// Значение порога по умолчанию (доля бюджета контекста); настраивается в GUI
+/// («Автосжатие» + «Порог, %») и попадает в `Config::compact_trigger`.
+pub const DEFAULT_TRIGGER: f64 = 0.72;
 /// Сколько последних групп (сообщение + его tool-ответы) оставляем дословно.
 pub const KEEP_GROUPS: usize = 5;
 /// Транскрипт для конспектора: гигантские дампы тулов не гоняем целиком.
@@ -26,7 +26,7 @@ const SYSTEM: &str = "Ты сжимаешь историю диалога в к�
 pub fn groups(messages: &[Value]) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     for (i, m) in messages.iter().enumerate() {
-        if is_meta(m) {
+        if is_service(m) {
             continue;
         }
         let role = m.get("role").and_then(Value::as_str).unwrap_or("");
@@ -45,7 +45,7 @@ pub fn estimate_total(system: &str, tools: &Value, messages: &[Value]) -> usize 
         + estimate_tokens(&tools.to_string())
         + messages
             .iter()
-            .filter(|m| !is_meta(m))
+            .filter(|m| !is_service(m))
             .map(request_cost)
             .sum::<usize>()
 }
@@ -79,7 +79,7 @@ pub fn cut_index(messages: &[Value], keep_groups: usize, keep_budget: usize) -> 
 fn transcript(messages: &[Value]) -> String {
     let mut out = String::new();
     for m in messages {
-        if is_meta(m) {
+        if is_service(m) {
             continue;
         }
         let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
@@ -124,8 +124,17 @@ pub async fn summarize(cfg: &Config, dropped: &[Value]) -> Result<String> {
     Ok(res.text.trim().to_string())
 }
 
-/// Если история перевалила порог — возвращает новый конспект и сколько сообщений
-/// он покрывает. Ошибки конспектора не роняют ход: тогда просто ничего не сжимается.
+/// Пора ли сжимать (авто): запрос занял больше `cfg.compact_trigger` бюджета.
+pub fn should_compact(cfg: &Config, system: &str, tools: &Value, messages: &[Value]) -> bool {
+    if !cfg.auto_compact {
+        return false;
+    }
+    let budget = cfg.context_budget_tokens.max(1);
+    (estimate_total(system, tools, messages) as f64) >= budget as f64 * cfg.compact_trigger
+}
+
+/// Если история перевалила порог — возвращает новый конспект. Ошибки конспектора
+/// не роняют ход: тогда просто ничего не сжимается.
 pub async fn maybe_compact(
     cfg: &Config,
     system: &str,
@@ -133,21 +142,39 @@ pub async fn maybe_compact(
     messages: &[Value],
     current: Option<&Summary>,
 ) -> Option<Summary> {
-    let total = estimate_total(system, tools, messages);
-    let budget = cfg.context_budget_tokens.max(1);
-    if (total as f64) < budget as f64 * TRIGGER {
+    if !should_compact(cfg, system, tools, messages) {
         return None;
     }
+    run_compact(cfg, messages, current, KEEP_GROUPS).await
+}
+
+/// Ручной `/compact`: сжимает независимо от порога (хвост держим короче — 2 группы).
+pub async fn force_compact(cfg: &Config, messages: &[Value], current: Option<&Summary>) -> Option<Summary> {
+    run_compact(cfg, messages, current, 2).await
+}
+
+/// Собственно сжатие: режет хвост, просит модель свернуть старую часть.
+pub async fn run_compact(
+    cfg: &Config,
+    messages: &[Value],
+    current: Option<&Summary>,
+    keep: usize,
+) -> Option<Summary> {
     let start = current.map(|s| s.covered).unwrap_or(0);
-    let keep_budget = (budget as f64 * 0.45) as usize;
-    let cut = cut_index(&messages[start..], KEEP_GROUPS, keep_budget)?;
+    let keep_budget = (cfg.context_budget_tokens.max(1) as f64 * 0.45) as usize;
+    let cut = cut_index(&messages[start..], keep, keep_budget)?;
     let covered = start + cut;
     let dropped = &messages[start..covered];
+    let count = dropped.iter().filter(|m| !is_service(m)).count();
     let text = summarize(cfg, dropped).await.ok()?;
     if text.is_empty() {
         return None;
     }
-    Some(Summary { text, covered })
+    Some(Summary {
+        text,
+        covered,
+        count,
+    })
 }
 
 #[cfg(test)]

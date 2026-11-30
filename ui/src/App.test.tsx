@@ -105,15 +105,70 @@ describe("App mount", () => {
 
     await waitFor(() => expect(screen.getAllByText(/токенов/).length).toBeGreaterThan(0), { timeout: 12000 });
     expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/tok\/s/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/ток\/с/).length).toBeGreaterThan(0);
 
-    // клик по нижней панели — подробное меню с разбивкой контекста
-    fireEvent.click(screen.getByTitle("метрики сессии — клик для подробностей"));
+    // клик по плитке «контекст» — своя панель с разбивкой запроса
+    fireEvent.click(screen.getByTitle("занятый контекст — клик для разбивки"));
     await waitFor(() => expect(screen.getAllByText("Tool definitions").length).toBeGreaterThan(0), {
       timeout: 4000,
     });
     expect(screen.getAllByText("System prompt").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Время инструментов").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("сжать сейчас (/compact)").length).toBeGreaterThan(0);
+
+    // плитка «сессия» — отдельная панель со временем модели и TTFT
+    fireEvent.click(screen.getByTitle("статистика сессии — клик для подробностей"));
+    await waitFor(() => expect(screen.getAllByText("Статистика сессии").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    expect(screen.getAllByText("Время модели").length).toBeGreaterThan(0);
+    // разбивка контекста при этом закрылась: каждая плитка — своё меню
+    expect(screen.queryAllByText("Tool definitions")).toHaveLength(0);
+  }, 30000);
+
+  it("открытие старой сессии восстанавливает ходы и токены из её метрик", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+    await waitFor(() => expect(screen.getAllByText(/токенов/).length).toBeGreaterThan(0), { timeout: 12000 });
+
+    // назад к списку проектов и снова открываем ту же сессию: метрики берутся из сессии,
+    // а не из событий живого хода (ноду проекта берём заново — список перерисовался)
+    fireEvent.click(screen.getByText("← проекты"));
+    await waitFor(() => expect(screen.getAllByText(/oh_my_harness/).length).toBeGreaterThan(0));
+    const card2 = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card2) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card2);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    const rows = [...document.querySelectorAll(".card")];
+    const row = rows.find((r) => /Собрать GUI/.test(r.textContent ?? ""));
+    if (!row) throw new Error("строка длинной сессии не найдена");
+    fireEvent.click(row);
+    // метрики берутся из сохранённой сессии, а не из событий живого хода
+    await waitFor(() => expect(screen.getAllByText(/ход\./).length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(screen.getAllByText(/шагов/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/токены/i).length).toBeGreaterThan(0);
+
+    // `/compact` в поле ввода — ручное сжатие: сначала «сжимаю…», потом «сжат: N сообщений»
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "/compact" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+    await waitFor(() => expect(screen.getAllByText(/контекст сжат: \d+ сообщений/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    expect(screen.getAllByText(/чат полный/).length).toBeGreaterThan(0);
   }, 30000);
 
   it("панель открывается по кнопке, а после хода под композером появляется строка метрик", async () => {

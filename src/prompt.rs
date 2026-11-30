@@ -77,6 +77,8 @@ mod tests {
             media_dir: std::env::current_dir().unwrap(),
             temp_dir: std::env::current_dir().unwrap().join("shots"),
             context_budget_tokens: 8000,
+            auto_compact: true,
+            compact_trigger: crate::compact::DEFAULT_TRIGGER,
             max_tokens: None,
             max_tool_rounds: 12,
             show_reasoning: true,
