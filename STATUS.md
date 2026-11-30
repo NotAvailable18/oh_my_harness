@@ -51,12 +51,19 @@
 - Crate разделён на lib (`src/lib.rs`) + bin (`src/main.rs`) → GUI переиспользует то же ядро.
 
 ### Workspaces / sessions / providers / settings
-- `src/workspaces.rs`: реестр `<root>/gui/workspaces.json`, id воркспейса = FNV-1a от пути.
+- `src/workspaces.rs`: реестр `<exe>/.moh/gui/workspaces.json`, id воркспейса = FNV-1a от пути.
   **Данные рядом с exe**: `<exe>/.moh/projects/<slug>-<id>/` с `sessions/*.jsonl`, `media/`
   (вложения чата) и `temp/` (временные файлы проекта, скриншоты). `ensure_project()`
   создаёт их и перетаскивает старые `<ws>/.moh/sessions` и `<ws>/shots` (миграция один раз,
   вложения сливаются без перезаписи); `list_sessions` читает и новое, и старое место,
   `read_image`/`load_session` тоже. В dev это `src-tauri/target/debug/.moh` (в gitignore).
+- **Вся конфигурация GUI тоже рядом с exe**: `<exe>/.moh/gui/` — `settings.json` (настройки и
+  провайдеры), `profiles.json` (профили), `workspaces.json` (список проектов), `archive.json`
+  (архив). `config::gui_dir(root, data)` отдаёт этот каталог, `config::data_root(exe)` — `.moh`
+  рядом с exe. Старое место `<root>/gui/*.json` переносится одним `config::migrate_gui()` при
+  старте (rename, а если файл уже на новом месте — новый побеждает, старый остаётся); архивные
+  папки старых проектов остаются по абсолютным путям в `archive.json`. `harness.json` проекта
+  как был, так и лежит в папке проекта. `gui/` добавлен в `.gitignore` и убран из индекса.
 - `session::timeline_blocks(messages, data_dir)` — таймлайн GUI из JSONL: `user`
   (+вложения из `<data_dir>/media/` в base64 для предпросмотра), `reasoning`, `answer`, `tool`
   с выводом по `tool_call_id`. Команда shell `load_session`; UI грузит историю при
@@ -76,8 +83,8 @@
   `session::breakdown()` — разбивка контекста (system / tools / messages / summary / covered /
   count) для команды shell `context_report`; `session::session_summary()` — сводка сессии для
   `session_stats`. Ручной вызов — `compact::force_compact` (`/compact`).
-- Архив проектов (`archive_workspace`/`restore_workspace`, `<root>/gui/archive.json`):
-  переезжает папка данных проекта в `<root>/archive/<время>_<id>/project` (rename, иначе
+- Архив проектов (`archive_workspace`/`restore_workspace`, `<exe>/.moh/gui/archive.json`):
+  переезжает папка данных проекта в `<exe>/.moh/archive/<время>_<id>/project` (rename, иначе
   copy+remove), папка пользователя вообще не трогается; «Вернуть» сливает дерево обратно,
   не перезаписывая свежие файлы; старые архивы формы `…/moh/sessions` тоже поддерживаются.
   ⋯ в сайдбаре открывает своё окно подтверждения (`ConfirmModal`) — браузерный
@@ -96,7 +103,7 @@
   без tool_calls, поэтому сжатие проверяется в fake-режиме (`tests/compaction.rs`).
 
 ### Профили агента
-- `src/profiles.rs`: реестр `<root>/gui/profiles.json`, `Profile {id, name, description, prompt, tools, builtin}`.
+- `src/profiles.rs`: реестр `<exe>/.moh/gui/profiles.json`, `Profile {id, name, description, prompt, tools, builtin}`.
   Встроенные — `codex` (все тулы), `chat` (чтение+снимки), `review` (только чтение); правка встроенного
   сохраняет `builtin` (переопределение в файле, удалить нельзя).
 - Профиль даёт: системный промпт (`prompt: None` = базовый из `prompt.rs`) и разрешённые инструменты.
@@ -111,7 +118,7 @@
   «⛯ Профили» в настройках (список + редактор: id/имя/описание, textarea промпта с кнопкой
   «базовый промпт ядра», чекбоксы тулов с счётчиком «Разрешено 4 из 6»), профиль показан
   в инспекторе («Агент» → Профиль + список тулов). Скриншоты 13–15.
-- REPL: профиль берётся из `harness.json` (`"profile": "chat"`) и из `gui/profiles.json`.
+- REPL: профиль берётся из `harness.json` (`"profile": "chat"`) и из `<exe>/.moh/gui/profiles.json`.
 
 ### Пикер моделей (`ui/src/components/ModelPicker.tsx`)
 - Вызовлен прямо из композера (раньше кнопка вела в настройки). Меню растёт вверх:
@@ -337,7 +344,7 @@
   акцент фиолетовый, моно для путей).
 
 ## Тесты
-- Rust: 64 unit + 8 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`,
+- Rust: 66 unit + 8 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`,
   `tests/compaction.rs` — сжатие, порог, выключенное автосжатие, ручной вызов) — зелёные.
   Integration проверяет: раздумья стримятся, тул отработал, ответ собран, 2 раунда,
   скорость посчитана, `reasoning` вырезан из окна запроса и остался в JSONL;

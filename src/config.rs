@@ -89,6 +89,62 @@ pub fn discover_root(cwd: &Path, exe: Option<&Path>) -> PathBuf {
     cwd.to_path_buf()
 }
 
+/// Папка данных рядом с исполняемым файлом: `<exe>/.moh` (в dev — `target/debug/.moh`).
+/// В ней живут проекты (`projects/<slug>-<wsid>/…`), архивы и конфигурация GUI.
+pub fn data_root(exe: Option<&Path>) -> PathBuf {
+    let base = exe
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join(crate::workspaces::DATA_DIR)
+}
+
+/// Каталог конфигурации GUI (настройки, провайдеры, профили, список проектов, архив):
+/// `<exe>/.moh/gui`. Старое место — `<root>/gui` внутри папки проекта; [`migrate_gui`]
+/// переносит его один раз при старте.
+pub fn gui_dir(_root: &Path, data: &Path) -> PathBuf {
+    data.join("gui")
+}
+
+/// Разовая миграция `<root>/gui/*.json` → `<data>/gui/`. Если файл уже есть на новом
+/// месте, новый побеждает (старый остаётся на месте как резервная копия). Возвращает
+/// число перенесённых файлов.
+pub fn migrate_gui(root: &Path, data: &Path) -> usize {
+    let old = root.join("gui");
+    let fresh = data.join("gui");
+    if !old.is_dir() || old == fresh {
+        return 0;
+    }
+    if std::fs::create_dir_all(&fresh).is_err() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(&old) else {
+        return 0;
+    };
+    let mut moved = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let dst = fresh.join(entry.file_name());
+        if dst.exists() {
+            continue;
+        }
+        if std::fs::rename(&path, &dst).is_ok() {
+            moved += 1;
+        } else if std::fs::copy(&path, &dst).is_ok() {
+            moved += 1;
+            std::fs::remove_file(&path).ok();
+        }
+    }
+    // пустой старый каталог убираем, чтобы в папке проекта не оставался мусор
+    if std::fs::read_dir(&old).map(|mut d| d.next().is_none()).unwrap_or(false) {
+        std::fs::remove_dir(&old).ok();
+    }
+    moved
+}
+
 impl Config {
     /// Loads harness.json from the workspace (optional), env overrides the key.
     pub fn load(workspace: PathBuf, session: Option<PathBuf>) -> Result<Self> {
@@ -155,5 +211,57 @@ impl Config {
             profile_prompt: None,
             allowed_tools: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("test-tmp")
+            .join(tag);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn data_root_sits_next_to_the_exe() {
+        let p = data_root(Some(Path::new("D:/app/oh-my-harness.exe")));
+        assert_eq!(p, PathBuf::from("D:/app").join(crate::workspaces::DATA_DIR));
+        assert_eq!(gui_dir(&PathBuf::from("D:/proj"), &p), p.join("gui"));
+    }
+
+    #[test]
+    fn gui_config_moves_from_project_folder_to_exe_folder() {
+        let root = tmp("gui_root");
+        let data = tmp("gui_data");
+        let old = root.join("gui");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{\"fake\":true}").unwrap();
+        std::fs::write(old.join("workspaces.json"), "{\"workspaces\":[]}").unwrap();
+
+        assert_eq!(migrate_gui(&root, &data), 2);
+        let conf = gui_dir(&root, &data);
+        assert!(conf.join("settings.json").exists());
+        assert!(conf.join("workspaces.json").exists());
+        assert!(!old.exists(), "пустой старый каталог убран");
+
+        // повторный запуск: ничего не переносим, свежий конфиг не перезаписывается
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{\"fake\":false}").unwrap();
+        assert_eq!(migrate_gui(&root, &data), 0);
+        assert_eq!(
+            std::fs::read_to_string(conf.join("settings.json")).unwrap(),
+            "{\"fake\":true}",
+            "новый файл важнее старого"
+        );
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&data).ok();
     }
 }

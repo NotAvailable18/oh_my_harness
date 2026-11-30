@@ -106,7 +106,10 @@ async fn main() -> Result<()> {
         config::discover_root(&cwd, std::env::current_exe().ok().as_deref())
     });
     let mut cfg = config::Config::load(root.clone(), session_override)?;
-    let profiles = harness::profiles::load_profiles(&root);
+    // профили/настройки GUI живут рядом с exe (`<exe>/.moh/gui`), старое место — `<root>/gui`
+    let data = config::data_root(std::env::current_exe().ok().as_deref());
+    config::migrate_gui(&root, &data);
+    let profiles = harness::profiles::load_profiles(&config::gui_dir(&root, &data));
     if let Some(p) = harness::profiles::find(&profiles, Some(&cfg.profile_id)) {
         cfg.profile_prompt = p.prompt.clone();
         cfg.allowed_tools = p.tools.clone();

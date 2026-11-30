@@ -198,12 +198,14 @@ impl Default for GuiSettings {
     }
 }
 
-pub fn settings_path(root: &Path) -> PathBuf {
-    root.join("gui").join("settings.json")
+/// Файл настроек GUI: `<exe>/.moh/gui/settings.json`. `conf` — каталог конфигурации
+/// ([`crate::config::gui_dir`]), а не папка проекта.
+pub fn settings_path(conf: &Path) -> PathBuf {
+    conf.join("settings.json")
 }
 
-pub fn load_settings(root: &Path) -> GuiSettings {
-    let path = settings_path(root);
+pub fn load_settings(conf: &Path) -> GuiSettings {
+    let path = settings_path(conf);
     if !path.exists() {
         return GuiSettings::default();
     }
@@ -219,8 +221,8 @@ pub fn load_settings(root: &Path) -> GuiSettings {
     }
 }
 
-pub fn save_settings(root: &Path, s: &GuiSettings) -> Result<()> {
-    let path = settings_path(root);
+pub fn save_settings(conf: &Path, s: &GuiSettings) -> Result<()> {
+    let path = settings_path(conf);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -508,6 +510,6 @@ mod tests {
         let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"), &crate::profiles::default_profiles());
         assert_eq!(cfg.model, "scripted-1");
         assert!(cfg.fake);
-        std::fs::remove_dir_all(root.join("gui")).ok();
+        std::fs::remove_dir_all(&root).ok();
     }
 }

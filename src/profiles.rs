@@ -72,12 +72,13 @@ pub fn default_profiles() -> Vec<Profile> {
     ]
 }
 
-pub fn registry_path(root: &Path) -> PathBuf {
-    root.join("gui").join("profiles.json")
+/// Реестр профилей: `<exe>/.moh/gui/profiles.json`. `conf` — каталог конфигурации GUI.
+pub fn registry_path(conf: &Path) -> PathBuf {
+    conf.join("profiles.json")
 }
 
-fn read_file(root: &Path) -> Result<Vec<Profile>> {
-    let path = registry_path(root);
+fn read_file(conf: &Path) -> Result<Vec<Profile>> {
+    let path = registry_path(conf);
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -89,8 +90,8 @@ fn read_file(root: &Path) -> Result<Vec<Profile>> {
 
 /// Встроенные + пользовательские. Запись в файл переопределяет встроенный профиль
 /// с тем же id (промпт/инструменты правятся, флаг `builtin` сохраняется).
-pub fn load_profiles(root: &Path) -> Vec<Profile> {
-    let file = read_file(root).unwrap_or_default();
+pub fn load_profiles(conf: &Path) -> Vec<Profile> {
+    let file = read_file(conf).unwrap_or_default();
     let mut out = default_profiles();
     for p in file {
         if let Some(slot) = out.iter_mut().find(|b| b.id == p.id) {
@@ -104,8 +105,8 @@ pub fn load_profiles(root: &Path) -> Vec<Profile> {
 }
 
 /// Сохраняет всё, что отличается от встроенных по умолчанию (или переопределяет их).
-pub fn save_profiles(root: &Path, items: &[Profile]) -> Result<()> {
-    let path = registry_path(root);
+pub fn save_profiles(conf: &Path, items: &[Profile]) -> Result<()> {
+    let path = registry_path(conf);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -136,28 +137,28 @@ fn valid_id(id: &str) -> Result<()> {
 }
 
 /// Добавить или обновить профиль.
-pub fn upsert_profile(root: &Path, profile: Profile) -> Result<Profile> {
+pub fn upsert_profile(conf: &Path, profile: Profile) -> Result<Profile> {
     valid_id(&profile.id)?;
     if profile.name.trim().is_empty() {
         return Err(anyhow!("нужно название профиля"));
     }
-    let mut items = read_file(root)?;
+    let mut items = read_file(conf)?;
     match items.iter_mut().find(|p| p.id == profile.id) {
         Some(slot) => *slot = profile.clone(),
         None => items.push(profile.clone()),
     }
-    save_profiles(root, &items)?;
+    save_profiles(conf, &items)?;
     Ok(profile)
 }
 
-pub fn delete_profile(root: &Path, id: &str) -> Result<bool> {
+pub fn delete_profile(conf: &Path, id: &str) -> Result<bool> {
     if default_profiles().iter().any(|b| b.id == id) {
         return Err(anyhow!("встроенный профиль удалить нельзя"));
     }
-    let mut items = read_file(root)?;
+    let mut items = read_file(conf)?;
     let before = items.len();
     items.retain(|p| p.id != id);
-    save_profiles(root, &items)?;
+    save_profiles(conf, &items)?;
     Ok(items.len() < before)
 }
 

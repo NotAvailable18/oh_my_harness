@@ -64,13 +64,14 @@ struct RegistryFile {
     workspaces: Vec<Workspace>,
 }
 
-/// Loads/saves the workspace list. The registry itself lives in the app root.
-pub fn registry_path(root: &Path) -> PathBuf {
-    root.join("gui").join("workspaces.json")
+/// Реестр проектов: `<exe>/.moh/gui/workspaces.json`. `conf` — каталог конфигурации GUI
+/// ([`crate::config::gui_dir`]), а не папка проекта.
+pub fn registry_path(conf: &Path) -> PathBuf {
+    conf.join("workspaces.json")
 }
 
-pub fn load_workspaces(root: &Path) -> Result<Vec<Workspace>> {
-    let path = registry_path(root);
+pub fn load_workspaces(conf: &Path) -> Result<Vec<Workspace>> {
+    let path = registry_path(conf);
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -87,8 +88,8 @@ pub fn load_workspaces(root: &Path) -> Result<Vec<Workspace>> {
         .collect())
 }
 
-pub fn save_workspaces(root: &Path, items: &[Workspace]) -> Result<()> {
-    let path = registry_path(root);
+pub fn save_workspaces(conf: &Path, items: &[Workspace]) -> Result<()> {
+    let path = registry_path(conf);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -121,7 +122,7 @@ pub fn strip_device_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
-pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Option<String>) -> Result<Workspace> {
+pub fn add_workspace(conf: &Path, path: PathBuf, name: Option<String>, icon: Option<String>) -> Result<Workspace> {
     let canonical = strip_device_prefix(
         path.canonicalize()
             .with_context(|| format!("not a directory: {}", path.display()))?,
@@ -130,7 +131,7 @@ pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Opt
         return Err(anyhow!("not a directory: {}", canonical.display()));
     }
     let id = workspace_id(&canonical);
-    let mut items = load_workspaces(root)?;
+    let mut items = load_workspaces(conf)?;
     if let Some(existing) = items
         .iter()
         .find(|w| w.id == id || strip_device_prefix(w.path.clone()) == canonical)
@@ -151,7 +152,7 @@ pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Opt
         added_at: Utc::now(),
     };
     items.push(ws.clone());
-    save_workspaces(root, &items)?;
+    save_workspaces(conf, &items)?;
     Ok(ws)
 }
 
@@ -176,19 +177,19 @@ pub fn set_session_profile(data_root: &Path, ws: &Workspace, session_id: &str, p
     Ok(true)
 }
 
-pub fn remove_workspace(root: &Path, id: &str) -> Result<bool> {
-    let mut items = load_workspaces(root)?;
+pub fn remove_workspace(conf: &Path, id: &str) -> Result<bool> {
+    let mut items = load_workspaces(conf)?;
     let before = items.len();
     items.retain(|w| w.id != id);
-    save_workspaces(root, &items)?;
+    save_workspaces(conf, &items)?;
     Ok(items.len() < before)
 }
 
 /// Проект в архив: запись убрана из активного списка, а папка данных проекта
-/// (`sessions/ media/ temp/`) переезжает в `<root>/archive/<stamp>_<id>/project`.
+/// (`sessions/ media/ temp/`) переезжает в `<data>/archive/<stamp>_<id>/project`.
 /// Папка пользователя не трогается.
-pub fn archive_workspace(root: &Path, data_root: &Path, id: &str) -> Result<ArchivedWorkspace> {
-    let mut items = load_workspaces(root)?;
+pub fn archive_workspace(conf: &Path, data_root: &Path, id: &str) -> Result<ArchivedWorkspace> {
+    let mut items = load_workspaces(conf)?;
     let ws = items
         .iter()
         .find(|w| w.id == id)
@@ -196,7 +197,7 @@ pub fn archive_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Arch
         .clone();
 
     let dirs = ensure_project(data_root, &ws);
-    let dest = root
+    let dest = data_root
         .join("archive")
         .join(format!("{}_{}", Utc::now().format("%Y%m%d-%H%M%S"), ws.id));
     std::fs::create_dir_all(&dest)?;
@@ -207,7 +208,7 @@ pub fn archive_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Arch
     std::fs::create_dir_all(&pack)?;
 
     items.retain(|w| w.id != id);
-    save_workspaces(root, &items)?;
+    save_workspaces(conf, &items)?;
 
     let rec = ArchivedWorkspace {
         id: ws.id.clone(),
@@ -217,18 +218,18 @@ pub fn archive_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Arch
         archived_at: Utc::now(),
         sessions: count_sessions(&pack.join("sessions")),
     };
-    let mut arch = load_archives(root)?;
+    let mut arch = load_archives(conf)?;
     arch.retain(|a| a.id != rec.id);
     arch.push(rec.clone());
-    save_archives(root, &arch)?;
+    save_archives(conf, &arch)?;
     Ok(rec)
 }
 
 /// Вернуть проект из архива: папка данных сливается обратно (свежие файлы не
 /// перезаписываются), запись снова появляется в списке. Архивы старой формы
 /// (`…/moh/sessions`) тоже поддерживаются.
-pub fn restore_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Workspace> {
-    let mut arch = load_archives(root)?;
+pub fn restore_workspace(conf: &Path, data_root: &Path, id: &str) -> Result<Workspace> {
+    let mut arch = load_archives(conf)?;
     let rec = arch
         .iter()
         .find(|a| a.id == id)
@@ -255,13 +256,13 @@ pub fn restore_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Work
             }
         }
     }
-    if !load_workspaces(root)?.iter().any(|w| w.id == ws.id) {
-        let mut items = load_workspaces(root)?;
+    if !load_workspaces(conf)?.iter().any(|w| w.id == ws.id) {
+        let mut items = load_workspaces(conf)?;
         items.push(ws.clone());
-        save_workspaces(root, &items)?;
+        save_workspaces(conf, &items)?;
     }
     arch.retain(|a| a.id != id);
-    save_archives(root, &arch)?;
+    save_archives(conf, &arch)?;
     Ok(ws)
 }
 
@@ -280,12 +281,14 @@ struct ArchiveFile {
     archived: Vec<ArchivedWorkspace>,
 }
 
-pub fn archive_registry_path(root: &Path) -> PathBuf {
-    root.join("gui").join("archive.json")
+/// Реестр архивов: `<exe>/.moh/gui/archive.json`. Пути внутри записи абсолютные,
+/// поэтому старые архивы (из папки проекта) остаются читаемыми.
+pub fn archive_registry_path(conf: &Path) -> PathBuf {
+    conf.join("archive.json")
 }
 
-pub fn load_archives(root: &Path) -> Result<Vec<ArchivedWorkspace>> {
-    let path = archive_registry_path(root);
+pub fn load_archives(conf: &Path) -> Result<Vec<ArchivedWorkspace>> {
+    let path = archive_registry_path(conf);
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -295,8 +298,8 @@ pub fn load_archives(root: &Path) -> Result<Vec<ArchivedWorkspace>> {
     Ok(file.archived)
 }
 
-fn save_archives(root: &Path, items: &[ArchivedWorkspace]) -> Result<()> {
-    let path = archive_registry_path(root);
+fn save_archives(conf: &Path, items: &[ArchivedWorkspace]) -> Result<()> {
+    let path = archive_registry_path(conf);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

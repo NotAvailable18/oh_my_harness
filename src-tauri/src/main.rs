@@ -2,14 +2,14 @@
 //! Every agent event is mirrored to the webview as `moh://event`.
 
 use harness::agent::{self, StreamEvent};
-use harness::config::{discover_root, Config};
+use harness::config::{data_root, discover_root, gui_dir, migrate_gui, Config};
 use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
 use harness::session::{Session, session_profile};
 use harness::tools;
 use harness::workspaces::{self, ArchivedWorkspace, ProjectDirs, SessionMeta, Workspace};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -19,18 +19,10 @@ struct AppState {
     root: PathBuf,
     /// папка данных рядом с exe: `<exe>/.moh/projects/<проект>/{sessions,media,temp}`
     data: PathBuf,
+    /// конфигурация GUI рядом с exe: `<exe>/.moh/gui` (настройки, профили, список проектов, архив)
+    conf: PathBuf,
     /// активная нативная запись микрофона (cpal)
     mic: std::sync::Mutex<Option<harness::mic::MicRecorder>>,
-}
-
-/// Данные рядом с исполняемым файлом: в dev это `target/debug/.moh`, в собранном
-/// приложении — `.moh` рядом с `oh-my-harness.exe`.
-fn data_root(exe: Option<&Path>) -> PathBuf {
-    let base = exe
-        .and_then(|p| p.parent())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join(harness::workspaces::DATA_DIR)
 }
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
@@ -53,7 +45,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn find_ws(state: &AppState, id: &str) -> Result<Workspace, String> {
-    workspaces::load_workspaces(&state.root)
+    workspaces::load_workspaces(&state.conf)
         .map_err(err)?
         .into_iter()
         .find(|w| w.id == id)
@@ -127,7 +119,7 @@ fn app_root(state: State<AppState>) -> String {
 
 #[tauri::command]
 fn list_workspaces(state: State<AppState>) -> Result<Vec<Workspace>, String> {
-    workspaces::load_workspaces(&state.root).map_err(err)
+    workspaces::load_workspaces(&state.conf).map_err(err)
 }
 
 #[tauri::command]
@@ -137,30 +129,30 @@ fn add_workspace(
     name: Option<String>,
     icon: Option<String>,
 ) -> Result<Workspace, String> {
-    workspaces::add_workspace(&state.root, PathBuf::from(path), name, icon).map_err(err)
+    workspaces::add_workspace(&state.conf, PathBuf::from(path), name, icon).map_err(err)
 }
 
 #[tauri::command]
 fn remove_workspace(state: State<AppState>, id: String) -> Result<bool, String> {
-    workspaces::remove_workspace(&state.root, &id).map_err(err)
+    workspaces::remove_workspace(&state.conf, &id).map_err(err)
 }
 
 /// Проект в архив: папка данных проекта переезжает в `<root>/archive/…`, папка
 /// пользователя не трогается.
 #[tauri::command]
 fn archive_workspace(state: State<AppState>, id: String) -> Result<ArchivedWorkspace, String> {
-    workspaces::archive_workspace(&state.root, &state.data, &id).map_err(err)
+    workspaces::archive_workspace(&state.conf, &state.data, &id).map_err(err)
 }
 
 #[tauri::command]
 fn list_archives(state: State<AppState>) -> Result<Vec<ArchivedWorkspace>, String> {
-    workspaces::load_archives(&state.root).map_err(err)
+    workspaces::load_archives(&state.conf).map_err(err)
 }
 
 /// Вернуть проект из архива (сессии сливаются обратно, свежие не перезаписываются).
 #[tauri::command]
 fn restore_workspace(state: State<AppState>, id: String) -> Result<Workspace, String> {
-    workspaces::restore_workspace(&state.root, &state.data, &id).map_err(err)
+    workspaces::restore_workspace(&state.conf, &state.data, &id).map_err(err)
 }
 
 #[tauri::command]
@@ -207,9 +199,9 @@ fn create_session(
     profile: Option<String>,
 ) -> Result<SessionMeta, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    let profiles = profiles::load_profiles(&state.root);
+    let profiles = profiles::load_profiles(&state.conf);
     let chosen = profile
-        .or_else(|| Some(providers::load_settings(&state.root).profile_id))
+        .or_else(|| Some(providers::load_settings(&state.conf).profile_id))
         .filter(|p| profiles::find(&profiles, Some(p)).is_some());
     workspaces::create_session(&state.data, &ws, title.as_deref(), chosen.as_deref()).map_err(err)
 }
@@ -217,7 +209,7 @@ fn create_session(
 /// Список профилей (встроенные + пользовательские).
 #[tauri::command]
 fn list_profiles(state: State<AppState>) -> Vec<Profile> {
-    profiles::load_profiles(&state.root)
+    profiles::load_profiles(&state.conf)
 }
 
 /// Профиль ещё не начатого чата: меняется, пока в сессии нет сообщений.
@@ -234,12 +226,12 @@ fn set_session_profile(
 
 #[tauri::command]
 fn save_profile(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
-    profiles::upsert_profile(&state.root, profile).map_err(err)
+    profiles::upsert_profile(&state.conf, profile).map_err(err)
 }
 
 #[tauri::command]
 fn delete_profile(state: State<AppState>, id: String) -> Result<bool, String> {
-    profiles::delete_profile(&state.root, &id).map_err(err)
+    profiles::delete_profile(&state.conf, &id).map_err(err)
 }
 
 /// Имена всех инструментов ядра — для чекбоксов в редакторе профиля.
@@ -256,13 +248,13 @@ fn session_ctx(
 ) -> Result<(Config, Session), String> {
     let ws = find_ws(state, workspace_id)?;
     let dirs = project(state, &ws);
-    let mut settings = providers::load_settings(&state.root);
+    let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, session_id);
     let session = Session::load(session_path.clone()).map_err(err)?;
     if let Some(p) = session_profile(&session.messages) {
         settings.profile_id = p;
     }
-    let profiles = profiles::load_profiles(&state.root);
+    let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -309,13 +301,13 @@ async fn compact_now(
 fn context_report(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
-    let mut settings = providers::load_settings(&state.root);
+    let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, &session_id);
     let session = Session::load(session_path.clone()).map_err(err)?;
     if let Some(p) = session_profile(&session.messages) {
         settings.profile_id = p;
     }
-    let profiles = profiles::load_profiles(&state.root);
+    let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -331,18 +323,18 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
 
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> GuiSettings {
-    providers::load_settings(&state.root)
+    providers::load_settings(&state.conf)
 }
 
 #[tauri::command]
 fn save_settings(state: State<AppState>, settings: GuiSettings) -> Result<(), String> {
-    providers::save_settings(&state.root, &settings).map_err(err)
+    providers::save_settings(&state.conf, &settings).map_err(err)
 }
 
 /// Live model discovery: GET {base_url}/models, results stored back into settings.
 #[tauri::command]
 async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result<Vec<ModelInfo>, String> {
-    let mut settings = providers::load_settings(&state.root);
+    let mut settings = providers::load_settings(&state.conf);
     let provider = settings
         .providers
         .iter()
@@ -357,7 +349,7 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
             p.selected_model = merged.first().map(|m| m.id.clone());
         }
     }
-    providers::save_settings(&state.root, &settings).map_err(err)?;
+    providers::save_settings(&state.conf, &settings).map_err(err)?;
     Ok(merged)
 }
 
@@ -374,14 +366,14 @@ async fn run_turn(
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
-    let mut settings = providers::load_settings(&state.root);
+    let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, &session_id);
     let mut session = Session::load(session_path.clone()).map_err(err)?;
     // профиль заморожен в сессии: менять его можно только до начала чата
     if let Some(p) = session_profile(&session.messages) {
         settings.profile_id = p;
     }
-    let profiles = profiles::load_profiles(&state.root);
+    let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
@@ -436,11 +428,16 @@ fn main() {
     );
     let data = data_root(exe.as_deref());
     std::fs::create_dir_all(&data).ok();
+    // старый GUI-конфиг лежал в папке проекта (`<root>/gui`): переезжает рядом с exe
+    migrate_gui(&root, &data);
+    let conf = gui_dir(&root, &data);
+    std::fs::create_dir_all(&conf).ok();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             root,
             data,
+            conf,
             mic: std::sync::Mutex::new(None),
         })
         // закрытие окна = спрятать в трей, приложение остаётся живым
