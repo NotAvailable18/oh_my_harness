@@ -56,6 +56,11 @@ pub struct ModelInfo {
     pub reasoning_enabled: bool,
     #[serde(default = "default_levels")]
     pub reasoning_levels: Vec<ReasoningLevel>,
+    /// Выбранный уровень раздумий **именно этой модели**: имя уровня из её списка,
+    /// `"off"` (выключить) или `None` — «авто» (ничего не слать). Пустое значение
+    /// означает «как в общей настройке», так что старые settings.json работают.
+    #[serde(default)]
+    pub reasoning_selected: Option<String>,
 }
 
 impl ModelInfo {
@@ -69,6 +74,7 @@ impl ModelInfo {
             audio: None,
             reasoning_enabled: true,
             reasoning_levels: default_levels(),
+            reasoning_selected: None,
         }
     }
 }
@@ -333,10 +339,38 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
                 Some(k) if !k.reasoning_levels.is_empty() => k.reasoning_levels.clone(),
                 _ => f.reasoning_levels,
             },
+            reasoning_selected: kept.and_then(|k| k.reasoning_selected.clone()),
             ..f
         });
     }
     out
+}
+
+/// Уровень раздумий для запроса: `(reasoning_effort, переключатель reasoning)`.
+/// Берётся из **выбранного уровня самой модели**; `setting` — общая настройка
+/// («on»/«off»/«auto»/пусто) как значение по умолчанию для моделей без выбора.
+/// «auto» ничего не шлёт, «off» шлёт выключатель, имя уровня — свой api_value.
+pub fn reasoning_for(model: Option<&ModelInfo>, setting: Option<&str>) -> (Option<String>, Option<String>) {
+    let m = match model {
+        Some(m) if m.reasoning_enabled => m,
+        _ => return (None, None),
+    };
+    let sel = m.reasoning_selected.as_deref().or(setting).unwrap_or("auto");
+    match sel {
+        "auto" => (None, None),
+        "off" => (None, Some("off".into())),
+        level => {
+            // «on» из старой настройки = самый высокий уровень таблицы
+            let want = if level == "on" { "high" } else { level };
+            let api = m
+                .reasoning_levels
+                .iter()
+                .find(|l| l.level == want)
+                .map(|l| l.api_value.clone())
+                .filter(|v| !v.is_empty());
+            (api, Some("on".into()))
+        }
+    }
 }
 
 impl GuiSettings {
@@ -367,18 +401,8 @@ impl GuiSettings {
         let p = self.provider();
         let model = self.active_model();
         let profile = crate::profiles::find(profiles, Some(&self.profile_id));
-        // режим раздумий → значение для API по таблице уровней модели
-        let effort = match (model, self.reasoning_mode.as_deref()) {
-            (Some(m), Some(mode)) if m.reasoning_enabled && mode != "auto" => {
-                let level = if mode == "off" { "off" } else { "high" };
-                m.reasoning_levels
-                    .iter()
-                    .find(|l| l.level == level)
-                    .map(|l| l.api_value.clone())
-                    .filter(|v| !v.is_empty())
-            }
-            _ => None,
-        };
+        // уровень раздумий — из таблицы самой модели (её выбранный уровень)
+        let (effort, wire) = reasoning_for(model, self.reasoning_mode.as_deref());
         Config {
             name: p.map(|x| x.name.clone()).unwrap_or_else(|| "Moh".into()),
             base_url: p.map(|x| x.base_url.clone()).unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()),
@@ -402,7 +426,7 @@ impl GuiSettings {
             pretty: self.pretty,
             enable_thinking: None,
             reasoning_effort: effort,
-            reasoning_mode: self.reasoning_mode.clone(),
+            reasoning_mode: wire,
             fake: self.fake,
             // vision включаем только когда модель помечена как принимающая картинки
             vision: model.and_then(|m| m.images).unwrap_or(false),
@@ -420,8 +444,38 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_openai_and_llama_model_shapes() {
-        let v = json!({
+    fn reasoning_level_is_taken_from_the_model_table() {
+        let mut m = ModelInfo::new("m1");
+        m.reasoning_levels = vec![
+            ReasoningLevel { level: "low".into(), api_value: "low".into() },
+            ReasoningLevel { level: "high".into(), api_value: "think-hard".into() },
+        ];
+        // выбранный уровень самой модели важнее общей настройки
+        m.reasoning_selected = Some("low".into());
+        assert_eq!(reasoning_for(Some(&m), Some("on")), (Some("low".into()), Some("on".into())));
+        // выключенные раздумья: переключатель off, effort не шлём
+        m.reasoning_selected = Some("off".into());
+        assert_eq!(reasoning_for(Some(&m), Some("on")), (None, Some("off".into())));
+        // без выбора — старая общая настройка; «on» = самый высокий уровень таблицы
+        m.reasoning_selected = None;
+        assert_eq!(reasoning_for(Some(&m), Some("on")), (Some("think-hard".into()), Some("on".into())));
+        assert_eq!(reasoning_for(Some(&m), Some("auto")), (None, None));
+        // модель без раздумий — ничего не шлём, даже если уровень выбран
+        m.reasoning_enabled = false;
+        m.reasoning_selected = Some("high".into());
+        assert_eq!(reasoning_for(Some(&m), Some("on")), (None, None));
+        // уровня нет в таблице — только переключатель, без effort
+        m.reasoning_enabled = true;
+        m.reasoning_selected = Some("minimal".into());
+        assert_eq!(reasoning_for(Some(&m), None), (None, Some("on".into())));
+
+        // повторная загрузка моделей не сбрасывает выбранный уровень
+        let merged = merge_models(std::slice::from_ref(&m), vec![ModelInfo::new("m1")]);
+        assert_eq!(merged[0].reasoning_selected, Some("minimal".into()));
+    }
+
+    #[test]
+    fn parses_openai_and_llama_model_shapes() {        let v = json!({
             "object": "list",
             "data": [
                 {"id": "qwen-vl", "context_length": 262144,

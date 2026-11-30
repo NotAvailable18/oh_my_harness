@@ -171,6 +171,31 @@ describe("App mount", () => {
     expect(screen.getAllByText(/чат полный/).length).toBeGreaterThan(0);
   }, 30000);
 
+  it("пикер раздумий в чате берёт уровни из таблицы модели и пишет выбор в модель", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const pill = screen.getByTitle(/Уровень раздумий этой модели/);
+    fireEvent.click(pill);
+    // список уровней — из таблицы модели, плюс нормальный пункт «выключить»
+    await waitFor(() => expect(screen.getAllByText("в API: medium").length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(screen.getAllByText("выключить раздумья").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("в API: off")).toHaveLength(0);
+
+    fireEvent.click(screen.getAllByText("low")[0]);
+    await waitFor(() => expect(screen.getAllByText(/⚡ low/).length).toBeGreaterThan(0), { timeout: 4000 });
+
+    fireEvent.click(screen.getByTitle(/Уровень раздумий этой модели/));
+    fireEvent.click(screen.getAllByText("выключить раздумья")[0]);
+    await waitFor(() => expect(screen.getAllByText(/⚡ выкл/).length).toBeGreaterThan(0), { timeout: 4000 });
+  }, 30000);
+
   it("панель открывается по кнопке, а после хода под композером появляется строка метрик", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {

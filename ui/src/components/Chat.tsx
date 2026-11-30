@@ -24,7 +24,12 @@ interface Props {
   onAbort: () => void;
   onOpenSettings: () => void;
   onTogglePanel: () => void;
+  /** общий уровень раздумий по умолчанию (для моделей без своего выбора) */
   onReasoningMode: (mode: string | null) => void;
+  /** уровень раздумий активной модели: имя уровня, "off" или null («авто») */
+  onReasoningLevel: (level: string | null) => void;
+  /** раздумья у модели целиком: включить / выключить */
+  onReasoningEnabled: (on: boolean) => void;
   onToggleShowReasoning: () => void;
   onPickWorkspace: (id: string | null) => void;
   onPickProfile: (id: string) => void;
@@ -236,7 +241,25 @@ export default function Chat(p: Props) {
     }
   }
 
-  const mode = p.settings?.reasoning_mode ?? "auto";
+  // уровень раздумий — у каждой модели свой, список берётся из её таблицы уровней
+  const [lvlPick, setLvlPick] = useState(false);
+  const levels = (model?.reasoning_levels ?? []).filter((l) => l.level !== "off");
+  const sel = model?.reasoning_selected ?? null;
+  const enabled = model?.reasoning_enabled !== false;
+  const fallback = p.settings?.reasoning_mode ?? null;
+  const lvlText = !model
+    ? "раздумья"
+    : !enabled
+      ? "нет у модели"
+      : sel === "off"
+        ? "выкл"
+        : sel
+          ? sel
+          : fallback === "off"
+            ? "выкл (общая)"
+            : fallback === "on"
+              ? "высокий (общая)"
+              : "авто";
 
   return (
     <section className="main">
@@ -308,10 +331,10 @@ export default function Chat(p: Props) {
           </div>
           <button
             className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
-            title="Показывать блок раздумий"
+            title="Показывать блок раздумий в чате (не влияет на то, что уходит модели)"
             onClick={p.onToggleShowReasoning}
           >
-            раздумья
+            👁 раздумья
           </button>
           <button className={`pill ${p.panelOpen ? "on" : ""}`} onClick={p.onTogglePanel}>
             ⧈ панель
@@ -422,16 +445,69 @@ export default function Chat(p: Props) {
             <button className="icon" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
               📎
             </button>
-            <div className="seg" role="group" aria-label="режим раздумий">
-              {(["off", "auto", "on"] as const).map((m) => (
-                <button
-                  key={m}
-                  className={mode === m ? "on" : ""}
-                  onClick={() => p.onReasoningMode(m === "auto" ? null : m)}
-                >
-                  {m === "off" ? "без мыслей" : m === "auto" ? "авто" : "раздумья"}
-                </button>
-              ))}
+            <div className="pickwrap lvl">
+              <button
+                className={`pill ${sel === "off" ? "off" : ""}`}
+                title={
+                  enabled
+                    ? "Уровень раздумий этой модели — список берётся из её настроек (Настройки → Провайдеры → модель)"
+                    : "У этой модели раздумья выключены целиком"
+                }
+                onClick={() => setLvlPick((v) => !v)}
+              >
+                ⚡ {lvlText} ⌄
+              </button>
+              {lvlPick && (
+                <div className="menu">
+                  {enabled ? (
+                    <>
+                      <button
+                        className={sel === null ? "on" : ""}
+                        onClick={() => {
+                          p.onReasoningLevel(null);
+                          setLvlPick(false);
+                        }}
+                      >
+                        <b>авто</b>
+                        <span className="sub">{fallback ? `общая настройка: ${fallback}` : "ничего не слать"}</span>
+                      </button>
+                      {levels.map((l) => (
+                        <button
+                          key={l.level}
+                          className={sel === l.level ? "on" : ""}
+                          onClick={() => {
+                            p.onReasoningLevel(l.level);
+                            setLvlPick(false);
+                          }}
+                        >
+                          <b>{l.level}</b>
+                          <span className="sub">в API: {l.api_value || l.level}</span>
+                        </button>
+                      ))}
+                      <button
+                        className={sel === "off" ? "on" : ""}
+                        onClick={() => {
+                          p.onReasoningLevel("off");
+                          setLvlPick(false);
+                        }}
+                      >
+                        <b>выключить раздумья</b>
+                        <span className="sub">модель отвечает без раздумий</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        p.onReasoningEnabled(true);
+                        setLvlPick(false);
+                      }}
+                    >
+                      <b>включить раздумья у этой модели</b>
+                      <span className="sub">список уровней — в настройках провайдера</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <ModelPicker settings={p.settings} onPick={p.onPickModel} />
             <button

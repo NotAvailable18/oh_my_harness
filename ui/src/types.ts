@@ -62,6 +62,8 @@ export interface ModelInfo {
   /** есть ли у модели уровни раздумий */
   reasoning_enabled?: boolean;
   reasoning_levels?: ReasoningLevel[];
+  /** выбранный уровень раздумий этой модели: имя уровня, "off" или null — «авто» */
+  reasoning_selected?: string | null;
 }
 
 export interface Provider {

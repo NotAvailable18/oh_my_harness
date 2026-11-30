@@ -1936,6 +1936,19 @@ input.switch:checked::after {
   border-radius: var(--r-sm);
 }
 
+/* выбор уровня раздумий модели */
+.lvl.pick {
+  grid-template-columns: 9.5rem 1fr;
+  border-top: 1px solid var(--hair);
+  padding-top: 0.45rem;
+  margin-top: 0.15rem;
+}
+
+.lvl.pick .k {
+  color: var(--text-2);
+  font: 10.5px var(--mono);
+}
+
 /* слайдеры прозрачности */
 input[type="range"] {
   -webkit-appearance: none;
@@ -2214,6 +2227,29 @@ input[type="color"] {
 
 .pickwrap.profile .menu {
   width: min(24rem, 80vw);
+}
+
+/* уровень раздумий: список берётся из таблицы уровней модели */
+.pickwrap.lvl .menu {
+  width: min(18rem, 70vw);
+}
+
+.pickwrap.lvl .menu button {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+
+.pickwrap.lvl .menu .sub {
+  color: var(--text-3);
+  font: 10px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill.off {
+  color: var(--text-3);
 }
 
 .pill:disabled {

@@ -492,6 +492,17 @@ export default function App() {
     return ms > 200 ? (tokens * 1000) / ms : 0;
   }, [running, blocks]);
 
+  // активная модель: уровень раздумий выбирается у каждой модели свой
+  const activeProviderId = useMemo(() => {
+    if (!settings) return null;
+    return settings.providers.find((p) => p.id === settings.active_provider)?.id ?? settings.providers[0]?.id ?? null;
+  }, [settings]);
+  const activeModelId = useMemo(() => {
+    if (!settings) return null;
+    const p = settings.providers.find((x) => x.id === activeProviderId);
+    return settings.selected_model ?? p?.selected_model ?? p?.models[0]?.id ?? null;
+  }, [settings, activeProviderId]);
+
   async function newSession() {
     if (!backend || !wsId) return;
     const s = await backend.createSession(wsId, undefined, profileId ?? settings?.profile_id);
@@ -624,6 +635,34 @@ export default function App() {
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
+        onReasoningLevel={(level) =>
+          patchSettings((s) => ({
+            ...s,
+            providers: s.providers.map((pr) =>
+              pr.id !== activeProviderId
+                ? pr
+                : {
+                    ...pr,
+                    models: pr.models.map((mm) => (mm.id !== activeModelId ? mm : { ...mm, reasoning_selected: level })),
+                  }
+            ),
+          }))
+        }
+        onReasoningEnabled={(on) =>
+          patchSettings((s) => ({
+            ...s,
+            providers: s.providers.map((pr) =>
+              pr.id !== activeProviderId
+                ? pr
+                : {
+                    ...pr,
+                    models: pr.models.map((mm) =>
+                      mm.id !== activeModelId ? mm : { ...mm, reasoning_enabled: on, reasoning_selected: on ? null : "off" }
+                    ),
+                  }
+            ),
+          }))
+        }
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
         onPickProfile={(id) => void pickProfile(id)}

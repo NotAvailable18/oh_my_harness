@@ -392,6 +392,23 @@ export default function Providers(p: Props) {
                 >
                   ＋ Добавить уровень
                 </button>
+                <div className="lvl pick">
+                  <span className="k">уровень по умолчанию</span>
+                  <select
+                    value={m.reasoning_selected ?? ""}
+                    onChange={(e) => patchModel(i, (x) => ({ ...x, reasoning_selected: e.target.value || null }))}
+                  >
+                    <option value="">авто (общая настройка)</option>
+                    {(m.reasoning_levels ?? DEFAULT_LEVELS())
+                      .filter((lv) => lv.level !== "off")
+                      .map((lv) => (
+                        <option key={lv.level} value={lv.level}>
+                          {lv.level}
+                        </option>
+                      ))}
+                    <option value="off">выключить раздумья</option>
+                  </select>
+                </div>
               </div>
             )}
           </div>

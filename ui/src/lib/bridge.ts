@@ -437,9 +437,31 @@ export function mockBackend(): Backend {
       await sleep(350);
       const p = settings.providers.find((x) => x.id === providerId) ?? fakeProvider();
       const fresh: ModelInfo[] = [
-        { id: p.models[0]?.id ?? "scripted-model", context: 262144, images: false, audio: false },
-        { id: "llama-3.3-70b-instruct", context: 131072, images: false, audio: false },
-        { id: "qwen3-vl-8b-instruct", context: 32768, images: true, audio: true },
+        {
+          id: p.models[0]?.id ?? "scripted-model",
+          context: 262144,
+          images: false,
+          audio: false,
+          reasoning_enabled: true,
+          reasoning_levels: LEVELS,
+        },
+        {
+          id: "llama-3.3-70b-instruct",
+          context: 131072,
+          images: false,
+          audio: false,
+          reasoning_enabled: true,
+          reasoning_levels: LEVELS,
+          reasoning_selected: "low",
+        },
+        {
+          id: "qwen3-vl-8b-instruct",
+          context: 32768,
+          images: true,
+          audio: true,
+          reasoning_enabled: false,
+          reasoning_levels: [],
+        },
       ];
       p.models = fresh;
       p.selected_model = fresh[0].id;

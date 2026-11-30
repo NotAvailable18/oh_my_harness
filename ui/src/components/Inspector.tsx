@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Block, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
+import { activeModel } from "../lib/attachments";
 
 interface Props {
   stats: TurnStats | null;
@@ -73,7 +74,20 @@ export default function Inspector(p: Props) {
                   })()}
                 </dd>
                 <dt>Раздумья</dt>
-                <dd>{p.settings?.reasoning_mode ?? "auto"}</dd>
+                <dd>
+                  {(() => {
+                    const m = activeModel(p.settings);
+                    if (!m || m.reasoning_enabled === false) return "нет у модели";
+                    const sel = m.reasoning_selected ?? null;
+                    if (sel === "off") return "выключены";
+                    if (sel) {
+                      const api = (m.reasoning_levels ?? []).find((l) => l.level === sel)?.api_value;
+                      return `${sel}${api ? ` → ${api}` : ""}`;
+                    }
+                    const g = p.settings?.reasoning_mode ?? null;
+                    return g ? `общая: ${g}` : "авто";
+                  })()}
+                </dd>
                 <dt>Раунды</dt>
                 <dd>до {p.settings?.max_tool_rounds ?? 12}</dd>
                 <dt>Поток</dt>
