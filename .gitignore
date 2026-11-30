@@ -8,6 +8,8 @@ shots/
 # данные рядом с exe: сессии/медиа/temp каждого проекта
 .moh/
 *.log
+# артефакты проверки иконки (маленькие превью)
+assets/icon-check-*.png
 harness.local.json
 # vendored reference clones (each has its own git repo)
 refs/
