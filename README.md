@@ -66,7 +66,7 @@ cargo run
 ## Тесты
 ```
 cargo test                     # ядро: 52 unit + 4 integration (fake-ход и реальный exec без сети)
-cd ui && npx vitest run        # frontend: format-хелперы, mock-бэкенд, профили, пикер моделей, вложения
+cd ui && npx vitest run        # frontend: format-хелперы, mock-бэкенд, профили, пикер моделей, вложения, провайдеры
 ```
 
 GUI без живых запросов: `MOH_FAKE=1` (ядро) или mock-мост в браузере —

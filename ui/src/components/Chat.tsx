@@ -297,10 +297,12 @@ export default function Chat(p: Props) {
         </div>
       ) : (
         <div className="tl" ref={scroller}>
-          {p.blocks.map((b) => (
-            <BlockView key={b.id} block={b} running={p.running} showReasoning={p.settings?.show_reasoning ?? true} />
-          ))}
-          {p.error && <div className="warn-note">⚠ {p.error}</div>}
+          <div className="tl-inner">
+            {p.blocks.map((b) => (
+              <BlockView key={b.id} block={b} running={p.running} showReasoning={p.settings?.show_reasoning ?? true} />
+            ))}
+            {p.error && <div className="warn-note">⚠ {p.error}</div>}
+          </div>
         </div>
       )}
 

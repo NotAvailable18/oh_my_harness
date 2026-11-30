@@ -55,6 +55,12 @@ export default function Providers(p: Props) {
   const [catalogId, setCatalogId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** false — сообщение успехом, а не ошибкой */
+  const [bad, setBad] = useState(true);
+  const note = (text: string | null, isBad = true) => {
+    setMessage(text);
+    setBad(isBad);
+  };
   // провайдер, автосохранённый ради загрузки списка моделей; при «Отмена» он убирается
   const [ghost, setGhost] = useState<string | null>(null);
 
@@ -96,29 +102,30 @@ export default function Providers(p: Props) {
 
   async function commitProvider() {
     if (!idValid(form.id)) {
-      setMessage("ID провайдера: строчные буквы, начинать с буквы (например acme-gateway)");
+      note("ID провайдера: строчные буквы, начинать с буквы (например acme-gateway)");
       return;
     }
     if (!form.name.trim()) {
-      setMessage("Нужно отображаемое имя");
+      note("Нужно отображаемое имя");
       return;
     }
-    if (p.draft.providers.some((x) => x.id === form.id && x.id !== editingId)) {
-      setMessage(`провайдер «${form.id}» уже есть`);
+    // черновик, автосохранённый ради /models (ghost), — это мы сами, а не чужой провайдер
+    const keep = editingId ?? ghost ?? form.id;
+    if (p.draft.providers.some((x) => x.id === form.id && x.id !== keep)) {
+      note(`провайдер «${form.id}» уже есть`);
       return;
     }
+    const adding = !editingId && ghost !== form.id;
     p.patch((s) => {
-      if (editingId) {
-        const i = s.providers.findIndex((x) => x.id === editingId);
-        if (i >= 0) s.providers[i] = { ...form, id: editingId };
-      } else {
-        s.providers.push({ ...form, kind: "custom" });
-        if (!s.active_provider) s.active_provider = form.id;
-      }
-      if (s.active_provider === form.id && form.selected_model) s.selected_model = form.selected_model;
+      const entry: Provider = editingId ? { ...form, id: editingId } : { ...form, kind: "custom" };
+      const i = s.providers.findIndex((x) => x.id === entry.id);
+      if (i >= 0) s.providers[i] = entry;
+      else s.providers.push(entry);
+      if (!s.active_provider) s.active_provider = entry.id;
+      if (s.active_provider === entry.id && entry.selected_model) s.selected_model = entry.selected_model;
     });
     setGhost(null);
-    setMessage(null);
+    note(adding ? `провайдер «${form.name}» добавлен` : `провайдер «${form.name}» сохранён`, false);
     setView("list");
     await save();
   }
@@ -128,7 +135,7 @@ export default function Providers(p: Props) {
     try {
       await p.persist();
     } catch (e) {
-      setMessage(String(e));
+      note(String(e));
     } finally {
       p.setBusy(false);
     }
@@ -145,7 +152,7 @@ export default function Providers(p: Props) {
 
   async function fetchInto(id: string, base?: ModelInfo[]) {
     p.setBusy(true);
-    setMessage(null);
+    note(null);
     const old = base ?? provider(id)?.models ?? [];
     try {
       await p.persist();
@@ -173,9 +180,9 @@ export default function Providers(p: Props) {
       if (view === "form" && (editingId ?? form.id) === id) {
         setForm((f) => ({ ...f, models: merged, selected_model: f.selected_model ?? merged[0]?.id ?? null }));
       }
-      setMessage(`загружено моделей: ${merged.length}`);
+      note(`загружено моделей: ${merged.length}`, false);
     } catch (e) {
-      setMessage(`ошибка загрузки: ${String(e)}`);
+      note(`ошибка загрузки: ${String(e)}`);
     } finally {
       p.setBusy(false);
     }
@@ -184,7 +191,7 @@ export default function Providers(p: Props) {
   /** в форме провайдера сначала сохраняем черновик, иначе Rust не найдёт его в settings.json */
   async function loadInForm() {
     if (!idValid(form.id)) {
-      setMessage("Для загрузки заполни ID провайдера");
+      note("Для загрузки заполни ID провайдера");
       return;
     }
     p.patch((s) => {
@@ -209,6 +216,14 @@ export default function Providers(p: Props) {
         if (s.active_provider === drop) s.active_provider = s.providers[0]?.id ?? null;
       });
     }
+    note(null);
+    setView("list");
+  }
+
+  /** «Применить» в каталоге моделей: сохранить и вернуться к списку провайдеров */
+  async function applyCatalog() {
+    await save();
+    note(null);
     setView("list");
   }
 
@@ -246,7 +261,12 @@ export default function Providers(p: Props) {
         <button className="add-wide" onClick={openAdd}>
           ＋ Добавить провайдера
         </button>
-        {message && <div className="warn-note">⚠ {message}</div>}
+        {message && (
+          <div className={bad ? "warn-note" : "ok-note"}>
+            {bad ? "⚠ " : "✓ "}
+            {message}
+          </div>
+        )}
       </>
     );
   }
@@ -363,7 +383,12 @@ export default function Providers(p: Props) {
         >
           ＋ Добавить модель
         </button>
-        {message && <div className="warn-note">⚠ {message}</div>}
+        {message && (
+          <div className={bad ? "warn-note" : "ok-note"}>
+            {bad ? "⚠ " : "✓ "}
+            {message}
+          </div>
+        )}
         <div className="set-actions">
           <button className="btn" onClick={cancelForm}>
             Отмена
@@ -620,7 +645,7 @@ export default function Providers(p: Props) {
         <button className="btn" onClick={() => setView("list")}>
           Отмена
         </button>
-        <button className="btn primary" disabled={p.busy} onClick={() => void save()}>
+        <button className="btn primary" disabled={p.busy} onClick={() => void applyCatalog()}>
           Применить
         </button>
       </div>

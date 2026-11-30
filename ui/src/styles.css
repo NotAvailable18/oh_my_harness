@@ -637,9 +637,14 @@ select:focus {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  /* скролл на всю колонку: ползунок у правого края, текст при этом по центру */
+  width: 100%;
+  padding: 0.4rem 0.5rem 1rem;
+}
+
+.tl-inner {
   width: min(100%, 78ch);
   margin: 0 auto;
-  padding: 0.4rem 0.5rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -748,6 +753,11 @@ select:focus {
   font-size: 0.9rem;
 }
 
+.ok-note {
+  color: #4ade80;
+  font-size: 0.9rem;
+}
+
 /* композер: строка 1 — текст, строка 2 — кнопки */
 .composer {
   padding: 0.7rem var(--pad) 1.1rem;
@@ -848,7 +858,9 @@ select:focus {
   gap: 0.4rem;
   font: 11px var(--mono);
   color: var(--accent);
-  padding: 0 0.35rem 0.4rem;
+  width: min(100%, 78ch);
+  margin: 0 auto;
+  padding: 0 0.85rem 0.4rem;
 }
 
 .runbar .spin {
