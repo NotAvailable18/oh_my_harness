@@ -231,7 +231,10 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value 
         "cachedTokens": cached,
         "llmMs": llm,
         "toolsMs": tools,
-        "contextTokens": last.map(|s| num(s, "context_tokens")).unwrap_or(0),
+        // в старых сессиях метрик нет — оцениваем историю, чтобы полоса не была пустой
+        "contextTokens": last
+            .map(|s| num(s, "context_tokens"))
+            .unwrap_or_else(|| messages.iter().filter(|m| !is_service(m)).map(request_cost).sum()),
         "hasStats": !stats.is_empty(),
         "lastTurn": last.cloned().unwrap_or(Value::Null),
         "contextBudget": budget,
@@ -589,6 +592,11 @@ mod tests {
         let s2 = session_summary(&legacy, 8000, "m");
         assert_eq!(s2["turns"], 1);
         assert_eq!(s2["hasStats"], false);
+        assert!(
+            s2["contextTokens"].as_u64().unwrap_or(0) > 0,
+            "без метрик полоса контекста считается по истории: {:?}",
+            s2["contextTokens"]
+        );
         // таймлайн показывает и конспект, и строку хода
         let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
         assert!(blocks.iter().any(|b| b["kind"] == "compact"));

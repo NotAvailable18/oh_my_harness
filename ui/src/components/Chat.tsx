@@ -248,7 +248,7 @@ export default function Chat(p: Props) {
   const enabled = model?.reasoning_enabled !== false;
   const fallback = p.settings?.reasoning_mode ?? null;
   const lvlText = !model
-    ? "раздумья"
+    ? "модель не выбрана"
     : !enabled
       ? "нет у модели"
       : sel === "off"
@@ -256,10 +256,19 @@ export default function Chat(p: Props) {
         : sel
           ? sel
           : fallback === "off"
-            ? "выкл (общая)"
+            ? "выкл"
             : fallback === "on"
-              ? "высокий (общая)"
+              ? "высокий"
               : "авто";
+  const lvlNote = !model
+    ? "выбери модель в пикере рядом"
+    : !enabled
+      ? "у этой модели раздумья выключены целиком"
+      : sel
+        ? "уровень выбран для этой модели"
+        : fallback
+          ? `по общей настройке: ${fallback}`
+          : "ничего не слать — решает модель";
 
   return (
     <section className="main">
@@ -448,11 +457,7 @@ export default function Chat(p: Props) {
             <div className="pickwrap lvl">
               <button
                 className={`pill ${sel === "off" ? "off" : ""}`}
-                title={
-                  enabled
-                    ? "Уровень раздумий этой модели — список берётся из её настроек (Настройки → Провайдеры → модель)"
-                    : "У этой модели раздумья выключены целиком"
-                }
+                title={`Уровень раздумий этой модели: ${lvlNote}. Список — из настроек модели (Настройки → Провайдеры)`}
                 onClick={() => setLvlPick((v) => !v)}
               >
                 ⚡ {lvlText} ⌄
@@ -469,8 +474,13 @@ export default function Chat(p: Props) {
                         }}
                       >
                         <b>авто</b>
-                        <span className="sub">{fallback ? `общая настройка: ${fallback}` : "ничего не слать"}</span>
+                        <span className="sub">{lvlNote}</span>
                       </button>
+                      {levels.length === 0 && (
+                        <div className="menu-note">
+                          у модели нет уровней — добавь их в «Провайдеры» → эта модель
+                        </div>
+                      )}
                       {levels.map((l) => (
                         <button
                           key={l.level}
@@ -717,8 +727,10 @@ function StatBar({
     setOpen(next);
     if (next) onReport();
   };
-  const budget = m?.contextBudget ?? report?.budget ?? 0;
-  const ctx = m?.contextTokens ?? report?.messages ?? 0;
+  const budget = m?.contextBudget || report?.budget || 0;
+  // в старых сессиях метрик нет (contextTokens = 0) — берём разбивку от ядра
+  const reportTotal = (report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0);
+  const ctx = m?.contextTokens || reportTotal;
   const pct = budget > 0 ? Math.min(100, Math.round((ctx / budget) * 100)) : 0;
   const cache =
     m && m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
@@ -731,8 +743,7 @@ function StatBar({
       <div className="sb-cells">
         <button className={`sb-cell ${open === "ctx" ? "on" : ""}`} onClick={() => toggle("ctx")} title="занятый контекст — клик для разбивки">
           <span className="sb-l">контекст</span>
-          <span className="sb-v">{pct}%</span>
-          <span className="sb-bar" title={`${fmtTok(ctx)} из ${fmtTok(budget)}`}>
+          <span className="sb-bar" title={`${fmtTok(ctx)} из ${fmtTok(budget)} · ${pct}%`}>
             <i style={{ width: `${pct}%` }} />
           </span>
         </button>
@@ -760,8 +771,15 @@ function StatBar({
             <div className="sb-row"><span>из них конспект</span><b>~{fmtTok(report.summary)} · покрыто {report.count}</b></div>
           )}
           <div className="sb-div" />
-          <div className="sb-row"><span>Всего в запросе</span><b>~{fmtTok((report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0))}</b></div>
-          <div className="sb-row"><span>Бюджет</span><b>{fmtTok(budget)}</b></div>
+          <div className="sb-row">
+            <span>Занято</span>
+            <b>
+              {pct}% · ~{fmtTok(ctx)} из {fmtTok(budget)}
+            </b>
+          </div>
+          <div className="sb-bar wide">
+            <i style={{ width: `${pct}%` }} />
+          </div>
           {report?.model && <div className="sb-row"><span>Модель</span><b>{report.model}</b></div>}
           <div className="sb-actions">
             <button className="sb-btn" onClick={onReport}>пересчитать</button>
