@@ -47,7 +47,7 @@ describe("App mount", () => {
     expect(document.querySelectorAll(".card.active")).toHaveLength(0);
   }, 15000);
 
-  it("клик по сессии грузит историю; после возврата к проектам тот же клик грузит снова", async () => {
+  it("клик по сессии грузит историю, повторный клик по открытой — не перезагружает", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
       timeout: 4000,
@@ -65,6 +65,10 @@ describe("App mount", () => {
       { timeout: 6000 },
     );
     expect(screen.getAllByText(/В src\/ лежит ядро/).length).toBeGreaterThan(0);
+
+    // повторный клик по уже открытой сессии: история не моргает и не перечитывается
+    fireEvent.click(row);
+    expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0);
 
     // назад к проектам и снова клик по той же сессии — история должна вернуться
     fireEvent.click(screen.getAllByText(/← проекты/)[0]);

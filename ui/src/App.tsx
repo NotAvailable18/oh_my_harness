@@ -14,6 +14,10 @@ let nextId = 1;
 const nid = () => nextId++;
 const demoWanted = new URLSearchParams(window.location.search).get("demo") === "1";
 
+/** пределы ручек: правая панель раскрывается широко (там статистика, инструменты, файлы) */
+const SID = { min: 220, max: 520, dflt: 268 };
+const INSP = { min: 240, max: 900, dflt: 320 };
+
 /** ширина колонки из localStorage (иначе дефолт, в пределах min/max) */
 function savedWidth(key: string, dflt: number, min: number, max: number): number {
   try {
@@ -70,8 +74,8 @@ export default function App() {
   const [showProject, setShowProject] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   /** ширины колонок, тянутся мышью и запоминаются в localStorage */
-  const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", 268, 220, 460));
-  const [inspW, setInspW] = useState(() => savedWidth("moh.inspector", 320, 240, 560));
+  const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", SID.dflt, SID.min, SID.max));
+  const [inspW, setInspW] = useState(() => savedWidth("moh.inspector", INSP.dflt, INSP.min, INSP.max));
   const [error, setError] = useState<string | null>(null);
   /** проекты в архиве (сессии переехали в <root>/archive/…) */
   const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
@@ -157,9 +161,10 @@ export default function App() {
     setSessions(await backend.listSessions(id));
   }
 
-  /** клик по сессии = загрузка истории, даже если она уже «выбрана» */
+  /** клик по сессии открывает её историю; повторный клик по уже открытой — ничего не делает */
   async function selectSession(id: string) {
     if (!backend || !wsId) return;
+    if (id === sessionId) return; // уже открыта: не перезагружаем и не моргаем пустым чатом
     if (running && runSidRef.current === id) return; // активный ход не перезаписываем
     loadedRef.current = id;
     setSessionId(id);
@@ -451,7 +456,7 @@ export default function App() {
       <div
         className="rz"
         title="потяни — ширина сайдбара"
-        onPointerDown={(e) => resizeColumn(e, sidebarW, 220, 460, 1, setSidebarW, "moh.sidebar")}
+        onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
       <Chat
         blocks={blocks}
@@ -488,7 +493,7 @@ export default function App() {
       <div
         className={panelOpen ? "rz" : "rz off"}
         title="потяни — ширина правой панели"
-        onPointerDown={(e) => resizeColumn(e, inspW, 240, 560, -1, setInspW, "moh.inspector")}
+        onPointerDown={(e) => resizeColumn(e, inspW, INSP.min, INSP.max, -1, setInspW, "moh.inspector")}
       />
       <Inspector
         stats={stats}

@@ -18,9 +18,12 @@
         "minWidth": 940,
         "minHeight": 620,
         "decorations": true,
-        "transparent": false,
+        "transparent": true,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "windowEffects": {
+          "effects": ["acrylic"]
+        }
       }
     ],
     "security": {
