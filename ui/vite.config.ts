@@ -9,6 +9,11 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: "127.0.0.1",
+    watch: {
+      // редакторы (и наш write/edit) меняют файлы через временный файл + rename:
+      // chokidar лезет watcher'ом в `.XXXX.tmpdir/…tmp`, ловит EBUSY и роняет dev-сервер
+      ignored: [/\.tmpdir[\\/]/, /\.[^\\/]+\.tmp$/],
+    },
   },
   build: {
     target: "es2021",

@@ -217,6 +217,10 @@
   Команды `win_minimize / win_toggle_maximize / win_hide` остались (maximize теперь чистый
   нативный, без `set_decorations`), но UI их не рисует: свои светофоры и `data-tauri-drag-region`
   убраны, тянуть окно можно за шапку Windows.
+- `ui/vite.config.ts`: `server.watch.ignored` с `[/\.tmpdir[\\/]/, /\.[^\\/]+\.tmp$/]` —
+  правки файлов делаются через временный файл и rename, chokidar пытался watch'ить
+  `.styles.css.XXXX.tmpdir/styles.css.tmp`, ловил `EBUSY` и ронял `beforeDevCommand`
+  (dev-сервер умирал, приходилось перезапускать `npm run tauri dev` каждый раз).
 - Пикер папок Windows: `tauri-plugin-dialog` (`blocking_pick_folder` → команда `pick_folder`).
   В mock-бэкенде `pickFolder()` возвращает `null`.
 - Окно «Новый проект» (`ProjectDialog`): название, рабочая директория + «Обзор…», выбор иконки
