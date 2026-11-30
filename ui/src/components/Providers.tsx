@@ -44,24 +44,22 @@ const newBlank = (): Provider => ({
 });
 
 /**
- * Один цельный экран, как в DeepSeek: список провайдеров, а редактор формы и каталог
- * моделей раскрываются прямо под карточкой (панель растёт вниз и скроллится),
- * без отдельных «видов», из которых надо выходить.
+ * Один редактор на провайдера: поля подключения и карточки моделей вместе.
+ * Раскрывается прямо под карточкой в списке (панель растёт вниз и скроллится),
+ * никаких отдельных панелей «Модели» / «Изменить».
  */
 export default function Providers(p: Props) {
-  /** id провайдера с открытой формой или "new" — форма добавления внизу списка */
+  /** id провайдера с открытым редактором или "new" — добавление внизу списка */
   const [openForm, setOpenForm] = useState<string | null>(null);
-  /** id провайдера с открытым каталогом моделей */
-  const [openCatalog, setOpenCatalog] = useState<string | null>(null);
   const [mode, setMode] = useState<"preset" | "custom">("custom");
   const [preset, setPreset] = useState(PRESETS[0]);
   const [form, setForm] = useState<Provider>(newBlank());
-  // какая карточка модели в каталоге раскрыта
+  /** раскрытая карточка модели в редакторе */
   const [openId, setOpenId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   /** false — сообщение успехом, а не ошибкой */
   const [bad, setBad] = useState(true);
-  // провайдер, автосохранённый ради загрузки списка моделей; при «Отмена» он убирается
+  /** черновик, автосохранённый ради GET /models; при «Отмена» убирается */
   const [ghost, setGhost] = useState<string | null>(null);
 
   const provider = (id: string | null) => p.draft.providers.find((x) => x.id === id);
@@ -69,17 +67,21 @@ export default function Providers(p: Props) {
     setMessage(text);
     setBad(isBad);
   };
-  const setIn = (id: string, mut: (pr: Provider) => void) =>
-    p.patch((s) => {
-      const pr = s.providers.find((x) => x.id === id);
-      if (pr) mut(pr);
-    });
+
+  /** правка модели по индексу (её id может меняться в этот же момент) */
+  function patchModel(i: number, updater: (m: ModelInfo) => ModelInfo) {
+    setForm((f) => ({ ...f, models: f.models.map((m, j) => (j === i ? updater(structuredClone(m)) : m)) }));
+  }
+
+  function patchModels(mut: (models: ModelInfo[]) => ModelInfo[]) {
+    setForm((f) => ({ ...f, models: mut(f.models) }));
+  }
 
   function startAdd() {
     setForm(newBlank());
     setMode("preset");
     setPreset(PRESETS[0]);
-    setOpenCatalog(null);
+    setOpenId(null);
     setOpenForm("new");
     note(null);
   }
@@ -89,15 +91,8 @@ export default function Providers(p: Props) {
     if (!pr) return;
     setForm(structuredClone(pr));
     setMode("custom");
-    setOpenCatalog(null);
-    setOpenForm(openForm === id ? null : id);
-    note(null);
-  }
-
-  function toggleCatalog(id: string) {
-    setOpenForm(null);
-    setOpenCatalog(openCatalog === id ? null : id);
     setOpenId(null);
+    setOpenForm(openForm === id ? null : id);
     note(null);
   }
 
@@ -127,7 +122,7 @@ export default function Providers(p: Props) {
       note("Нужно отображаемое имя");
       return;
     }
-    // черновик, автосохранённый ради /models (ghost), — это мы сами, а не чужой провайдер
+    // черновик (ghost) — это мы сами ради /models, а не чужой провайдер
     const keep = editing ?? ghost ?? form.id;
     if (p.draft.providers.some((x) => x.id === form.id && x.id !== keep)) {
       note(`провайдер «${form.id}» уже есть`);
@@ -166,17 +161,32 @@ export default function Providers(p: Props) {
       if (s.selected_model && !s.providers.some((x) => x.models.some((m) => m.id === s.selected_model))) s.selected_model = null;
     });
     if (openForm === id) setOpenForm(null);
-    if (openCatalog === id) setOpenCatalog(null);
     await save();
   }
 
-  async function fetchInto(id: string, base?: ModelInfo[]) {
+  /** загрузить /models и слить: ручные настройки модели не теряются */
+  async function loadModels() {
+    if (!idValid(form.id)) {
+      note("Для загрузки заполни ID провайдера");
+      return;
+    }
+    if (openForm === "new") {
+      // Rust ищет провайдера в settings.json — сохраняем черновик под его id
+      p.patch((s) => {
+        const i = s.providers.findIndex((x) => x.id === form.id);
+        if (i >= 0) s.providers[i] = { ...form, id: form.id };
+        else {
+          s.providers.push({ ...form, kind: "custom" });
+          setGhost(form.id);
+        }
+      });
+    }
     p.setBusy(true);
     note(null);
-    const old = base ?? provider(id)?.models ?? [];
+    const old = form.models;
     try {
       await p.persist();
-      const fetched = await p.backend.fetchModels(id);
+      const fetched = await p.backend.fetchModels(form.id);
       const merged = fetched.map((m) => {
         const prev = old.find((x) => x.id === m.id);
         return prev
@@ -191,15 +201,7 @@ export default function Providers(p: Props) {
             }
           : m;
       });
-      p.patch((s) => {
-        const pr = s.providers.find((x) => x.id === id);
-        if (!pr) return;
-        pr.models = merged;
-        if (!pr.selected_model) pr.selected_model = merged[0]?.id ?? null;
-      });
-      if (openForm && (openForm === id || (openForm === "new" && form.id === id))) {
-        setForm((f) => ({ ...f, models: merged, selected_model: f.selected_model ?? merged[0]?.id ?? null }));
-      }
+      setForm((f) => ({ ...f, models: merged, selected_model: f.selected_model ?? merged[0]?.id ?? null }));
       note(`загружено моделей: ${merged.length}`, false);
     } catch (e) {
       note(`ошибка загрузки: ${String(e)}`);
@@ -208,24 +210,7 @@ export default function Providers(p: Props) {
     }
   }
 
-  /** в форме сначала сохраняем черновик, иначе Rust не найдёт его в settings.json */
-  async function loadInForm() {
-    if (!idValid(form.id)) {
-      note("Для загрузки заполни ID провайдера");
-      return;
-    }
-    p.patch((s) => {
-      const i = s.providers.findIndex((x) => x.id === form.id);
-      if (i >= 0) s.providers[i] = { ...form, id: form.id };
-      else {
-        s.providers.push({ ...form, kind: "custom" });
-        setGhost(form.id);
-      }
-    });
-    await fetchInto(form.id, form.models);
-  }
-
-  /** закрыть форму без создания: убирает черновик, сохранённый только ради /models */
+  /** закрыть редактор без сохранения: убрать черновик, который был нужен только ради /models */
   function cancelForm() {
     if (ghost) {
       const drop = ghost;
@@ -240,8 +225,183 @@ export default function Providers(p: Props) {
     setOpenForm(null);
   }
 
-  /* ---------- форма (раскрывается под карточкой или внизу списка) ---------- */
-  function formCard() {
+  /* ---------- карточка модели внутри редактора ---------- */
+  function modelCard(m: ModelInfo, i: number) {
+    const expanded = openId === `${form.id}#${i}`;
+    const key = `${form.id}#${i}`;
+    return (
+      <div key={key} className="mcard">
+        <div className="mcard-head">
+          <input
+            type="radio"
+            name="pick-model"
+            title="использовать эту модель"
+            checked={(form.selected_model ?? "") === m.id}
+            onChange={() => setForm((f) => ({ ...f, selected_model: m.id }))}
+          />
+          <span className="handle" title="порядок в списке">
+            ≡
+          </span>
+          <input
+            className="mono"
+            value={m.id}
+            onChange={(e) => patchModel(i, (x) => ({ ...x, id: e.target.value }))}
+          />
+          <input
+            value={m.display ?? ""}
+            placeholder={m.id}
+            onChange={(e) => patchModel(i, (x) => ({ ...x, display: e.target.value || null }))}
+          />
+          <button
+            className="x"
+            title={expanded ? "свернуть" : "настройки модели"}
+            onClick={() => setOpenId(expanded ? null : key)}
+          >
+            {expanded ? "⌄" : "›"}
+          </button>
+          <button
+            className="x danger"
+            title="удалить модель"
+            onClick={() => {
+              patchModels((list) => list.filter((_, j) => j !== i));
+              if (expanded) setOpenId(null);
+              setForm((f) => ({ ...f, selected_model: f.selected_model === m.id ? null : f.selected_model }));
+            }}
+          >
+            🗑
+          </button>
+        </div>
+
+        {expanded && (
+          <div className="mcard-body">
+            <div className="grid2">
+              <div className="field">
+                <label>Окно контекста</label>
+                <input
+                  type="number"
+                  min={1024}
+                  step={1024}
+                  value={m.context ?? ""}
+                  placeholder="262144"
+                  onChange={(e) => patchModel(i, (x) => ({ ...x, context: Number(e.target.value) || null }))}
+                />
+              </div>
+              <div className="field">
+                <label>Максимум токенов генерации</label>
+                <input
+                  type="number"
+                  min={256}
+                  step={256}
+                  value={m.max_output ?? ""}
+                  placeholder="131072"
+                  onChange={(e) => patchModel(i, (x) => ({ ...x, max_output: Number(e.target.value) || null }))}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Типы входа</label>
+              <div className="checks">
+                <span className="chk fixed" title="текст есть у любой модели, отключить нельзя">
+                  ✓ Текст
+                </span>
+                <label className="chk">
+                  <input
+                    type="checkbox"
+                    checked={m.images === true}
+                    onChange={(e) => patchModel(i, (x) => ({ ...x, images: e.target.checked }))}
+                  />
+                  Изображения
+                </label>
+                <label className="chk">
+                  <input
+                    type="checkbox"
+                    checked={m.audio === true}
+                    onChange={(e) => patchModel(i, (x) => ({ ...x, audio: e.target.checked }))}
+                  />
+                  Аудио
+                </label>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Уровни раздумий</label>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={m.reasoning_enabled ?? true}
+                onChange={(e) => patchModel(i, (x) => ({ ...x, reasoning_enabled: e.target.checked }))}
+              />
+            </div>
+
+            {(m.reasoning_enabled ?? true) && (
+              <div className="levels">
+                {(m.reasoning_levels ?? DEFAULT_LEVELS()).map((lv, k) => (
+                  <div key={k} className="lvl">
+                    <select
+                      value={lv.level}
+                      onChange={(e) =>
+                        patchModel(i, (x) => ({
+                          ...x,
+                          reasoning_levels: (x.reasoning_levels ?? DEFAULT_LEVELS()).map((y, j) =>
+                            j === k ? { ...y, level: e.target.value } : y
+                          ),
+                        }))
+                      }
+                    >
+                      {LEVEL_NAMES.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={lv.api_value}
+                      placeholder={lv.level}
+                      onChange={(e) =>
+                        patchModel(i, (x) => ({
+                          ...x,
+                          reasoning_levels: (x.reasoning_levels ?? DEFAULT_LEVELS()).map((y, j) =>
+                            j === k ? { ...y, api_value: e.target.value } : y
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      className="x danger"
+                      title="убрать уровень"
+                      onClick={() =>
+                        patchModel(i, (x) => ({
+                          ...x,
+                          reasoning_levels: (x.reasoning_levels ?? DEFAULT_LEVELS()).filter((_, j) => j !== k),
+                        }))
+                      }
+                    >
+                      🗑
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="add-wide"
+                  onClick={() =>
+                    patchModel(i, (x) => ({
+                      ...x,
+                      reasoning_levels: [...(x.reasoning_levels ?? DEFAULT_LEVELS()), { level: "low", api_value: "low" }],
+                    }))
+                  }
+                >
+                  ＋ Добавить уровень
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------- редактор: поля подключения + модели в одном месте ---------- */
+  function editorCard() {
     const editing = openForm && openForm !== "new" ? openForm : null;
     return (
       <div className="pinline">
@@ -254,7 +414,7 @@ export default function Providers(p: Props) {
           </button>
         </div>
         <p className="set-sub">
-          Relay, self-хостинг или любой OpenAI-, Anthropic-, Gemini-совместимый эндпоинт: baseUrl, протокол и модели.
+          Relay, self-хостинг или любой OpenAI-, Anthropic-, Gemini-совместимый эндпоинт: baseUrl, протокол, ключи и модели.
         </p>
 
         {mode === "preset" && (
@@ -270,20 +430,22 @@ export default function Providers(p: Props) {
           </div>
         )}
 
-        <div className="field">
-          <label>ID провайдера</label>
-          <input
-            type="text"
-            value={form.id}
-            placeholder="acme-gateway"
-            disabled={!!editing}
-            onChange={(e) => setForm((f) => ({ ...f, id: e.target.value.trim().toLowerCase() }))}
-          />
-          <span className="hint">строчный идентификатор, начинать с буквы — используется в запросах и в имени ключа</span>
-        </div>
-        <div className="field">
-          <label>Отображаемое имя</label>
-          <input type="text" value={form.name} placeholder="Название" onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+        <div className="grid2">
+          <div className="field">
+            <label>ID провайдера</label>
+            <input
+              type="text"
+              value={form.id}
+              placeholder="acme-gateway"
+              disabled={!!editing}
+              onChange={(e) => setForm((f) => ({ ...f, id: e.target.value.trim().toLowerCase() }))}
+            />
+            <span className="hint">строчный идентификатор, начинать с буквы — в запросах и в имени ключа</span>
+          </div>
+          <div className="field">
+            <label>Отображаемое имя</label>
+            <input type="text" value={form.name} placeholder="Название" onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+          </div>
         </div>
         <div className="field">
           <label>Base URL</label>
@@ -294,65 +456,93 @@ export default function Providers(p: Props) {
             onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
           />
         </div>
-        <div className="field">
-          <label>Протокол API</label>
-          <select value={form.protocol ?? "openai"} onChange={(e) => setForm((f) => ({ ...f, protocol: e.target.value }))}>
-            {PROTOCOLS.map((x) => (
-              <option key={x.v} value={x.v}>
-                {x.label}
-              </option>
-            ))}
-          </select>
+        <div className="grid2">
+          <div className="field">
+            <label>Протокол API</label>
+            <select value={form.protocol ?? "openai"} onChange={(e) => setForm((f) => ({ ...f, protocol: e.target.value }))}>
+              {PROTOCOLS.map((x) => (
+                <option key={x.v} value={x.v}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>Картинки этому провайдеру</label>
+            <select
+              value={form.send_images === null ? "auto" : form.send_images ? "yes" : "no"}
+              onChange={(e) => setForm((f) => ({ ...f, send_images: e.target.value === "auto" ? null : e.target.value === "yes" }))}
+            >
+              <option value="auto">авто</option>
+              <option value="yes">слать</option>
+              <option value="no">не слать</option>
+            </select>
+          </div>
         </div>
-        <div className="field">
-          <label>Ключ API</label>
-          <input
-            type="password"
-            value={form.api_key ?? ""}
-            placeholder={form.api_key_env ? `из переменной ${form.api_key_env}` : "введи ключ (или оставь local)"}
-            onChange={(e) => setForm((f) => ({ ...f, api_key: e.target.value || null }))}
-          />
-        </div>
-        <div className="field">
-          <label>Переменная с ключом</label>
-          <input
-            type="text"
-            value={form.api_key_env ?? ""}
-            placeholder="DEEPSEEK_API_KEY"
-            onChange={(e) => setForm((f) => ({ ...f, api_key_env: e.target.value || null }))}
-          />
+        <div className="grid2">
+          <div className="field">
+            <label>Ключ API</label>
+            <input
+              type="password"
+              value={form.api_key ?? ""}
+              placeholder={form.api_key_env ? `из переменной ${form.api_key_env}` : "введи ключ (или оставь local)"}
+              onChange={(e) => setForm((f) => ({ ...f, api_key: e.target.value || null }))}
+            />
+          </div>
+          <div className="field">
+            <label>Переменная с ключом</label>
+            <input
+              type="text"
+              value={form.api_key_env ?? ""}
+              placeholder="DEEPSEEK_API_KEY"
+              onChange={(e) => setForm((f) => ({ ...f, api_key_env: e.target.value || null }))}
+            />
+          </div>
         </div>
 
         <div className="sec-head">
-          <span>Модели</span>
-          <button className="link" disabled={p.busy} onClick={() => void loadInForm()}>
-            {p.busy ? "загрузка…" : "Загрузить доступные"}
-          </button>
+          <span>Модели · {form.name || form.id || "новый провайдер"}</span>
+          <div className="row-actions">
+            <button className="link" onClick={() => patchModels((list) => list.map((m) => ({ ...m, max_output: null, reasoning_enabled: true, reasoning_levels: DEFAULT_LEVELS() })))}>
+              По умолчанию
+            </button>
+            <button className="link" disabled={p.busy} onClick={() => void loadModels()}>
+              {p.busy ? "загрузка…" : "Загрузить доступные"}
+            </button>
+          </div>
         </div>
+
         {form.models.length === 0 ? (
-          <div className="dashed">в селекторе моделей ничего не будет; не перечисленные ID всё равно можно слать напрямую</div>
+          <div className="dashed">
+            селектор моделей пуст: загрузи из API или добавь вручную — не перечисленный id всё равно можно слать
+          </div>
         ) : (
-          form.models.map((m) => (
-            <label key={m.id} className="mini-row">
-              <input
-                type="radio"
-                name="pick-model"
-                checked={(form.selected_model ?? "") === m.id}
-                onChange={() => setForm((f) => ({ ...f, selected_model: m.id }))}
-              />
-              <span className="mono">{m.display || m.id}</span>
-              {m.context && <span className="k">контекст {m.context}</span>}
-              {m.images === true && <span className="k">vision</span>}
-              {m.audio === true && <span className="k">аудио</span>}
-            </label>
-          ))
+          form.models.map((m, i) => modelCard(m, i))
         )}
+
         <button
           className="add-wide"
-          onClick={() => setForm((f) => ({ ...f, models: [...f.models, { id: "new-model", context: null, images: null, audio: null }] }))}
+          onClick={() => {
+            const id = `model-${Math.random().toString(36).slice(2, 6)}`;
+            patchModels((list) => [
+              ...list,
+              {
+                id,
+                display: null,
+                context: null,
+                max_output: null,
+                images: null,
+                audio: null,
+                reasoning_enabled: true,
+                reasoning_levels: DEFAULT_LEVELS(),
+              },
+            ]);
+            setOpenId(`${form.id}#${form.models.length}`);
+          }}
         >
           ＋ Добавить модель
         </button>
+
         <div className="set-actions">
           <button className="btn" onClick={cancelForm}>
             Отмена
@@ -365,265 +555,7 @@ export default function Providers(p: Props) {
     );
   }
 
-  /* ---------- каталог моделей (раскрывается под карточкой) ---------- */
-  function catalogCard(id: string) {
-    const pr = provider(id);
-    if (!pr) return null;
-    const models = pr.models;
-    return (
-      <div className="pinline">
-        <div className="sec-head">
-          <span>Модели · {pr.name}</span>
-          <div className="row-actions">
-            <select
-              className="tiny"
-              title="слать картинки этому провайдеру"
-              value={pr.send_images === null ? "auto" : pr.send_images ? "yes" : "no"}
-              onChange={(e) =>
-                setIn(pr.id, (prov) => {
-                  prov.send_images = e.target.value === "auto" ? null : e.target.value === "yes";
-                })
-              }
-            >
-              <option value="auto">картинки: авто</option>
-              <option value="yes">картинки: слать</option>
-              <option value="no">картинки: не слать</option>
-            </select>
-            <button
-              className="link"
-              onClick={() =>
-                setIn(pr.id, (prov) => {
-                  for (const m of prov.models) {
-                    m.max_output = null;
-                    m.reasoning_enabled = true;
-                    m.reasoning_levels = DEFAULT_LEVELS();
-                  }
-                })
-              }
-            >
-              По умолчанию
-            </button>
-            <button className="link" disabled={p.busy} onClick={() => void fetchInto(pr.id)}>
-              {p.busy ? "загрузка…" : "Загрузить доступные"}
-            </button>
-          </div>
-        </div>
-
-        {models.length === 0 && <div className="dashed">моделей нет — загрузи из API или добавь вручную</div>}
-
-        {models.map((m) => {
-          const expanded = openId === m.id;
-          return (
-            <div key={m.id} className="mcard">
-              <div className="mcard-head">
-                <input
-                  type="radio"
-                  name={`model-of-${pr.id}`}
-                  title="использовать эту модель"
-                  checked={(pr.selected_model ?? "") === m.id}
-                  onChange={() =>
-                    p.patch((s) => {
-                      const target = s.providers.find((x) => x.id === pr.id);
-                      if (!target) return;
-                      target.selected_model = m.id;
-                      if (s.active_provider === pr.id) s.selected_model = m.id;
-                    })
-                  }
-                />
-                <span className="handle" title="порядок в списке">
-                  ≡
-                </span>
-                <input
-                  className="mono"
-                  value={m.id}
-                  onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.id = e.target.value))}
-                />
-                <input
-                  value={m.display ?? ""}
-                  placeholder={m.id}
-                  onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.display = e.target.value || null))}
-                />
-                <button className="x" title={expanded ? "свернуть" : "развернуть"} onClick={() => setOpenId(expanded ? null : m.id)}>
-                  {expanded ? "⌄" : "›"}
-                </button>
-                <button
-                  className="x danger"
-                  title="удалить модель"
-                  onClick={() => {
-                    setIn(pr.id, (prov) => {
-                      prov.models = prov.models.filter((x) => x.id !== m.id);
-                      if (prov.selected_model === m.id) prov.selected_model = prov.models[0]?.id ?? null;
-                    });
-                    if (expanded) setOpenId(null);
-                  }}
-                >
-                  🗑
-                </button>
-              </div>
-
-              {expanded && (
-                <div className="mcard-body">
-                  <div className="grid2">
-                    <div className="field">
-                      <label>Окно контекста</label>
-                      <input
-                        type="number"
-                        min={1024}
-                        step={1024}
-                        value={m.context ?? ""}
-                        placeholder="262144"
-                        onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.context = Number(e.target.value) || null))}
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Максимум токенов генерации</label>
-                      <input
-                        type="number"
-                        min={256}
-                        step={256}
-                        value={m.max_output ?? ""}
-                        placeholder="131072"
-                        onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.max_output = Number(e.target.value) || null))}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="field">
-                    <label>Типы входа</label>
-                    <div className="checks">
-                      <span className="chk fixed" title="текст есть у любой модели, отключить нельзя">
-                        ✓ Текст
-                      </span>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={m.images === true}
-                          onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.images = e.target.checked))}
-                        />
-                        Изображения
-                      </label>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={m.audio === true}
-                          onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.audio = e.target.checked))}
-                        />
-                        Аудио
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="field">
-                    <label>Уровни раздумий</label>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={m.reasoning_enabled ?? true}
-                      onChange={(e) => setIn(pr.id, (prov) => (prov.models.find((x) => x.id === m.id)!.reasoning_enabled = e.target.checked))}
-                    />
-                  </div>
-
-                  {(m.reasoning_enabled ?? true) && (
-                    <div className="levels">
-                      {(m.reasoning_levels ?? []).map((lv, i) => (
-                        <div key={i} className="lvl">
-                          <select
-                            value={lv.level}
-                            onChange={(e) =>
-                              setIn(pr.id, (prov) => {
-                                const mm = prov.models.find((x) => x.id === m.id)!;
-                                mm.reasoning_levels![i].level = e.target.value;
-                              })
-                            }
-                          >
-                            {LEVEL_NAMES.map((n) => (
-                              <option key={n} value={n}>
-                                {n}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            value={lv.api_value}
-                            placeholder={lv.level}
-                            onChange={(e) =>
-                              setIn(pr.id, (prov) => {
-                                const mm = prov.models.find((x) => x.id === m.id)!;
-                                mm.reasoning_levels![i].api_value = e.target.value;
-                              })
-                            }
-                          />
-                          <button
-                            className="x danger"
-                            title="убрать уровень"
-                            onClick={() =>
-                              setIn(pr.id, (prov) => {
-                                prov.models.find((x) => x.id === m.id)!.reasoning_levels!.splice(i, 1);
-                              })
-                            }
-                          >
-                            🗑
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        className="add-wide"
-                        onClick={() =>
-                          setIn(pr.id, (prov) => {
-                            const mm = prov.models.find((x) => x.id === m.id)!;
-                            mm.reasoning_levels = [...(mm.reasoning_levels ?? []), { level: "low", api_value: "low" }];
-                          })
-                        }
-                      >
-                        ＋ Добавить уровень
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        <button
-          className="add-wide"
-          onClick={() => {
-            const id = `model-${Math.random().toString(36).slice(2, 6)}`;
-            setIn(pr.id, (prov) =>
-              prov.models.push({
-                id,
-                display: null,
-                context: null,
-                max_output: null,
-                images: null,
-                audio: null,
-                reasoning_enabled: true,
-                reasoning_levels: DEFAULT_LEVELS(),
-              })
-            );
-            setOpenId(id);
-          }}
-        >
-          ＋ Добавить модель
-        </button>
-        <div className="set-actions">
-          <button className="btn" onClick={() => { setOpenCatalog(null); note(null); }}>
-            Свернуть
-          </button>
-          <button className="btn primary" disabled={p.busy} onClick={() => void applyCatalog()}>
-            Применить
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  async function applyCatalog() {
-    await save();
-    note(null);
-    setOpenCatalog(null);
-  }
-
-  /* ---------- один список: карточки + раскрытые редакторы под ними ---------- */
+  /* ---------- список: карточки + раскрытый редактор под ними ---------- */
   return (
     <>
       <p className="set-sub">Ключи API, чтобы пользоваться моделями из этих провайдеров.</p>
@@ -635,13 +567,14 @@ export default function Providers(p: Props) {
               {pr.kind === "custom" && <span className="chip">Custom</span>}
               <span className={`dot ${ready(pr) ? "ok" : "bad"}`} title={ready(pr) ? "готов к работе" : "не хватает URL или ключа"} />
               {pr.id === p.draft.active_provider && <span className="chip accent">активный</span>}
+              <span className="sub">
+                {pr.models.length ? `${pr.models.length} модел.` : "моделей нет"}
+                {pr.selected_model ? ` · ${pr.selected_model}` : ""}
+              </span>
             </button>
             <div className="pbtns">
-              <button className={`btn${openCatalog === pr.id ? " on" : ""}`} onClick={() => toggleCatalog(pr.id)}>
-                Модели
-              </button>
               <button className={`btn${openForm === pr.id ? " on" : ""}`} onClick={() => startEdit(pr.id)}>
-                Изменить
+                Настроить
               </button>
               {pr.kind === "custom" && (
                 <button className="btn danger" onClick={() => void remove(pr.id)}>
@@ -650,14 +583,13 @@ export default function Providers(p: Props) {
               )}
             </div>
           </div>
-          {openForm === pr.id && formCard()}
-          {openCatalog === pr.id && catalogCard(pr.id)}
+          {openForm === pr.id && editorCard()}
         </div>
       ))}
       <button className="add-wide" onClick={startAdd}>
         ＋ Добавить провайдера
       </button>
-      {openForm === "new" && formCard()}
+      {openForm === "new" && editorCard()}
       {message && (
         <div className={bad ? "warn-note" : "ok-note"}>
           {bad ? "⚠ " : "✓ "}

@@ -13,7 +13,7 @@
           "context": 262144,
           "max_output": null,
           "images": true,
-          "audio": null,
+          "audio": false,
           "reasoning_enabled": true,
           "reasoning_levels": [
             {
