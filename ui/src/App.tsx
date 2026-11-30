@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
+import { answerRate } from "./lib/format";
 import ProjectDialog from "./components/ProjectDialog";
 import ConfirmModal from "./components/ConfirmModal";
 import Sidebar from "./components/Sidebar";
@@ -28,13 +29,15 @@ export default function App() {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
+  /** сводка по сессии для строки метрик под композером */
+  const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
   const [profileId, setProfileId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showProject, setShowProject] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** проекты в архиве (сессии переехали в <root>/archive/…) */
   const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
@@ -103,6 +106,7 @@ export default function App() {
     setSessionId(null);
     setBlocks([]);
     setStats(null);
+    setMetrics(null);
     setError(null);
   }
 
@@ -111,6 +115,7 @@ export default function App() {
     setSessionId(null);
     setBlocks([]);
     setStats(null);
+    setMetrics(null);
     if (!backend) return;
     const list = await backend.listSessions(id);
     setSessions(list);
@@ -121,6 +126,7 @@ export default function App() {
     setSessionId(id);
     setBlocks([]);
     setStats(null);
+    setMetrics(null);
   }
 
   // выбор сессии = загрузка её истории с диска (иначе чат выглядит пустым)
@@ -213,6 +219,21 @@ export default function App() {
         break;
       case "turn_end":
         setStats(e.stats);
+        setMetrics((m) => {
+          const budget = settings?.context_budget_tokens ?? 0;
+          const base =
+            m ?? { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, tokPerSec: 0, contextBudget: budget };
+          return {
+            turns: base.turns + 1,
+            steps: base.steps + e.stats.tool_calls,
+            promptTokens: base.promptTokens + e.stats.prompt_tokens,
+            completionTokens: base.completionTokens + e.stats.completion_tokens,
+            cachedTokens: base.cachedTokens + (e.stats.cached_tokens ?? 0),
+            // серверная скорость точнее; если сервер её не сообщил — считаем по нашим таймерам
+            tokPerSec: e.stats.provider_tok_per_sec > 0 ? e.stats.provider_tok_per_sec : answerRate(e.stats),
+            contextBudget: budget,
+          };
+        });
         break;
       case "done": {
         setRunning(false);
@@ -269,6 +290,7 @@ export default function App() {
     setRunning(true);
     runSidRef.current = sid;
     setStats(null);
+    setMetrics(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
     try {
       await backend.runTurn(wsId, sid, text, attachments);
@@ -293,6 +315,7 @@ export default function App() {
     setSessionId(s.id);
     setBlocks([]);
     setStats(null);
+    setMetrics(null);
   }
 
   /** смена профиля: допустима, пока в чате нет сообщений */
@@ -393,6 +416,12 @@ export default function App() {
         onSend={send}
         onAbort={stop}
         mic={backend ? { start: backend.micStart, stop: backend.micStop } : null}
+        readImage={
+          backend && wsId
+            ? (rel) => backend.readImage(wsId, rel).catch(() => null)
+            : null
+        }
+        metrics={metrics}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}

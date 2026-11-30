@@ -19,6 +19,8 @@ pub struct Usage {
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
     pub reasoning_tokens: usize,
+    /// Сколько prompt-токенов сервер взял из кеша (`prompt_tokens_details.cached_tokens`).
+    pub cached_tokens: usize,
 }
 
 pub struct ChatResult {
@@ -80,6 +82,11 @@ fn usage_of(v: &Value) -> Usage {
         prompt_tokens: n("prompt_tokens"),
         completion_tokens: completion.max(reasoning),
         reasoning_tokens: reasoning,
+        cached_tokens: v
+            .get("prompt_tokens_details")
+            .and_then(|d| d.get("cached_tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
     }
 }
 
@@ -315,6 +322,7 @@ pub async fn chat_stream(
     result.metrics.prompt_tokens = result.usage.prompt_tokens;
     result.metrics.completion_tokens = result.usage.completion_tokens;
     result.metrics.reasoning_tokens = result.usage.reasoning_tokens;
+    result.metrics.cached_tokens = result.usage.cached_tokens;
     Ok(result)
 }
 

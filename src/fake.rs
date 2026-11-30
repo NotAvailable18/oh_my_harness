@@ -85,6 +85,7 @@ pub async fn chat_fake(
             prompt_tokens,
             completion_tokens,
             reasoning_tokens,
+            cached_tokens: prompt_tokens / 2,
         },
         metrics: RoundMetrics {
             provider: Some(ProviderTimings {

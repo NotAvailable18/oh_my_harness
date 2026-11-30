@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, GuiSettings, Profile, Workspace } from "../types";
-import { fmtBytes, fmtMs, oneLine } from "../lib/format";
+import type { Attachment, Block, GuiSettings, Profile, SessionMetrics, Workspace } from "../types";
+import { fmtBytes, fmtMs, fmtTok, oneLine } from "../lib/format";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import type { MicApi } from "../lib/bridge";
 import ModelPicker from "./ModelPicker";
@@ -32,6 +32,10 @@ interface Props {
   onPickModel: (providerId: string, modelId: string) => void;
   /** нативная запись микрофона (cpal); null — микрофон недоступен */
   mic: MicApi | null;
+  /** превью PNG из папки проекта (screenshot-инструмент пишет shots/*.png) */
+  readImage: ((rel: string) => Promise<string | null>) | null;
+  /** сводка за сессию для строки метрик под композером */
+  metrics: SessionMetrics | null;
 }
 
 const HINTS = [
@@ -92,9 +96,31 @@ export default function Chat(p: Props) {
     };
   }, []);
 
+  // автоскролл «прилипает» к низу: если пользователь уехал вверх — не тянем обратно
+  const stick = useRef(true);
+  const [away, setAway] = useState(false);
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const onScroll = () => {
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const near = gap < 120;
+      stick.current = near;
+      setAway((v) => (v === !near ? v : !near));
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // новый чат / новый ход — снова внизу
+  useEffect(() => {
+    stick.current = true;
+    setAway(false);
+  }, [p.sessionTitle, p.running]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [p.blocks]);
 
   useEffect(() => {
@@ -296,24 +322,47 @@ export default function Chat(p: Props) {
           </div>
         </div>
       ) : (
-        <div className="tl" ref={scroller}>
+        <>
+          <div className="tl" ref={scroller}>
           <div className="tl-inner">
             {p.blocks.map((b) => (
-              <BlockView key={b.id} block={b} running={p.running} showReasoning={p.settings?.show_reasoning ?? true} />
+              <BlockView
+                key={b.id}
+                block={b}
+                running={p.running}
+                showReasoning={p.settings?.show_reasoning ?? true}
+                readImage={p.readImage}
+              />
             ))}
             {p.error && <div className="warn-note">⚠ {p.error}</div>}
           </div>
         </div>
+        {away && (
+          <button
+            className="jump"
+            onClick={() => {
+              stick.current = true;
+              setAway(false);
+              const el = scroller.current;
+              if (el) el.scrollTop = el.scrollHeight;
+            }}
+            title="к последнему сообщению"
+          >
+            ↓ ниже
+          </button>
+        )}
+        </>
       )}
 
       <footer className="composer">
-        {p.running && (
-          <div className="runbar" title="ход агента">
-            <span className="spin">⏳</span>
-            {statusOf(p.blocks)} · {fmtMs(runT0.current ? Date.now() - runT0.current : 0)}
-          </div>
-        )}
         <div className="pill-box">
+          {p.running && (
+            <div className="runbar" title="ход агента">
+              <span className="spin">⏳</span>
+              <span>{statusOf(p.blocks)}</span>
+              <span className="t">{fmtMs(runT0.current ? Date.now() - runT0.current : 0)}</span>
+            </div>
+          )}
           {attachments.length > 0 && (
             <div className="att-row">
               {attachments.map((a, i) => (
@@ -407,12 +456,23 @@ export default function Chat(p: Props) {
             }}
           />
         </div>
+        {p.metrics && <MetricsBar m={p.metrics} />}
       </footer>
     </section>
   );
 }
 
-function BlockView({ block, running, showReasoning }: { block: Block; running: boolean; showReasoning: boolean }) {
+function BlockView({
+  block,
+  running,
+  showReasoning,
+  readImage,
+}: {
+  block: Block;
+  running: boolean;
+  showReasoning: boolean;
+  readImage: ((rel: string) => Promise<string | null>) | null;
+}) {
   if (block.kind === "round") {
     return <div className="round-tag">раунд {(block.meta?.round as number) ?? "?"}</div>;
   }
@@ -455,6 +515,7 @@ function BlockView({ block, running, showReasoning }: { block: Block; running: b
     const ok = block.meta?.ok as boolean | undefined;
     const ms = block.meta?.ms as number | undefined;
     const output = (block.meta?.output as string) ?? "";
+    const shot = shotRel(output);
     return (
       <div className="tcard">
         <div className="r">
@@ -464,8 +525,9 @@ function BlockView({ block, running, showReasoning }: { block: Block; running: b
           {done && output && <span style={{ color: "var(--text-3)" }}>{fmtBytes(output.length)}</span>}
         </div>
         {args && <div style={{ color: "var(--text-3)", font: "11px var(--mono)" }}>{oneLine(args)}</div>}
+        {shot && readImage && <ShotPreview readImage={readImage} rel={shot} />}
         {output && (
-          <details className="toutput" open>
+          <details className="toutput" open={name !== "screenshot"}>
             <summary>вывод · {fmtBytes(output.length)}</summary>
             <pre>{output}</pre>
           </details>
@@ -474,6 +536,67 @@ function BlockView({ block, running, showReasoning }: { block: Block; running: b
     );
   }
   return <div className="turn answer">{block.text}</div>;
+}
+
+/** относительный путь PNG, если вывод инструмента — сохранённый скриншот */
+function shotRel(output: string): string | null {
+  const m = output.match(/shots\/[^\s"'()]+\.png/);
+  return m ? m[0] : null;
+}
+
+/** превью скриншота из папки проекта (читает Rust, size-кап 4 МБ) */
+function ShotPreview({ readImage, rel }: { readImage: (rel: string) => Promise<string | null>; rel: string }) {
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    readImage(rel)
+      .then((u) => live && setUrl(u))
+      .catch(() => live && setUrl(null));
+    return () => {
+      live = false;
+    };
+  }, [rel, readImage]);
+  if (url === undefined) return <div className="shot-loading">грузим превью…</div>;
+  if (!url) return null;
+  return (
+    <a className="shot" href={url} target="_blank" rel="noreferrer" title={`открыть ${rel}`}>
+      <img src={url} alt={rel} />
+    </a>
+  );
+}
+
+/** строка метрик под композером — как в DSH */
+function MetricsBar({ m }: { m: SessionMetrics }) {
+  const total = m.promptTokens + m.completionTokens;
+  const cache =
+    m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
+  const ctx = m.contextBudget > 0 ? Math.min(100, Math.round((m.promptTokens / m.contextBudget) * 100)) : 0;
+  return (
+    <div className="metabar" title="метрики сессии">
+      <span>
+        <b>{m.turns}</b> ход.
+      </span>
+      <span>
+        <b>{m.steps}</b> шагов
+      </span>
+      {m.tokPerSec > 0 && (
+        <span>
+          <b>{m.tokPerSec.toFixed(1)}</b> tok/s
+        </span>
+      )}
+      <span>
+        <b>{fmtTok(total)}</b> tok
+      </span>
+      {cache > 0 && (
+        <span>
+          <b>{cache}%</b> cache hit
+        </span>
+      )}
+      <span>
+        <b>{ctx}%</b> контекст
+      </span>
+    </div>
+  );
 }
 
 /** Tiny PNG (1×1) для демо-скриншота предпросмотра: `?img=1`. */

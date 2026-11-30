@@ -8,7 +8,7 @@ pub fn schemas() -> Value {
     json!([
         {"type": "function", "function": {
             "name": "read_file",
-            "description": "Read a text file. Returns line-numbered content; offset (1-based) and limit optional.",
+            "description": "Read a text file in parts: line-numbered content from offset (1-based), at most limit lines (default 400, max 2000). Long files (>8 MiB) are only readable via offset/limit; the reply names the next offset.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"},
                 "offset": {"type": "integer"},
@@ -142,24 +142,60 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
     match name {
         "read_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;
-            let content = std::fs::read_to_string(&path)
-                .with_context(|| format!("read {}", path.display()))?;
             let offset = args
                 .get("offset")
                 .and_then(Value::as_i64)
                 .unwrap_or(1)
                 .max(1) as usize;
-            let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(400) as usize;
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(400)
+                .clamp(1, 2000) as usize;
+            let size = std::fs::metadata(&path)
+                .with_context(|| format!("stat {}", path.display()))?
+                .len();
+            if size > READ_CAP {
+                return Ok(format!(
+                    "файл {} MiB целиком не читаю: возьми частями — read_file(path, offset, limit)",
+                    size / (1024 * 1024)
+                ));
+            }
+            // потоково: не держим весь файл и не отдаём больше limit строк за раз
+            let file = std::fs::File::open(&path).with_context(|| format!("read {}", path.display()))?;
+            let mut reader = std::io::BufReader::new(file);
             let mut out = String::new();
+            let mut total = 0usize;
+            let mut shown = 0usize;
             let mut chars = 0usize;
-            for (i, line) in content.split('\n').enumerate().skip(offset - 1).take(limit) {
-                let row = format!("{:5}| {}\n", i + 1, line);
+            let mut raw: Vec<u8> = Vec::new();
+            loop {
+                raw.clear();
+                let n = std::io::BufRead::read_until(&mut reader, b'\n', &mut raw)
+                    .with_context(|| format!("read {}", path.display()))?;
+                if n == 0 {
+                    break;
+                }
+                total += 1;
+                if total < offset || shown >= limit {
+                    continue;
+                }
+                let row = format!("{:5}| {}\n", total, String::from_utf8_lossy(&raw).trim_end());
                 chars += row.chars().count();
                 if chars > 16_000 {
-                    out.push_str("…[output truncated]\n");
+                    out.push_str("…[ответ обрезан по размеру, продолжи с следующей строки]\n");
                     break;
                 }
                 out.push_str(&row);
+                shown += 1;
+            }
+            if shown > 0 && total > offset + shown - 1 {
+                out.push_str(&format!(
+                    "…показано {} строк из {}. продолжение: offset={}\n",
+                    shown,
+                    total,
+                    offset + shown
+                ));
             }
             Ok(out)
         }
@@ -211,15 +247,24 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
             for f in flags {
                 cmd.arg(f);
             }
-            cmd.arg(command);
+            // Русская Windows пишет в консоль OEM (cp866). Просим PowerShell выставить
+            // UTF-8 до запуска дочерней программы; если она всё равно выдала OEM —
+            // декодируем ниже по таблице cp866.
+            #[cfg(windows)]
+            let command = if prog.contains("powershell") || prog == "pwsh" {
+                format!("try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}; {command}")
+            } else {
+                command.to_string()
+            };
+            cmd.arg(&command);
             cmd.current_dir(root);
             cmd.kill_on_drop(true);
             let out = tokio::time::timeout(Duration::from_secs(timeout as u64), cmd.output())
                 .await
                 .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))?
                 .with_context(|| format!("spawn failed: {} ({})", command, prog))?;
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            let mut text = decode_console(&out.stdout);
+            let err = decode_console(&out.stderr);
             if !err.trim().is_empty() {
                 text.push_str("\n[stderr]\n");
                 text.push_str(&err);
@@ -315,6 +360,40 @@ fn pick_shell_windows(pref: Option<&str>) -> (&'static str, Vec<&'static str>) {
     }
 }
 
+/// read_file не глотает файлы целиком: больше — только частями по offset/limit
+const READ_CAP: u64 = 8 * 1024 * 1024;
+
+/**
+ * Вывод дочерних процессов: UTF-8 как есть, иначе — OEM-кодpage русской Windows
+ * (cp866: кириллица и псевдографика), иначе — lossy. Это чинит «кракозябры» в ping/dir.
+ */
+fn decode_console(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(bytes.len());
+    for b in bytes {
+        out.push(if *b < 0x80 {
+            *b as char
+        } else {
+            CP866[*b as usize - 0x80]
+        });
+    }
+    out
+}
+
+/// таблица cp866 для байт 0x80–0xFF
+const CP866: [char; 128] = [
+    'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П',
+    'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я',
+    'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
+    '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+    '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+    '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+    'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
+    'Ё', 'ё', 'Є', 'є', 'Ї', 'ї', 'Ў', 'ў', '°', '∙', '·', '√', '№', '¤', '■', ' ',
+];
+
 fn trunc_out(s: String, max: usize) -> String {
     if s.chars().count() <= max {
         s
@@ -353,5 +432,33 @@ mod tests {
         let (prog, flags) = pick_shell_windows(None);
         assert_eq!(prog, if have_exe("pwsh") { "pwsh" } else { "powershell" });
         assert_eq!(flags, vec!["-NoProfile", "-Command"]);
+    }
+
+    #[test]
+    fn oem_console_output_decodes_to_cyrillic() {
+        // «Пинг ──» в cp866: UTF-8 проходит как есть, OEM — по таблице
+        let oem: Vec<u8> = vec![0x8F, 0xA8, 0xAD, 0xA3, 0x20, 0xC4, 0xC4];
+        assert_eq!(decode_console(&oem), "Пинг ──");
+        assert_eq!(decode_console("Пинг".as_bytes()), "Пинг");
+    }
+
+    #[tokio::test]
+    async fn read_file_returns_parts_with_hint() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/readfile");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.txt");
+        std::fs::write(&file, (1..=900).map(|i| format!("строка {i}\n")).collect::<String>()).unwrap();
+        let first = execute(&dir, "read_file", &json!({"path": "big.txt", "limit": 10}))
+            .await
+            .unwrap();
+        assert!(first.contains("строка 1\n"), "начало на месте");
+        assert!(first.contains("строка 10"), "дошёл до лимита");
+        assert!(!first.contains("строка 11"), "дальше лимита не отдаёт");
+        assert!(first.contains("900"), "известно общее число строк");
+        assert!(first.contains("offset=11"), "сказан следующий offset");
+        let next = execute(&dir, "read_file", &json!({"path": "big.txt", "offset": 11, "limit": 5}))
+            .await
+            .unwrap();
+        assert!(next.contains("строка 11") && next.contains("строка 15") && !next.contains("строка 16"));
     }
 }

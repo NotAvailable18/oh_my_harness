@@ -36,6 +36,8 @@ pub struct RoundMetrics {
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
     pub reasoning_tokens: usize,
+    /// Prompt-токены, которые сервер взял из кеша (0, если не сообщает).
+    pub cached_tokens: usize,
     pub provider: Option<ProviderTimings>,
 }
 
@@ -59,6 +61,8 @@ pub struct TurnStats {
     pub prompt_tokens: usize,
     pub completion_tokens: usize,
     pub reasoning_tokens: usize,
+    /// Prompt-токены из кеша сервера за весь ход (0, если сервер не сообщает).
+    pub cached_tokens: usize,
     pub tool_calls: usize,
     pub tool_errors: usize,
     /// Weighted by answer tokens over rounds; 0 when no provider reported.
@@ -78,6 +82,7 @@ impl TurnStats {
         self.prompt_tokens += r.prompt_tokens;
         self.completion_tokens += r.completion_tokens;
         self.reasoning_tokens += r.reasoning_tokens;
+        self.cached_tokens += r.cached_tokens;
         if let Some(p) = r.provider {
             if p.predicted_per_second > 0.0 {
                 let w = r.completion_tokens.max(1) as f64;
@@ -93,6 +98,15 @@ impl TurnStats {
 
     pub fn answer_tokens(&self) -> usize {
         self.completion_tokens.saturating_sub(self.reasoning_tokens)
+    }
+
+    /// Доля prompt-токенов, взятых сервером из кеша (0..1; 0, если не сообщает).
+    pub fn cache_hit(&self) -> f64 {
+        if self.prompt_tokens == 0 {
+            0.0
+        } else {
+            self.cached_tokens.min(self.prompt_tokens) as f64 / self.prompt_tokens as f64
+        }
     }
 
     /// Tokens/s from local timers; 0 when the phase took no measurable time.
@@ -162,6 +176,25 @@ mod tests {
         };
         let (r, a, t) = s.shares();
         assert_eq!((r, a, t), (0.5, 0.25, 0.25));
+    }
+
+    #[test]
+    fn cache_hit_share_from_rounds() {
+        let mut s = TurnStats::default();
+        s.add_round(&RoundMetrics {
+            prompt_tokens: 1000,
+            cached_tokens: 900,
+            ..Default::default()
+        });
+        s.add_round(&RoundMetrics {
+            prompt_tokens: 500,
+            cached_tokens: 500,
+            ..Default::default()
+        });
+        assert_eq!(s.prompt_tokens, 1500);
+        assert_eq!(s.cached_tokens, 1400);
+        assert!((s.cache_hit() - 0.9333).abs() < 0.001);
+        assert_eq!(TurnStats::default().cache_hit(), 0.0);
     }
 
     #[test]

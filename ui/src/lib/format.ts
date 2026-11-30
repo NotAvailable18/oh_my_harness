@@ -24,6 +24,14 @@ export function fmtBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} МБ`;
 }
 
+/** токены компактно: 840, 12k, 1.5M — как в строке метрик DSH */
+export function fmtTok(n: number): string {
+  if (!n || n <= 0) return "0";
+  if (n < 1000) return `${n}`;
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 2 : 1)}M`;
+}
+
 export function shortTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";

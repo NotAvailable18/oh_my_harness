@@ -113,6 +113,8 @@ export interface TurnStats {
   prompt_tokens: number;
   completion_tokens: number;
   reasoning_tokens: number;
+  /** prompt-токены из кеша сервера (0, если не сообщает) */
+  cached_tokens?: number;
   tool_calls: number;
   tool_errors: number;
   provider_tok_per_sec: number;
@@ -129,6 +131,18 @@ export type MohEvent =
   | { type: "notice"; text: string }
   | { type: "turn_end"; stats: TurnStats }
   | { type: "done"; error: string | null };
+
+export interface SessionMetrics {
+  turns: number;
+  steps: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  /** токены/с последнего хода (0, если сервер не сообщал timings) */
+  tokPerSec: number;
+  /** бюджет контекста из настроек, для процента заполнения */
+  contextBudget: number;
+}
 
 export interface ToolCallView {
   kind: "tool";

@@ -32,6 +32,8 @@ export interface Backend {
   listSessions(workspaceId: string): Promise<SessionMeta[]>;
   /** таймлайн сохранённой сессии: user/answer/reasoning/tool (+вложения из media/) */
   loadSession(workspaceId: string, sessionId: string): Promise<TimelineBlock[]>;
+  /** превью PNG из папки проекта (`shots/…`) как data: URL; null, если файла нет или он крупный */
+  readImage(workspaceId: string, rel: string): Promise<string | null>;
   createSession(workspaceId: string, title?: string, profile?: string): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -78,6 +80,7 @@ async function tauriBridge(): Promise<Backend> {
     listSessions: (workspaceId) => invoke<SessionMeta[]>("list_sessions", { workspaceId }),
     loadSession: (workspaceId, sessionId) =>
       invoke<TimelineBlock[]>("load_session", { workspaceId, sessionId }),
+    readImage: (workspaceId, rel) => invoke<string | null>("read_image", { workspaceId, rel }),
     createSession: (workspaceId, title, profile) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -471,6 +474,12 @@ export function mockBackend(): Backend {
         },
         { kind: "answer", text: `В src/ лежит ядро; сессия ${sessionId} открыта.` },
       ];
+    },
+    readImage: async (_workspaceId, rel) => {
+      await sleep(40);
+      if (!rel.startsWith("shots/")) return null;
+      // в mock файловой системы нет: крохотный PNG для проверки предпросмотра
+      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==";
     },
     micStart: async () => {
       micT0 = Date.now();

@@ -65,6 +65,12 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect((await b.listArchives()).length).toBe(0);
   });
 
+  it("readImage отдаёт data: URL для shots/* и null для всего остального", async () => {
+    const url = await b.readImage("ws-demo1", "shots/20261130-183031_monitor.png");
+    expect(url).toMatch(/^data:image\/png;base64,/);
+    expect(await b.readImage("ws-demo1", "src/tools.rs")).toBeNull();
+  });
+
   it("runs a full scripted turn: reasoning → tools (ls + pwsh exec) → answer → stats", async () => {
     await b.runTurn("ws-demo1", "s-1001", "покажи структуру");
     const types = events.map((e) => e.type);

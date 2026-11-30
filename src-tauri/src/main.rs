@@ -162,6 +162,18 @@ fn load_session(state: State<AppState>, workspace_id: String, session_id: String
     Ok(harness::session::timeline_blocks(&session.messages, &dir))
 }
 
+/// Превью PNG из папки проекта (например `shots/…png` после screenshot-инструмента).
+/// `None`, если файла нет или он крупнее лимита; наружу только `data:` URL.
+#[tauri::command]
+fn read_image(state: State<AppState>, workspace_id: String, rel: String) -> Result<Option<String>, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let clean = rel.replace('\\', "/").trim_start_matches('/').to_string();
+    if clean.split('/').any(|part| part == ".." || part.is_empty()) {
+        return Err("путь должен указывать внутрь проекта".into());
+    }
+    Ok(harness::screenshots::png_data_url(&ws.path.join(clean), 4 * 1024 * 1024))
+}
+
 #[tauri::command]
 fn create_session(
     state: State<AppState>,
@@ -367,6 +379,7 @@ fn main() {
             restore_workspace,
             list_sessions,
             load_session,
+            read_image,
             create_session,
             get_settings,
             save_settings,

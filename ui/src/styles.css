@@ -533,6 +533,7 @@ select:focus {
   min-width: 0;
   min-height: 0;
   background: transparent; /* одна вуаль окна, без собственного tint'а */
+  position: relative; /* для кнопки «↓ ниже» */
 }
 
 .head {
@@ -758,9 +759,10 @@ select:focus {
   font-size: 0.9rem;
 }
 
-/* композер: строка 1 — текст, строка 2 — кнопки */
+/* композер: строка 1 — текст, строка 2 — кнопки; отступы как у .tl, чтобы
+   колонка чата и поле ввода были одной ширины и на одной оси */
 .composer {
-  padding: 0.7rem var(--pad) 1.1rem;
+  padding: 0.7rem 0.5rem 1.1rem;
 }
 
 .pill-box {
@@ -851,16 +853,20 @@ select:focus {
   background: #ef4444;
 }
 
-/* статус активного хода над композером */
+/* статус активного хода — полоса внутри композера, ровно по его краям */
 .runbar {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   font: 11px var(--mono);
   color: var(--accent);
-  width: min(100%, 78ch);
-  margin: 0 auto;
-  padding: 0 0.85rem 0.4rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--hair);
+}
+
+.runbar .t {
+  margin-left: auto;
+  color: var(--text-3);
 }
 
 .runbar .spin {
@@ -872,6 +878,68 @@ select:focus {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* строка метрик под композером: ходы · шаги · tok/s · токены · cache · контекст */
+.metabar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  width: min(100%, 78ch);
+  margin: 0.45rem auto 0;
+  padding: 0 0.85rem;
+  font: 10.5px var(--mono);
+  color: var(--text-3);
+}
+
+.metabar b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* кнопка «к последнему сообщению», когда пользователь уехал вверх */
+.jump {
+  position: absolute;
+  left: 50%;
+  bottom: 7.5rem;
+  transform: translateX(-50%);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font: 11px var(--mono);
+  padding: 0.3rem 0.75rem;
+  cursor: pointer;
+  backdrop-filter: blur(1rem);
+}
+
+.jump:hover {
+  color: var(--text);
+  border-color: rgba(139, 92, 246, 0.55);
+}
+
+/* превью скриншота в карточке инструмента */
+.shot {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 22rem;
+  object-fit: contain;
+}
+
+.shot-loading {
+  font: 11px var(--mono);
+  color: var(--text-3);
 }
 
 /* ─── правая панель ───────────────────────────────────────── */

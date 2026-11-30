@@ -9,8 +9,9 @@ describe("App mount", () => {
       () => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0),
       { timeout: 4000 },
     );
-    expect(screen.getAllByText(/Метрики/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0);
+    // панель инспектора по умолчанию свёрнута (остаётся в DOM, но closed)
+    expect(document.querySelectorAll(".insp.closed").length).toBe(1);
 
     const card = screen.getAllByText("oh_my_harness")[0].closest("button");
     if (!card) throw new Error("карточка проекта не найдена");
@@ -31,4 +32,29 @@ describe("App mount", () => {
     expect(screen.getAllByText("В архив").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Отмена").length).toBeGreaterThan(0);
   }, 15000);
+
+  it("панель открывается по кнопке, а после хода под композером появляется строка метрик", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    fireEvent.click(screen.getByText("⧈ панель"));
+    await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
+    fireEvent.click(screen.getByText("⧈ панель"));
+    await waitFor(() => expect(document.querySelectorAll(".insp.closed").length).toBe(1));
+
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    await waitFor(() => expect(screen.getAllByText(/ход\./).length).toBeGreaterThan(0), { timeout: 12000 });
+    expect(screen.getAllByText(/шагов/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/токены|tok/i).length).toBeGreaterThan(0);
+  }, 25000);
 });
