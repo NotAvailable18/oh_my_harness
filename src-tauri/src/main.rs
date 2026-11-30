@@ -7,9 +7,9 @@ use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
 use harness::session::{Session, session_profile};
 use harness::tools;
-use harness::workspaces::{self, ArchivedWorkspace, SessionMeta, Workspace, SESSIONS_DIR};
+use harness::workspaces::{self, ArchivedWorkspace, ProjectDirs, SessionMeta, Workspace};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -17,8 +17,35 @@ use tauri_plugin_dialog::DialogExt;
 
 struct AppState {
     root: PathBuf,
+    /// папка данных рядом с exe: `<exe>/.moh/projects/<проект>/{sessions,media,temp}`
+    data: PathBuf,
     /// активная нативная запись микрофона (cpal)
     mic: std::sync::Mutex<Option<harness::mic::MicRecorder>>,
+}
+
+/// Данные рядом с исполняемым файлом: в dev это `target/debug/.moh`, в собранном
+/// приложении — `.moh` рядом с `oh-my-harness.exe`.
+fn data_root(exe: Option<&Path>) -> PathBuf {
+    let base = exe
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join(harness::workspaces::DATA_DIR)
+}
+
+/// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
+fn project(state: &AppState, ws: &Workspace) -> ProjectDirs {
+    workspaces::ensure_project(&state.data, ws)
+}
+
+/// Файл сессии: новый (рядом с exe) или старый (внутри папки проекта).
+fn session_file(dirs: &ProjectDirs, ws: &Workspace, session_id: &str) -> PathBuf {
+    let name = format!("{session_id}.jsonl");
+    let fresh = dirs.sessions.join(&name);
+    if fresh.exists() {
+        return fresh;
+    }
+    workspaces::legacy_sessions_dir(ws).join(&name)
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -122,10 +149,11 @@ fn remove_workspace(state: State<AppState>, id: String) -> Result<bool, String> 
     workspaces::remove_workspace(&state.root, &id).map_err(err)
 }
 
-/// Проект в архив: сессии и медиа переезжают в `<root>/archive/…`, папка цела.
+/// Проект в архив: папка данных проекта переезжает в `<root>/archive/…`, папка
+/// пользователя не трогается.
 #[tauri::command]
 fn archive_workspace(state: State<AppState>, id: String) -> Result<ArchivedWorkspace, String> {
-    workspaces::archive_workspace(&state.root, &id).map_err(err)
+    workspaces::archive_workspace(&state.root, &state.data, &id).map_err(err)
 }
 
 #[tauri::command]
@@ -136,13 +164,13 @@ fn list_archives(state: State<AppState>) -> Result<Vec<ArchivedWorkspace>, Strin
 /// Вернуть проект из архива (сессии сливаются обратно, свежие не перезаписываются).
 #[tauri::command]
 fn restore_workspace(state: State<AppState>, id: String) -> Result<Workspace, String> {
-    workspaces::restore_workspace(&state.root, &id).map_err(err)
+    workspaces::restore_workspace(&state.root, &state.data, &id).map_err(err)
 }
 
 #[tauri::command]
 fn list_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<SessionMeta>, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    workspaces::list_sessions(&ws).map_err(err)
+    workspaces::list_sessions(&state.data, &ws).map_err(err)
 }
 
 /// Таймлайн сессии для GUI: сообщения, раздумья, вызовы инструментов с выводами
@@ -150,20 +178,15 @@ fn list_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<Ses
 #[tauri::command]
 fn load_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Vec<Value>, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    let path = ws
-        .path
-        .join(SESSIONS_DIR)
-        .join(format!("{session_id}.jsonl"));
-    let dir = path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| ws.path.clone());
+    let dirs = project(&state, &ws);
+    let path = session_file(&dirs, &ws, &session_id);
     let session = Session::load(path).map_err(err)?;
-    Ok(harness::session::timeline_blocks(&session.messages, &dir))
+    // media лежит в корне папки данных: `<exe>/.moh/projects/<проект>/media/…`
+    Ok(harness::session::timeline_blocks(&session.messages, &dirs.root))
 }
 
-/// Превью PNG из папки проекта (например `shots/…png` после screenshot-инструмента).
-/// `None`, если файла нет или он крупнее лимита; наружу только `data:` URL.
+/// Превью PNG из папки данных проекта (`temp/…png` после screenshot-инструмента)
+/// или из старой папки `<проект>/shots`. `None`, если файла нет или он крупнее лимита.
 #[tauri::command]
 fn read_image(state: State<AppState>, workspace_id: String, rel: String) -> Result<Option<String>, String> {
     let ws = find_ws(&state, &workspace_id)?;
@@ -171,7 +194,13 @@ fn read_image(state: State<AppState>, workspace_id: String, rel: String) -> Resu
     if clean.split('/').any(|part| part == ".." || part.is_empty()) {
         return Err("путь должен указывать внутрь проекта".into());
     }
-    Ok(harness::screenshots::png_data_url(&ws.path.join(clean), 4 * 1024 * 1024))
+    let dirs = project(&state, &ws);
+    for base in [dirs.root.as_path(), ws.path.as_path()] {
+        if let Some(url) = harness::screenshots::png_data_url(&base.join(&clean), 4 * 1024 * 1024) {
+            return Ok(Some(url));
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -186,7 +215,7 @@ fn create_session(
     let chosen = profile
         .or_else(|| Some(providers::load_settings(&state.root).profile_id))
         .filter(|p| profiles::find(&profiles, Some(p)).is_some());
-    workspaces::create_session(&ws, title.as_deref(), chosen.as_deref()).map_err(err)
+    workspaces::create_session(&state.data, &ws, title.as_deref(), chosen.as_deref()).map_err(err)
 }
 
 /// Список профилей (встроенные + пользовательские).
@@ -204,7 +233,7 @@ fn set_session_profile(
     profile: String,
 ) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    workspaces::set_session_profile(&ws, &session_id, &profile).map_err(err)
+    workspaces::set_session_profile(&state.data, &ws, &session_id, &profile).map_err(err)
 }
 
 #[tauri::command]
@@ -267,18 +296,19 @@ async fn run_turn(
     attachments: Vec<harness::attachments::Attachment>,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
+    let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.root);
-    let session_path = ws
-        .path
-        .join(SESSIONS_DIR)
-        .join(format!("{session_id}.jsonl"));
+    let session_path = session_file(&dirs, &ws, &session_id);
     let mut session = Session::load(session_path.clone()).map_err(err)?;
     // профиль заморожен в сессии: менять его можно только до начала чата
     if let Some(p) = session_profile(&session.messages) {
         settings.profile_id = p;
     }
     let profiles = profiles::load_profiles(&state.root);
-    let cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    // все файлы хода — в папке данных проекта рядом с exe
+    cfg.media_dir = dirs.root.clone();
+    cfg.temp_dir = dirs.temp.clone();
 
     let emit = |ev: &StreamEvent<'_>| {
         let payload: Value = match ev {
@@ -309,14 +339,18 @@ async fn run_turn(
 }
 
 fn main() {
+    let exe = std::env::current_exe().ok();
     let root = discover_root(
         &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        std::env::current_exe().ok().as_deref(),
+        exe.as_deref(),
     );
+    let data = data_root(exe.as_deref());
+    std::fs::create_dir_all(&data).ok();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             root,
+            data,
             mic: std::sync::Mutex::new(None),
         })
         // закрытие окна = спрятать в трей, приложение остаётся живым

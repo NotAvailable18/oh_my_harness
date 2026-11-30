@@ -25,7 +25,9 @@ pub fn schemas() -> Value {
         }},
         {"type": "function", "function": {
             "name": "edit_file",
-            "description": "Replace exact old_text with new_text in a file. Fails if old_text is absent.",
+            "description": "Replace exact old_text with new_text in a file. Strict by design: fails if old_text is absent, \
+and fails when it matches more than once unless replace_all=true — so take the fragment verbatim from read_file \
+(including indentation) and add context to make it unique. The reply names the replaced line range and line counts.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"},
                 "old_text": {"type": "string"},
@@ -52,7 +54,8 @@ On Windows the default shell is PowerShell (pwsh when installed); pass shell='cm
         }},
         {"type": "function", "function": {
             "name": "screenshot",
-            "description": "Capture the screen or a window as PNG into shots/ in the workspace. \
+            "description": "Capture the screen or a window as PNG into the project's temp folder \
+(temp/<file>.png in the reply). \
 target='list' first enumerates capturable windows (pid, title, size) — use it to pick a window. \
 target='window' captures one window by title substring or pid; target='screen' captures a monitor \
 (monitor index, 0 = primary). Call it after changing the GUI to get visual evidence of the result; \
@@ -138,7 +141,9 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| anyhow!("missing string arg: {}", key))
 }
 
-pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
+/// Выполнить инструмент. `out_dir`/`out_prefix` — куда писать файлы (скриншоты) и
+/// какой префикс показывать в ответе: GUI даёт `temp/` папки данных проекта рядом с exe.
+pub async fn execute_in(root: &Path, out_dir: &Path, out_prefix: &str, name: &str, args: &Value) -> Result<String> {
     match name {
         "read_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;
@@ -212,23 +217,52 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
             let old = arg_str(args, "old_text")?;
             let new = arg_str(args, "new_text")?;
             let all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+            if old == new {
+                return Err(anyhow!("old_text и new_text одинаковы — правки нет"));
+            }
+            if old.is_empty() {
+                return Err(anyhow!("old_text пуст — правка «в никуда» заменила бы весь файл"));
+            }
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("read {}", path.display()))?;
+            // точное совпадение; если файл CRLF, а фрагмент пришёл с \n — второй заход
             let count = content.matches(old).count();
-            if count == 0 {
-                return Err(anyhow!("old_text not found in {}", path.display()));
+            let (hay, needle, normalized) = if count > 0 {
+                (content.clone(), old.to_string(), false)
+            } else {
+                (content.replace("\r\n", "\n"), old.replace("\r\n", "\n"), true)
+            };
+            let hits = hay.matches(&needle).count();
+            if hits == 0 {
+                return Err(anyhow!(
+                    "old_text не найден в {} — перечитай файл (read_file) и возьми фрагмент дословно, включая отступы",
+                    path.display()
+                ));
+            }
+            if hits > 1 && !all {
+                return Err(anyhow!(
+                    "old_text встречается {} раз — правка неоднозначна: добавь контекст или replace_all:true",
+                    hits
+                ));
             }
             let updated = if all {
-                content.replace(old, new)
+                hay.replace(&needle, &new)
             } else {
-                let idx = content.find(old).unwrap();
-                format!("{}{}{}", &content[..idx], new, &content[idx + old.len()..])
+                let idx = hay.find(&needle).unwrap();
+                format!("{}{}{}", &hay[..idx], &new, &hay[idx + needle.len()..])
             };
-            std::fs::write(&path, updated)?;
+            let from = hay[..hay.find(&needle).unwrap()].lines().count() + 1;
+            let to = from + needle.lines().count().max(1) - 1;
+            let write_back = if normalized { updated.replace("\n", "\r\n") } else { updated.clone() };
+            std::fs::write(&path, write_back)?;
             Ok(format!(
-                "replaced {} occurrence(s) in {}",
-                if all { count } else { 1 },
-                path.display()
+                "правка {}: заменено {} (строки {}–{}), было {} строк → стало {}",
+                path.display(),
+                if all { hits } else { 1 },
+                from,
+                to,
+                content.lines().count(),
+                updated.lines().count()
             ))
         }
         "exec" => {
@@ -316,8 +350,9 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
                     .context("spawn window_list")??;
                 return Ok(trunc_out(out, 6_000));
             }
-            let root = root.to_path_buf();
-            let shot = tokio::task::spawn_blocking(move || crate::screenshots::capture(&root, &req))
+            let dir = out_dir.to_path_buf();
+            let prefix = out_prefix.to_string();
+            let shot = tokio::task::spawn_blocking(move || crate::screenshots::capture(&dir, &prefix, &req))
                 .await
                 .context("spawn screenshot")??;
             Ok(format!(
@@ -331,6 +366,11 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
         }
         other => Err(anyhow!("unknown tool: {}", other)),
     }
+}
+
+/// REPL/тесты: файлы пишутся в `<воркспейс>/shots` (исторически).
+pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
+    execute_in(root, &root.join("shots"), "shots", name, args).await
 }
 
 /// Есть ли exe в PATH (без внешних crates).
@@ -460,5 +500,81 @@ mod tests {
             .await
             .unwrap();
         assert!(next.contains("строка 11") && next.contains("строка 15") && !next.contains("строка 16"));
+    }
+
+    #[tokio::test]
+    async fn edit_file_requires_unique_exact_old_text() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/editfile");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rs");
+        std::fs::write(&file, "fn a() {\n    x\n}\nfn b() {\n    x\n}\n").unwrap();
+
+        // нет совпадения — ошибка, файл не тронут
+        let miss = execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "nope", "new_text": "y"}))
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(miss.contains("не найден"), "{miss}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fn a() {\n    x\n}\nfn b() {\n    x\n}\n");
+
+        // дважды — правка неоднозначна
+        let dup = execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "    x", "new_text": "    y"}))
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(dup.contains("встречается 2 раз"), "{dup}");
+
+        // с контекстом — одна замена и отчёт по строкам
+        let ok = execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "fn b() {\n    x\n}", "new_text": "fn b() {\n    y\n    z\n}"}),
+        )
+        .await
+        .unwrap();
+        assert!(ok.contains("строки 4–6"), "{ok}");
+        assert!(ok.contains("было 6 строк → стало 7"), "{ok}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "fn a() {\n    x\n}\nfn b() {\n    y\n    z\n}\n"
+        );
+
+        // replace_all — явно разрешено
+        let all = execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "    x", "new_text": "    q", "replace_all": true}),
+        )
+        .await
+        .unwrap();
+        assert!(all.contains("заменено 1"), "{all}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("    q"));
+
+        // identical / empty guardrails
+        assert!(execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "    q", "new_text": "    q"}))
+            .await
+            .err()
+            .is_some());
+        assert!(execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "", "new_text": "q"}))
+            .await
+            .err()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn edit_file_survives_crlf_files() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/editcrlf");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("crlf.txt");
+        std::fs::write(&file, "одна\nдве\nтри\r\n").unwrap();
+        let ok = execute(&dir, "edit_file", &json!({"path": "crlf.txt", "old_text": "две\nтри", "new_text": "две\nТРИ"}))
+            .await
+            .unwrap();
+        assert!(ok.contains("правка"), "{ok}");
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert!(after.contains("ТРИ"), "{after}");
+        assert!(after.contains("\r\n"), "CRLF сохранён");
     }
 }

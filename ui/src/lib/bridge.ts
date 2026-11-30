@@ -477,7 +477,8 @@ export function mockBackend(): Backend {
     },
     readImage: async (_workspaceId, rel) => {
       await sleep(40);
-      if (!rel.startsWith("shots/")) return null;
+      // данные проекта рядом с exe: temp/…; исторические — shots/…, вложения — media/…
+      if (!/^(temp|shots|media)\//.test(rel)) return null;
       // в mock файловой системы нет: крохотный PNG для проверки предпросмотра
       return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==";
     },

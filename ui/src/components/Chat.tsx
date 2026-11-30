@@ -528,8 +528,10 @@ function BlockView({
         {shot && readImage && <ShotPreview readImage={readImage} rel={shot} />}
         {output && (
           <details className="toutput" open={name !== "screenshot"}>
-            <summary>вывод · {fmtBytes(output.length)}</summary>
-            <pre>{output}</pre>
+            <summary>
+              вывод · {output.split("\n").length} строк · {fmtBytes(output.length)}
+            </summary>
+            <OutputView text={output} />
           </details>
         )}
       </div>
@@ -538,9 +540,28 @@ function BlockView({
   return <div className="turn answer">{block.text}</div>;
 }
 
-/** относительный путь PNG, если вывод инструмента — сохранённый скриншот */
+/** вывод инструмента: длинное не показываем целиком — начало, «ещё N строк», конец */
+export function OutputView({ text }: { text: string }) {
+  const [full, setFull] = useState(false);
+  const lines = text.split("\n");
+  const HEAD = 3;
+  const TAIL = 2;
+  if (full || lines.length <= HEAD + TAIL + 1) return <pre>{text}</pre>;
+  const hidden = lines.length - HEAD - TAIL;
+  return (
+    <>
+      <pre>{lines.slice(0, HEAD).join("\n")}</pre>
+      <button className="out-more" onClick={() => setFull(true)} title="показать весь вывод">
+        … ещё {hidden} строк · показать всё
+      </button>
+      <pre className="tail">{lines.slice(lines.length - TAIL).join("\n")}</pre>
+    </>
+  );
+}
+
+/** относительный путь PNG: temp/… (рядом с exe) или исторический shots/… */
 function shotRel(output: string): string | null {
-  const m = output.match(/shots\/[^\s"'()]+\.png/);
+  const m = output.match(/(?:temp|shots|media)\/[^\s"'()]+\.png/);
   return m ? m[0] : null;
 }
 

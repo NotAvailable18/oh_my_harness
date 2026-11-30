@@ -133,16 +133,13 @@ fn slug(name: &str) -> String {
     if s.is_empty() { "file".into() } else { s.chars().take(40).collect() }
 }
 
-/// Медиа (картинки и аудио) сохраняются рядом с сессией: `<папка сессии>/media/…`,
-/// чтобы их можно было просмотреть, воспроизвести и выгрузить позже.
+/// Медиа (картинки и аудио) сохраняются в `<media_base>/media/…` — для GUI это папка
+/// данных проекта рядом с exe, для REPL — папка рядом с файлом сессии.
 /// Возвращает [(относительный путь, исходное имя)]. Текстовые файлы не пишем —
 /// они уже в JSONL инлайном.
-pub fn save_media(session_path: &std::path::Path, atts: &[Attachment]) -> Vec<(String, String)> {
+pub fn save_media(media_base: &std::path::Path, atts: &[Attachment]) -> Vec<(String, String)> {
     use base64::Engine;
-    let dir = session_path
-        .parent()
-        .map(|p| p.join("media"))
-        .unwrap_or_else(|| std::path::PathBuf::from("media"));
+    let dir = media_base.join("media");
     let mut out = Vec::new();
     for a in atts {
         if !(a.is_image() || a.is_audio()) {
@@ -241,21 +238,20 @@ mod tests {
     }
 
     #[test]
-    fn media_is_saved_next_to_the_session() {
+    fn media_lands_in_the_project_media_folder() {
         use base64::Engine;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-tmp/attach/s-1.jsonl");
-        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attach-proj");
+        std::fs::create_dir_all(&base).unwrap();
         let atts = vec![
             att("image", "Shot ONE.png", Some("iVBORw=="), None),
             att("audio", "voice.webm", Some(&base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3])), None),
             att("text", "a.rs", None, Some("fn a(){}")),
         ];
-        let saved = save_media(&root, &atts);
+        let saved = save_media(&base, &atts);
         assert_eq!(saved.len(), 2, "{saved:?}");
         for (rel, _) in &saved {
             assert!(rel.starts_with("media/"), "{rel}");
-            let p = root.parent().unwrap().join(rel);
+            let p = base.join(rel);
             assert!(p.exists(), "{p:?}");
         }
         assert!(saved[0].0.contains("shot-one"));

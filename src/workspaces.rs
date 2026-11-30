@@ -1,12 +1,35 @@
-//! Workspace registry for the GUI: workspaces live in `<root>/gui/workspaces.json`,
-//! each workspace keeps its sessions under `<workspace>/.moh/sessions/*.jsonl`.
+//! Workspace registry for the GUI: workspaces live in `<root>/gui/workspaces.json`.
+//! Данные проекта лежат рядом с exe: `<exe>/.moh/projects/<slug>-<id>/` с подпапками
+//! `sessions/` (jsonl), `media/` (вложения) и `temp/` (временные файлы проекта).
 
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Legacy: раньше сессии жили внутри папки проекта.
 pub const SESSIONS_DIR: &str = ".moh/sessions";
+/// Имя папки данных рядом с exe.
+pub const DATA_DIR: &str = ".moh";
+
+/// Все пути данных одного проекта (созданы, готовы к записи).
+#[derive(Debug, Clone)]
+pub struct ProjectDirs {
+    /// `<exe>/.moh/projects/<slug>-<ws id>`
+    pub root: PathBuf,
+    pub sessions: PathBuf,
+    pub media: PathBuf,
+    pub temp: PathBuf,
+}
+
+fn slug(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    let trimmed = s.trim_matches('-').to_string();
+    if trimmed.is_empty() { "project".into() } else { trimmed }
+}
 
 fn default_icon() -> String {
     "⧉".to_string()
@@ -134,11 +157,13 @@ pub fn add_workspace(root: &Path, path: PathBuf, name: Option<String>, icon: Opt
 
 /// Смена профиля в ещё не начатом чате: если в сессии нет сообщений,
 /// служебная строка перезаписывается. Иначе — ошибка.
-pub fn set_session_profile(ws: &Workspace, session_id: &str, profile: &str) -> Result<bool> {
-    let path = sessions_dir(ws).join(format!("{session_id}.jsonl"));
-    if !path.exists() {
-        return Err(anyhow!("сессия не найдена: {session_id}"));
-    }
+pub fn set_session_profile(data_root: &Path, ws: &Workspace, session_id: &str, profile: &str) -> Result<bool> {
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    let path = [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
+        .into_iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let real = raw.lines().filter(|l| {
         let l = l.trim();
@@ -159,10 +184,10 @@ pub fn remove_workspace(root: &Path, id: &str) -> Result<bool> {
     Ok(items.len() < before)
 }
 
-/// Проект в архив: запись убрана из активного списка, а `<ws>/.moh` (сессии и медиа)
-/// переезжает в `<root>/archive/<stamp>_<id>/moh`. Папка пользователя не трогается —
-/// иначе архивирование ломало бы рабочий проект.
-pub fn archive_workspace(root: &Path, id: &str) -> Result<ArchivedWorkspace> {
+/// Проект в архив: запись убрана из активного списка, а папка данных проекта
+/// (`sessions/ media/ temp/`) переезжает в `<root>/archive/<stamp>_<id>/project`.
+/// Папка пользователя не трогается.
+pub fn archive_workspace(root: &Path, data_root: &Path, id: &str) -> Result<ArchivedWorkspace> {
     let mut items = load_workspaces(root)?;
     let ws = items
         .iter()
@@ -170,17 +195,16 @@ pub fn archive_workspace(root: &Path, id: &str) -> Result<ArchivedWorkspace> {
         .ok_or_else(|| anyhow!("workspace not found: {id}"))?
         .clone();
 
+    let dirs = ensure_project(data_root, &ws);
     let dest = root
         .join("archive")
         .join(format!("{}_{}", Utc::now().format("%Y%m%d-%H%M%S"), ws.id));
     std::fs::create_dir_all(&dest)?;
-    let moh = dest.join("moh");
-    let src = ws.path.join(".moh");
-    if src.is_dir() {
-        move_tree(&src, &moh).with_context(|| format!("archive {}: {}", src.display(), moh.display()))?;
-    } else {
-        std::fs::create_dir_all(&moh)?;
+    let pack = dest.join("project");
+    if dirs.root.is_dir() {
+        move_tree(&dirs.root, &pack).with_context(|| format!("archive {}: {}", dirs.root.display(), pack.display()))?;
     }
+    std::fs::create_dir_all(&pack)?;
 
     items.retain(|w| w.id != id);
     save_workspaces(root, &items)?;
@@ -191,7 +215,7 @@ pub fn archive_workspace(root: &Path, id: &str) -> Result<ArchivedWorkspace> {
         path: ws.path.clone(),
         archive_dir: dest,
         archived_at: Utc::now(),
-        sessions: count_sessions(&moh.join("sessions")),
+        sessions: count_sessions(&pack.join("sessions")),
     };
     let mut arch = load_archives(root)?;
     arch.retain(|a| a.id != rec.id);
@@ -200,21 +224,16 @@ pub fn archive_workspace(root: &Path, id: &str) -> Result<ArchivedWorkspace> {
     Ok(rec)
 }
 
-/// Вернуть проект из архива: `.moh` сливается обратно (свежие файлы не перезаписываются),
-/// запись снова появляется в списке.
-pub fn restore_workspace(root: &Path, id: &str) -> Result<Workspace> {
+/// Вернуть проект из архива: папка данных сливается обратно (свежие файлы не
+/// перезаписываются), запись снова появляется в списке. Архивы старой формы
+/// (`…/moh/sessions`) тоже поддерживаются.
+pub fn restore_workspace(root: &Path, data_root: &Path, id: &str) -> Result<Workspace> {
     let mut arch = load_archives(root)?;
     let rec = arch
         .iter()
         .find(|a| a.id == id)
         .ok_or_else(|| anyhow!("в архиве нет проекта: {id}"))?
         .clone();
-    let src = rec.archive_dir.join("moh");
-    if src.is_dir() {
-        merge_tree(&src, &rec.path.join(".moh")).with_context(|| {
-            format!("restore {} → {}", src.display(), rec.path.display())
-        })?;
-    }
     let ws = Workspace {
         id: rec.id.clone(),
         name: rec.name.clone(),
@@ -222,8 +241,22 @@ pub fn restore_workspace(root: &Path, id: &str) -> Result<Workspace> {
         icon: default_icon(),
         added_at: Utc::now(),
     };
-    let mut items = load_workspaces(root)?;
-    if !items.iter().any(|w| w.id == ws.id) {
+    let dirs = ensure_project(data_root, &ws);
+    let pack = rec.archive_dir.join("project");
+    if pack.is_dir() {
+        merge_tree(&pack, &dirs.root).with_context(|| format!("restore {} → {}", pack.display(), dirs.root.display()))?;
+    } else {
+        let legacy = rec.archive_dir.join("moh").join("sessions");
+        if legacy.is_dir() {
+            merge_tree(&legacy, &dirs.sessions).ok();
+            let media = legacy.join("media");
+            if media.is_dir() {
+                merge_tree(&media, &dirs.media).ok();
+            }
+        }
+    }
+    if !load_workspaces(root)?.iter().any(|w| w.id == ws.id) {
+        let mut items = load_workspaces(root)?;
         items.push(ws.clone());
         save_workspaces(root, &items)?;
     }
@@ -327,14 +360,59 @@ fn count_sessions(dir: &Path) -> usize {
         .unwrap_or(0)
 }
 
-pub fn sessions_dir(ws: &Workspace) -> PathBuf {
+/// Папка данных проекта рядом с exe.
+pub fn project_dir(data_root: &Path, ws: &Workspace) -> PathBuf {
+    data_root.join("projects").join(format!("{}-{}", slug(&ws.name), ws.id))
+}
+
+/// Создать `sessions/ media/ temp/` и перетащить сюда старые данные из папки проекта.
+pub fn ensure_project(data_root: &Path, ws: &Workspace) -> ProjectDirs {
+    let root = project_dir(data_root, ws);
+    let sessions = root.join("sessions");
+    let media = root.join("media");
+    let temp = root.join("temp");
+    for d in [&sessions, &media, &temp] {
+        std::fs::create_dir_all(d).ok();
+    }
+    migrate_legacy(ws, &sessions, &media, &temp);
+    ProjectDirs { root, sessions, media, temp }
+}
+
+/// `<папка проекта>/.moh/sessions` (и `sessions/media`) и `<папка проекта>/shots`
+/// переезжают к exe. Вложения при слиянии не перезаписываются.
+fn migrate_legacy(ws: &Workspace, sessions: &Path, media: &Path, temp: &Path) {
+    let old = ws.path.join(".moh");
+    if old.is_dir() {
+        let old_sessions = old.join("sessions");
+        if old_sessions.is_dir() {
+            let old_media = old_sessions.join("media");
+            if old_media.is_dir() {
+                merge_tree(&old_media, media).ok();
+                std::fs::remove_dir_all(&old_media).ok();
+            }
+            move_tree(&old_sessions, sessions).ok();
+        }
+        let old_media = old.join("media");
+        if old_media.is_dir() {
+            merge_tree(&old_media, media).ok();
+        }
+        std::fs::remove_dir_all(&old).ok();
+    }
+    let shots = ws.path.join("shots");
+    if shots.is_dir() {
+        move_tree(&shots, temp).ok();
+    }
+}
+
+/// Legacy-путь сессий внутри папки проекта (для миграции и чтения старых архивов).
+pub fn legacy_sessions_dir(ws: &Workspace) -> PathBuf {
     ws.path.join(SESSIONS_DIR)
 }
 
 /// Create a new session file; returns its metadata. Профиль записывается служебной
 /// строкой в начало файла — с тех пор он «заморожен» для этой сессии.
-pub fn create_session(ws: &Workspace, title: Option<&str>, profile: Option<&str>) -> Result<SessionMeta> {
-    let dir = sessions_dir(ws);
+pub fn create_session(data_root: &Path, ws: &Workspace, title: Option<&str>, profile: Option<&str>) -> Result<SessionMeta> {
+    let dir = ensure_project(data_root, ws).sessions;
     std::fs::create_dir_all(&dir)?;
     let id = format!("s-{}", Utc::now().timestamp_millis());
     let path = dir.join(format!("{id}.jsonl"));
@@ -402,18 +480,21 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     })
 }
 
-/// Sessions of a workspace, newest first.
-pub fn list_sessions(ws: &Workspace) -> Result<Vec<SessionMeta>> {
-    let dir = sessions_dir(ws);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
+/// Sessions of a workspace, newest first. Новые — рядом с exe, старые (если миграция
+/// ещё не случилась) — внутри папки проекта.
+pub fn list_sessions(data_root: &Path, ws: &Workspace) -> Result<Vec<SessionMeta>> {
+    let dirs = ensure_project(data_root, ws);
     let mut out = Vec::new();
-    for e in std::fs::read_dir(&dir)? {
-        let e = e?;
-        let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
-            out.push(session_meta(&p)?);
+    for dir in [dirs.sessions.as_path(), legacy_sessions_dir(ws).as_path()] {
+        if !dir.exists() {
+            continue;
+        }
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
+                out.push(session_meta(&p)?);
+            }
         }
     }
     out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -430,7 +511,8 @@ mod tests {
             .join("target")
             .join("test-tmp")
             .join(name);
-        std::fs::create_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
@@ -471,8 +553,9 @@ mod tests {
     }
 
     #[test]
-    fn archive_moves_sessions_and_restore_brings_them_back() {
+    fn archive_moves_project_data_and_restore_brings_it_back() {
         let root = tmp("archiveroot");
+        let data = tmp("archivedata");
         let target = tmp("archivetarget");
         std::fs::write(target.join("keep.txt"), "код на месте").unwrap();
         let sess = target.join(".moh").join("sessions");
@@ -482,25 +565,52 @@ mod tests {
         std::fs::write(sess.join("media").join("voice.wav"), b"RIFF").unwrap();
 
         let ws = add_workspace(&root, target.clone(), Some("П".into()), None).unwrap();
-        let rec = archive_workspace(&root, &ws.id).unwrap();
+        let rec = archive_workspace(&root, &data, &ws.id).unwrap();
         assert_eq!(rec.sessions, 1);
         assert!(load_workspaces(&root).unwrap().is_empty(), "проект ушёл из списка");
-        assert!(!sess.exists(), "сессии переехали в архив");
         assert!(target.join("keep.txt").exists(), "папка пользователя не трогается");
-        assert!(rec.archive_dir.join("moh").join("sessions").join("media").join("voice.wav").exists());
+        assert!(!target.join(".moh").exists(), "старые данные уехали к exe");
+        let pack = rec.archive_dir.join("project");
+        assert!(pack.join("sessions").join("s-1.jsonl").exists());
+        assert!(pack.join("media").join("voice.wav").exists(), "медиа — отдельной папкой");
+        assert!(pack.join("temp").is_dir(), "temp есть у каждого проекта");
         assert_eq!(load_archives(&root).unwrap().len(), 1);
 
-        let back = restore_workspace(&root, &ws.id).unwrap();
+        let back = restore_workspace(&root, &data, &ws.id).unwrap();
         assert_eq!(back.id, ws.id);
-        assert!(sess.join("s-1.jsonl").exists());
-        assert!(sess.join("media").join("voice.wav").exists());
-        assert!(load_archives(&root).unwrap().is_empty());
-        assert_eq!(list_sessions(&back).unwrap().len(), 1);
+        assert_eq!(list_sessions(&data, &back).unwrap().len(), 1);
+        assert_eq!(load_archives(&root).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn sessions_live_next_to_the_exe_and_legacy_data_migrates() {
+        let root = tmp("dataroot");
+        let data = tmp("datadir");
+        let target = tmp("datatarget");
+        // старая форма: сессия внутри папки проекта
+        let old = target.join(".moh").join("sessions");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("s-old.jsonl"), "{\"role\":\"user\",\"content\":\"старое\"}\n").unwrap();
+        std::fs::create_dir_all(target.join("shots")).unwrap();
+        std::fs::write(target.join("shots").join("a.png"), b"png").unwrap();
+
+        let ws = add_workspace(&root, target.clone(), Some("Миг".into()), None).unwrap();
+        let dirs = ensure_project(&data, &ws);
+        assert!(dirs.sessions.is_dir() && dirs.media.is_dir() && dirs.temp.is_dir());
+        assert!(dirs.sessions.join("s-old.jsonl").exists(), "сессии переехали к exe");
+        assert!(dirs.temp.join("a.png").exists(), "скриншоты — в temp проекта");
+        assert!(!target.join(".moh").exists());
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
+
+        let fresh = create_session(&data, &ws, Some("новая"), Some("chat")).unwrap();
+        assert_eq!(fresh.path.parent(), Some(dirs.sessions.as_path()));
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 2);
     }
 
     #[test]
     fn session_meta_reads_title_and_counts() {
         let root = tmp("sess");
+        let data = tmp("sessdata");
         let ws = Workspace {
             id: "ws-1".into(),
             name: "x".into(),
@@ -508,7 +618,7 @@ mod tests {
             icon: default_icon(),
             added_at: Utc::now(),
         };
-        let s = create_session(&ws, None, Some("codex")).unwrap();
+        let s = create_session(&data, &ws, None, Some("codex")).unwrap();
         std::fs::write(
             &s.path,
             "{\"role\":\"user\",\"content\":\"привет мир\"}\n{\"role\":\"assistant\",\"content\":\"ok\"}\n",
@@ -518,8 +628,8 @@ mod tests {
         assert_eq!(m.title, "привет мир");
         assert_eq!(m.messages, 2);
         assert!(m.est_tokens > 0);
-        let listed = list_sessions(&ws).unwrap();
+        let listed = list_sessions(&data, &ws).unwrap();
         assert_eq!(listed.len(), 1);
-        std::fs::remove_dir_all(root.join(SESSIONS_DIR)).ok();
+        std::fs::remove_dir_all(ensure_project(&data, &ws).sessions).ok();
     }
 }

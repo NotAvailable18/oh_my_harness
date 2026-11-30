@@ -76,10 +76,10 @@ pub fn window_list() -> Result<String> {
 }
 
 /// Синхронный захват (xcap не асинхронный): из `tools::execute` зовётся в spawn_blocking.
-pub fn capture(root: &Path, req: &ShotRequest) -> Result<Shot> {
+/// `dir` — куда писать PNG (для GUI это `temp/` папки данных проекта рядом с exe),
+/// `rel_prefix` — префикс относительного пути в ответе инструмента (`temp`, `shots`).
+pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> {
     use xcap::{Monitor, Window};
-
-    let dir = root.join("shots");
 
     let (subject, image) = match req.target.as_str() {
         "" | "screen" => {
@@ -133,7 +133,7 @@ pub fn capture(root: &Path, req: &ShotRequest) -> Result<Shot> {
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) as usize;
 
     Ok(Shot {
-        rel: format!("shots/{file}"),
+        rel: format!("{rel_prefix}/{file}"),
         path,
         width: image.width(),
         height: image.height(),
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn unknown_target_is_rejected() {
-        let err = capture(Path::new("."), &ShotRequest { target: "browser".into(), ..Default::default() })
+        let err = capture(Path::new("."), "temp", &ShotRequest { target: "browser".into(), ..Default::default() })
             .err()
             .unwrap()
             .to_string();

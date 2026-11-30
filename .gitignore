@@ -5,12 +5,11 @@ src-tauri/target/
 session.jsonl
 # PNG-доказательства, которые пишет инструмент screenshot
 shots/
+# данные рядом с exe: сессии/медиа/temp каждого проекта
+.moh/
 *.log
 harness.local.json
 # vendored reference clones (each has its own git repo)
 refs/
 
 src-tauri/gen/
-
-# ������ ���� � ����� � �� � �����������
-.moh/

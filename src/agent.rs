@@ -51,9 +51,9 @@ pub async fn run_turn(
         sink(StreamEvent::Notice(&note));
     }
     session.push(json!({ "role": "user", "content": content }))?;
-    // медиа (картинки/аудио) сохраняем рядом с сессией: предпросмотр, воспроизведение,
-    // выгрузка. В запрос это не попадает — служебная строка типа `meta`.
-    let saved = crate::attachments::save_media(&cfg.session_path, attachments);
+    // медиа (картинки/аудио) сохраняем в папке данных проекта: предпросмотр,
+    // воспроизведение, выгрузка. В запрос это не попадает — служебная строка типа `meta`.
+    let saved = crate::attachments::save_media(&cfg.media_dir, attachments);
     if !saved.is_empty() {
         session.push(json!({
             "type": "meta",
@@ -145,7 +145,7 @@ pub async fn run_turn(
                     call.name, cfg.profile_id
                 )
             } else {
-                match tools::execute(&cfg.workspace, &call.name, &args).await {
+                match tools::execute_in(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args).await {
                     Ok(v) => v,
                     Err(e) => format!("ERROR: {e:#}"),
                 }

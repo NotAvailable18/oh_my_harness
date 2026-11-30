@@ -55,7 +55,7 @@ async fn shot_mode(args: &[String]) -> Result<()> {
         println!("{}", screenshots::window_list()?);
         return Ok(());
     }
-    let shot = tokio::task::spawn_blocking(move || screenshots::capture(&root, &req)).await??;
+    let shot = tokio::task::spawn_blocking(move || screenshots::capture(&root.join("shots"), "shots", &req)).await??;
     println!(
         "saved {} ({}x{}, {} КБ) — {}",
         shot.rel,

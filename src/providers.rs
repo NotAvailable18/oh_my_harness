@@ -371,8 +371,10 @@ impl GuiSettings {
                 .or_else(|| p.and_then(|x| x.models.first()).map(|m| m.id.clone()))
                 .unwrap_or_else(|| "unknown-model".into()),
             api_key: p.map(|x| x.key()).unwrap_or_else(|| "local".into()),
-            workspace,
-            session_path: session,
+            workspace: workspace.clone(),
+            session_path: session.clone(),
+            media_dir: session.parent().map(Path::to_path_buf).unwrap_or_else(|| workspace.clone()),
+            temp_dir: workspace.join("shots"),
             context_budget_tokens: self.context_budget_tokens,
             max_tokens: model.and_then(|m| m.max_output),
             max_tool_rounds: self.max_tool_rounds,

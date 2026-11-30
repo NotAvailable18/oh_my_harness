@@ -2091,6 +2091,31 @@ input[type="color"] {
   overflow: auto;
 }
 
+/* длинный вывод показываем частями: начало — кнопка — конец */
+.toutput pre.tail {
+  max-height: 6rem;
+  border-top: 1px dashed var(--hair);
+}
+
+.out-more {
+  display: block;
+  width: 100%;
+  margin: 0.35rem 0;
+  padding: 0.3rem 0.6rem;
+  border: 1px dashed var(--hair);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text-3);
+  font: 11px var(--mono);
+  text-align: center;
+  cursor: pointer;
+}
+
+.out-more:hover {
+  color: var(--accent-2);
+  border-color: rgba(139, 92, 246, 0.55);
+}
+
 .pf-row {
   display: grid;
   grid-template-columns: 1.4rem 1fr auto;

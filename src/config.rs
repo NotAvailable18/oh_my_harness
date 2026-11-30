@@ -10,6 +10,10 @@ pub struct Config {
     pub api_key: String,
     pub workspace: PathBuf,
     pub session_path: PathBuf,
+    /// Каталог, внутри которого лежит `media/` с вложениями этого чата.
+    pub media_dir: PathBuf,
+    /// Куда инструменты пишут временные файлы проекта (скриншоты и т. п.).
+    pub temp_dir: PathBuf,
     pub context_budget_tokens: usize,
     /// лимит генерации конкретной модели (из настроек провайдера)
     pub max_tokens: Option<usize>,
@@ -107,9 +111,14 @@ impl Config {
             workspace.join(session)
         };
 
+        let media_dir = session_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| workspace.clone());
+        let temp_dir = workspace.join("shots");
+
         Ok(Self {
-            name: file_cfg.name.clone().unwrap_or_else(|| "Moh".into()),
-            base_url: file_cfg
+            name: file_cfg.name.clone().unwrap_or_else(|| "Moh".into()),            base_url: file_cfg
                 .base_url
                 .clone()
                 .unwrap_or_else(|| "https://api.deepseek.com/v1".into()),
@@ -117,6 +126,8 @@ impl Config {
             api_key,
             workspace,
             session_path,
+            media_dir,
+            temp_dir,
             context_budget_tokens: file_cfg.context_budget_tokens.unwrap_or(8000),
             max_tokens: file_cfg.max_tokens,
             max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(12),

@@ -147,10 +147,10 @@ pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     picked.into_iter().map(requestable).collect()
 }
 
-/// Таймлайн GUI из сохранённых сообщений: `user` (+вложения из `media/`),
+/// Таймлайн GUI из сохранённых сообщений: `user` (+вложения из `<data_dir>/media/`),
 /// `reasoning`, `answer`, `tool` с выводом. Мета-строки не выдаются, а `media`
 /// присоединяется к предыдущему сообщению пользователя.
-pub fn timeline_blocks(messages: &[Value], session_dir: &std::path::Path) -> Vec<Value> {
+pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Value> {
     use base64::Engine;
     let mut out: Vec<Value> = Vec::new();
     let mut tool_pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -167,7 +167,7 @@ pub fn timeline_blocks(messages: &[Value], session_dir: &std::path::Path) -> Vec
                 .filter_map(|it| {
                     let rel = it.get("path").and_then(Value::as_str)?;
                     let name = it.get("name").and_then(Value::as_str).unwrap_or(rel);
-                    let file = session_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    let file = data_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
                     let bytes = std::fs::read(&file).ok()?;
                     let ext = file
                         .extension()

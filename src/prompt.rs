@@ -74,6 +74,8 @@ mod tests {
             api_key: "k".into(),
             workspace: std::env::current_dir().unwrap(),
             session_path: PathBuf::from("s.jsonl"),
+            media_dir: std::env::current_dir().unwrap(),
+            temp_dir: std::env::current_dir().unwrap().join("shots"),
             context_budget_tokens: 8000,
             max_tokens: None,
             max_tool_rounds: 12,

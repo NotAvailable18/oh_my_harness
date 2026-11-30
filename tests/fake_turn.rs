@@ -27,6 +27,8 @@ async fn fake_turn_streams_everything() {
         api_key: "local".into(),
         workspace: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         session_path: dir.join("s.jsonl"),
+        media_dir: dir.clone(),
+        temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
         max_tokens: None,
         max_tool_rounds: 4,

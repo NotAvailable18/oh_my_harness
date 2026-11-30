@@ -65,9 +65,9 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect((await b.listArchives()).length).toBe(0);
   });
 
-  it("readImage отдаёт data: URL для shots/* и null для всего остального", async () => {
-    const url = await b.readImage("ws-demo1", "shots/20261130-183031_monitor.png");
-    expect(url).toMatch(/^data:image\/png;base64,/);
+  it("readImage отдаёт data: URL для temp/ и shots/, null для исходников", async () => {
+    expect(await b.readImage("ws-demo1", "temp/20261130-183031_monitor.png")).toMatch(/^data:image\/png;base64,/);
+    expect(await b.readImage("ws-demo1", "shots/20261130-183031_monitor.png")).toMatch(/^data:image\/png;base64,/);
     expect(await b.readImage("ws-demo1", "src/tools.rs")).toBeNull();
   });
 
