@@ -78,6 +78,14 @@ export default function App() {
   /** ширины колонок, тянутся мышью и запоминаются в localStorage */
   const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", SID.dflt, SID.min, SID.max));
   const [inspW, setInspW] = useState(() => savedWidth("moh.inspector", INSP.dflt, INSP.min, INSP.max));
+  /** ширина окна: правая панель подгоняется под неё, чтобы чат не сдавливался */
+  const [viewportW, setViewportW] = useState(() => window.innerWidth);
+
+  useEffect(() => {
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   /** проекты в архиве (сессии переехали в <root>/archive/…) */
   const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
@@ -432,10 +440,15 @@ export default function App() {
     await backend.saveSettings(next);
   }
 
+  /** правая панель подгоняется под окно: не больше 30% ширины и не больше места,
+      оставшегося чату (минимум 460 px ленты) — иначе в не maximized окне она съедает чат */
+  const inspRoom = Math.max(INSP.min, Math.min(Math.round(viewportW * 0.3), viewportW - sidebarW - 460));
+  const inspShown = Math.min(inspW, inspRoom);
+
   return (
     <div
       className={panelOpen ? "app panel" : "app"}
-      style={{ "--sidebar": `${sidebarW}px`, "--inspector": `${inspW}px` } as CSSProperties}
+      style={{ "--sidebar": `${sidebarW}px`, "--inspector": `${inspShown}px` } as CSSProperties}
     >
       <Sidebar
         workspaces={workspaces}
@@ -457,7 +470,7 @@ export default function App() {
       />
       <div
         className="rz"
-        title="потяни — ширина сайдбара"
+        title="тяни: сайдбар шире — чат уже, и наоборот"
         onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
       <Chat
@@ -494,8 +507,10 @@ export default function App() {
       />
       <div
         className={panelOpen ? "rz" : "rz off"}
-        title="потяни — ширина правой панели"
-        onPointerDown={(e) => resizeColumn(e, inspW, INSP.min, INSP.max, -1, setInspW, "moh.inspector")}
+        title="тяни: панель шире — чат уже (под окно автоматически)"
+        onPointerDown={(e) =>
+          resizeColumn(e, inspShown, INSP.min, Math.min(INSP.max, inspRoom), -1, setInspW, "moh.inspector")
+        }
       />
       <Inspector
         stats={stats}

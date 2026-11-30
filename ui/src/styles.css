@@ -532,7 +532,10 @@ select:focus {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem 0.7rem;
+  /* фиксированная высота: кнопки шапки не растут от переноса текста и разных внутренних отступов */
+  height: 1.9rem;
+  line-height: 1.1;
+  padding: 0 0.7rem;
   border-radius: 999px;
   border: 1px solid var(--hair);
   background: var(--panel-2);
@@ -540,6 +543,7 @@ select:focus {
   font-size: 0.85rem;
   cursor: pointer;
   font-family: inherit;
+  white-space: nowrap;
 }
 
 .pill:hover {
