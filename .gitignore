@@ -10,6 +10,9 @@ shots/
 *.log
 # артефакты проверки иконки (маленькие превью)
 assets/icon-check-*.png
+# разбор присланных скриншотов
+assets/shot*
+assets/glyph-preview.png
 harness.local.json
 # vendored reference clones (each has its own git repo)
 refs/

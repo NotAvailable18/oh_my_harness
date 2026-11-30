@@ -73,8 +73,8 @@
       "kind": "custom"
     }
   ],
-  "active_provider": "local_mobile",
-  "selected_model": "Gemma-4-E4B-it",
+  "active_provider": "local",
+  "selected_model": "qwen3.8-flash-next-gyro-gyro-m",
   "context_budget_tokens": 16000,
   "max_tool_rounds": 12,
   "show_reasoning": true,

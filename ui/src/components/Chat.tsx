@@ -230,7 +230,7 @@ export default function Chat(p: Props) {
 
   return (
     <section className="main">
-      <header className="head" data-tauri-drag-region>
+      <header className="head">
         <h1>{p.sessionTitle ?? "Новый чат"}</h1>
         <div className="right">
           <div className="pickwrap">
@@ -320,6 +320,7 @@ export default function Chat(p: Props) {
               </button>
             ))}
           </div>
+          {p.error && <div className="warn-note">⚠ {p.error}</div>}
         </div>
       ) : (
         <>

@@ -65,15 +65,12 @@ fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
         .ok_or_else(|| "no window named `main`".to_string())
 }
 
-/// Кнопки-«светофор» в шапке UI: свернуть / развернуть / убрать в трей.
+/// свернуть / развернуть (нативные кнопки в заголовке); команды оставлены для UI и тестов
 #[tauri::command]
 fn win_minimize(app: tauri::AppHandle) -> Result<(), String> {
     main_window(&app)?.minimize().map_err(err)
 }
 
-/// «Развернуть на весь экран» — нативный maximize (с виндовской анимацией), но после смены
-/// состояния переставляем decorations: у decorated:false окна Windows в maximize остаются
-/// невидимые, но кликабельные кнопки заголовка, которые ловят клики в правом верхнем углу.
 #[tauri::command]
 fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
     let w = main_window(&app)?;
@@ -82,8 +79,7 @@ fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
     } else {
         w.maximize()
     }
-    .map_err(err)?;
-    w.set_decorations(false).map_err(err)
+    .map_err(err)
 }
 
 /// Нативный пикер папок Windows через tauri-plugin-dialog.

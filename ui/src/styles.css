@@ -19,7 +19,7 @@
   --warn: #e0b352;
 
   /* колонки: доля вьюпорта с разумными границами */
-  --sidebar: clamp(13rem, 15vw, 20rem);
+  --sidebar: clamp(15rem, 18vw, 22rem);
   --inspector: clamp(19rem, 24vw, 30rem);
   --pad: clamp(1rem, 2.2vw, 2.25rem);
 
@@ -193,42 +193,28 @@ html.tauri .insp {
   backdrop-filter: none; /* blur уже даёт окно, второй блюр по Desktop Duplication лишний */
 }
 
-/* traffic lights — рабочие кнопки окна */
-.lights button {
-  width: 0.72rem;
-  height: 0.72rem;
-  border-radius: 50%;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  color: transparent;
-  font: 600 0.55rem/1 var(--ui);
-}
-
-.lights button:hover {
-  color: rgba(0, 0, 0, 0.65);
-}
-
-.lights button.r::before {
-  content: "✕";
-}
-
-.lights button.y::before {
-  content: "−";
-}
-
-.lights button.g::before {
-  content: "＋";
-}
-
 .app {
   display: grid;
-  /* третья колонка auto: её ширина = ширина панели, так что сворачивание анимируется */
-  grid-template-columns: var(--sidebar) minmax(0, 1fr) auto;
+  /* колонки: сайдбар · ручка · чат · ручка правой панели · панель (auto = её ширина) */
+  grid-template-columns: var(--sidebar) 0.35rem minmax(0, 1fr) 0.35rem auto;
   width: 100vw;
   height: 100vh;
+}
+
+/* ручка изменения ширины колонки */
+.rz {
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.rz:hover,
+.rz:active {
+  background: rgba(139, 92, 246, 0.4);
+}
+
+.rz.off {
+  pointer-events: none;
 }
 
 /* ─── сайдбар ─────────────────────────────────────────────── */
@@ -247,30 +233,6 @@ html.tauri .insp {
   align-items: center;
   gap: 0.5rem;
   padding: 0.85rem var(--pad) 0.6rem;
-}
-
-.lights {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.lights i {
-  width: 0.7rem;
-  height: 0.7rem;
-  border-radius: 50%;
-  display: block;
-}
-
-.lights .r {
-  background: #ff5f57;
-}
-
-.lights .y {
-  background: #febc2e;
-}
-
-.lights .g {
-  background: #28c840;
 }
 
 .brand .mark {
@@ -1957,6 +1919,11 @@ input[type="color"] {
 @media (max-width: 72rem) {
   .app {
     grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  }
+
+  /* на узких окнах колонки фиксированные: ручки не нужны */
+  .rz {
+    display: none;
   }
 
   /* панель становится наложенной колонкой, кнопка «панель» её включает */

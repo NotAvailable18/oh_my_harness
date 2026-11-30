@@ -21,7 +21,10 @@ export function applyUiPrefs(ui: UiPrefs | null | undefined): void {
   const panel = clamp(Number.isFinite(prefs.panel) ? prefs.panel : DEFAULT_UI.panel, 0, 1);
   const css = document.documentElement.style;
   css.setProperty("--bg", `rgb(${r}, ${g}, ${b})`);
-  css.setProperty("--window-veil", `rgba(${r}, ${g}, ${b}, ${veil.toFixed(3)})`);
+  // окно теперь нативное и непрозрачное: «вуаль» превращается в плотность фона —
+  // смешиваем bg с чёрным вместо альфа-прозрачности, которую даёт только acrylic
+  const k = clamp(1 - veil * 0.6, 0, 1);
+  css.setProperty("--window-veil", `rgb(${Math.round(r * k)}, ${Math.round(g * k)}, ${Math.round(b * k)})`);
   css.setProperty("--panel", `rgba(0, 0, 0, ${panel.toFixed(3)})`);
   css.setProperty("--panel-2", `rgba(0, 0, 0, ${clamp(panel + 0.08, 0, 1).toFixed(3)})`);
   css.setProperty("--panel-3", `rgba(0, 0, 0, ${clamp(panel + 0.18, 0, 1).toFixed(3)})`);

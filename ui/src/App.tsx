@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
 import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
@@ -14,11 +14,42 @@ let nextId = 1;
 const nid = () => nextId++;
 const demoWanted = new URLSearchParams(window.location.search).get("demo") === "1";
 
-const NOOP_WIN = {
-  minimize: async () => {},
-  toggleMaximize: async () => {},
-  hideToTray: async () => {},
-};
+/** ширина колонки из localStorage (иначе дефолт, в пределах min/max) */
+function savedWidth(key: string, dflt: number, min: number, max: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key));
+    return Number.isFinite(raw) && raw >= min && raw <= max ? raw : dflt;
+  } catch {
+    return dflt;
+  }
+}
+
+/** тянуть колонку: dir=1 для левой (растёт вправо), dir=-1 для правой */
+function resizeColumn(
+  e: ReactPointerEvent,
+  current: number,
+  min: number,
+  max: number,
+  dir: 1 | -1,
+  apply: (px: number) => void,
+  key: string,
+) {
+  e.preventDefault();
+  const startX = e.clientX;
+  const next = (x: number) => Math.round(Math.min(max, Math.max(min, current + dir * (x - startX))));
+  const move = (ev: PointerEvent) => apply(next(ev.clientX));
+  const up = (ev: PointerEvent) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    try {
+      localStorage.setItem(key, String(next(ev.clientX)));
+    } catch {
+      /* приватный режим / тест-среда: просто не запоминаем */
+    }
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
 
 export default function App() {
   const [backend, setBackend] = useState<Backend | null>(null);
@@ -38,6 +69,9 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showProject, setShowProject] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  /** ширины колонок, тянутся мышью и запоминаются в localStorage */
+  const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", 268, 220, 460));
+  const [inspW, setInspW] = useState(() => savedWidth("moh.inspector", 320, 240, 560));
   const [error, setError] = useState<string | null>(null);
   /** проекты в архиве (сессии переехали в <root>/archive/…) */
   const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
@@ -113,20 +147,32 @@ export default function App() {
   async function selectWorkspace(id: string) {
     setWsId(id);
     setSessionId(null);
+    loadedRef.current = null;
     setBlocks([]);
     setStats(null);
     setMetrics(null);
+    setError(null);
     if (!backend) return;
-    const list = await backend.listSessions(id);
-    setSessions(list);
-    if (list[0]) setSessionId(list[0].id);
+    // список сессий показываем, но саму сессию НЕ открываем: чат пустой до выбора
+    setSessions(await backend.listSessions(id));
   }
 
+  /** клик по сессии = загрузка истории, даже если она уже «выбрана» */
   async function selectSession(id: string) {
+    if (!backend || !wsId) return;
+    if (running && runSidRef.current === id) return; // активный ход не перезаписываем
+    loadedRef.current = id;
     setSessionId(id);
     setBlocks([]);
     setStats(null);
     setMetrics(null);
+    setError(null);
+    try {
+      const raw = await backend.loadSession(wsId, id);
+      setBlocks(raw.map((b) => ({ ...b, id: nid() })));
+    } catch (e) {
+      setError(`сессия не загрузилась: ${String(e)}`);
+    }
   }
 
   // выбор сессии = загрузка её истории с диска (иначе чат выглядит пустым)
@@ -380,7 +426,10 @@ export default function App() {
   }
 
   return (
-    <div className={panelOpen ? "app panel" : "app"}>
+    <div
+      className={panelOpen ? "app panel" : "app"}
+      style={{ "--sidebar": `${sidebarW}px`, "--inspector": `${inspW}px` } as CSSProperties}
+    >
       <Sidebar
         workspaces={workspaces}
         activeId={wsId}
@@ -398,7 +447,11 @@ export default function App() {
         onOpenSettings={() => setShowSettings(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
-        win={backend?.win ?? NOOP_WIN}
+      />
+      <div
+        className="rz"
+        title="потяни — ширина сайдбара"
+        onPointerDown={(e) => resizeColumn(e, sidebarW, 220, 460, 1, setSidebarW, "moh.sidebar")}
       />
       <Chat
         blocks={blocks}
@@ -431,6 +484,11 @@ export default function App() {
         onPickModel={(providerId, modelId) =>
           void patchSettings((s) => ({ ...s, active_provider: providerId, selected_model: modelId }))
         }
+      />
+      <div
+        className={panelOpen ? "rz" : "rz off"}
+        title="потяни — ширина правой панели"
+        onPointerDown={(e) => resizeColumn(e, inspW, 240, 560, -1, setInspW, "moh.inspector")}
       />
       <Inspector
         stats={stats}
