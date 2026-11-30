@@ -69,12 +69,23 @@ describe("Providers", () => {
     expect(screen.queryAllByText(/уже есть/).length).toBe(0);
   }, 15000);
 
-  it("«Применить» в каталоге моделей возвращает к списку провайдеров", async () => {
+  it("«Изменить» раскрывает форму под карточкой, «Сохранить» сворачивает", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getAllByText("Изменить").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText("Изменить")[0]);
+    await waitFor(() => expect(screen.getAllByText("Сохранить провайдера").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Сохранить провайдера"));
+    await waitFor(() => expect(screen.queryAllByText("Сохранить провайдера").length).toBe(0));
+  }, 15000);
+
+  it("каталог моделей раскрывается под карточкой и сворачивается по «Применить»", async () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getAllByText("＋ Добавить провайдера").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("Модели")[0]);
     await waitFor(() => expect(screen.getAllByText(/Модели ·/).length).toBeGreaterThan(0));
+    // список провайдеров остаётся на месте — это один экран, а не отдельная панель
+    expect(screen.getAllByText("＋ Добавить провайдера").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("Применить"));
-    await waitFor(() => expect(screen.getAllByText("＋ Добавить провайдера").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryAllByText(/Модели ·/).length).toBe(0));
   }, 15000);
 });
