@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
 import { shortTime } from "../lib/format";
 
 /** путь переносится по разделителям, а не посреди имени */
@@ -21,7 +21,10 @@ interface Props {
   model: string;
   onSelect: (id: string) => void;
   onAdd: () => void;
-  onRemove: (id: string) => void;
+  /** ⋯ на карточке проекта: открыть наше окно подтверждения архивации */
+  onArchive: (id: string) => void;
+  archives: ArchivedWorkspace[];
+  onRestoreArchive: (id: string) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onBackToProjects: () => void;
@@ -74,10 +77,10 @@ export default function Sidebar(p: Props) {
               </span>
               <button
                 className="chev"
-                title="Убрать проект"
+                title="Архивировать проект"
                 onClick={(e) => {
                   e.stopPropagation();
-                  p.onRemove(w.id);
+                  p.onArchive(w.id);
                 }}
               >
                 ⋯
@@ -90,6 +93,21 @@ export default function Sidebar(p: Props) {
             <span className="ico">＋</span>
             <span>Добавить проект</span>
           </button>
+        )}
+
+        {!activeWs && p.archives.length > 0 && (
+          <>
+            <div className="side-label">Архив</div>
+            {p.archives.map((a) => (
+              <div key={a.id} className="arch-row" title={`${a.path}\n${a.archive_dir}`}>
+                <span className="glyph">🗄</span>
+                <span className="t">
+                  {a.name} · {a.sessions} сесс.
+                </span>
+                <button onClick={() => p.onRestoreArchive(a.id)}>Вернуть</button>
+              </div>
+            ))}
+          </>
         )}
 
         {activeWs && p.sessions.length === 0 && <div className="empty">в проекте пока нет сессий</div>}

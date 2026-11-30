@@ -20,6 +20,22 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect(sessions[0].title).toBeTruthy();
   });
 
+  it("loadSession отдаёт таймлайн с завершённым инструментом", async () => {
+    const raw = await b.loadSession("ws-demo1", "s-1001");
+    expect(raw.length).toBeGreaterThanOrEqual(3);
+    expect(raw[0].kind).toBe("user");
+    const tool = raw.find((x) => x.kind === "tool");
+    expect(tool?.meta?.done).toBe(true);
+    expect(typeof tool?.meta?.output).toBe("string");
+  });
+
+  it("нативный микрофон (mock) отдаёт WAV в base64", async () => {
+    await b.micStart();
+    const rec = await b.micStop();
+    expect(rec.wav_b64.startsWith("UklGR")).toBe(true); // «RIFF» в base64
+    expect(rec.sample_rate).toBeGreaterThan(0);
+  });
+
   it("creates a session at the top of the list", async () => {
     const created = await b.createSession("ws-demo1", "тестовая");
     const list = await b.listSessions("ws-demo1");
@@ -33,6 +49,20 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     expect(models.some((m) => m.images === true)).toBe(true);
     const s = await b.getSettings();
     expect(s.providers.find((p) => p.id === "local")?.selected_model).toBe(models[0].id);
+  });
+
+  it("архив не теряет проект: вернуть = снова в списке с сессиями", async () => {
+    const ws = await b.listWorkspaces();
+    const target = ws[0];
+    const before = await b.listSessions(target.id);
+    const rec = await b.archiveWorkspace(target.id);
+    expect(rec.sessions).toBe(before.length);
+    expect((await b.listWorkspaces()).some((w) => w.id === target.id)).toBe(false);
+    expect((await b.listArchives()).length).toBe(1);
+    const back = await b.restoreWorkspace(target.id);
+    expect(back.id).toBe(target.id);
+    expect((await b.listSessions(target.id)).length).toBe(before.length);
+    expect((await b.listArchives()).length).toBe(0);
   });
 
   it("runs a full scripted turn: reasoning → tools (ls + pwsh exec) → answer → stats", async () => {

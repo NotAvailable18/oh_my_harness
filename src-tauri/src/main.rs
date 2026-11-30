@@ -7,7 +7,7 @@ use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
 use harness::session::{Session, session_profile};
 use harness::tools;
-use harness::workspaces::{self, SessionMeta, Workspace, SESSIONS_DIR};
+use harness::workspaces::{self, ArchivedWorkspace, SessionMeta, Workspace, SESSIONS_DIR};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -122,10 +122,44 @@ fn remove_workspace(state: State<AppState>, id: String) -> Result<bool, String> 
     workspaces::remove_workspace(&state.root, &id).map_err(err)
 }
 
+/// Проект в архив: сессии и медиа переезжают в `<root>/archive/…`, папка цела.
+#[tauri::command]
+fn archive_workspace(state: State<AppState>, id: String) -> Result<ArchivedWorkspace, String> {
+    workspaces::archive_workspace(&state.root, &id).map_err(err)
+}
+
+#[tauri::command]
+fn list_archives(state: State<AppState>) -> Result<Vec<ArchivedWorkspace>, String> {
+    workspaces::load_archives(&state.root).map_err(err)
+}
+
+/// Вернуть проект из архива (сессии сливаются обратно, свежие не перезаписываются).
+#[tauri::command]
+fn restore_workspace(state: State<AppState>, id: String) -> Result<Workspace, String> {
+    workspaces::restore_workspace(&state.root, &id).map_err(err)
+}
+
 #[tauri::command]
 fn list_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<SessionMeta>, String> {
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::list_sessions(&ws).map_err(err)
+}
+
+/// Таймлайн сессии для GUI: сообщения, раздумья, вызовы инструментов с выводами
+/// и сохранённое медиа (для предпросмотра картинок и голоса).
+#[tauri::command]
+fn load_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Vec<Value>, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let path = ws
+        .path
+        .join(SESSIONS_DIR)
+        .join(format!("{session_id}.jsonl"));
+    let dir = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| ws.path.clone());
+    let session = Session::load(path).map_err(err)?;
+    Ok(harness::session::timeline_blocks(&session.messages, &dir))
 }
 
 #[tauri::command]
@@ -328,7 +362,11 @@ fn main() {
             list_workspaces,
             add_workspace,
             remove_workspace,
+            archive_workspace,
+            list_archives,
+            restore_workspace,
             list_sessions,
+            load_session,
             create_session,
             get_settings,
             save_settings,

@@ -9,6 +9,16 @@ export interface Workspace {
   added_at: string;
 }
 
+/** проект в архиве: сессии лежат в `<archive_dir>/moh/sessions` */
+export interface ArchivedWorkspace {
+  id: string;
+  name: string;
+  path: string;
+  archive_dir: string;
+  archived_at: string;
+  sessions: number;
+}
+
 export interface SessionMeta {
   id: string;
   path: string;

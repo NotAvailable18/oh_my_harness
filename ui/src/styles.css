@@ -1222,6 +1222,60 @@ select:focus {
   gap: 0.2rem;
 }
 
+/* своё окно подтверждения (браузерный confirm в WebView2 не работает) */
+.modal.confirm {
+  width: min(30rem, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.confirm-body {
+  margin: 0;
+  font: 12.5px/1.5 var(--sans, inherit);
+  color: var(--text-2, #c9c9d1);
+}
+
+.modal.confirm.danger {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.btn.primary.red {
+  background: #ef4444;
+  border-color: #ef4444;
+}
+
+/* список архива в сайдбаре */
+.arch-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hair);
+  background: var(--panel-3);
+  color: var(--text-2, #c9c9d1);
+  font: 11.5px var(--mono);
+}
+
+.arch-row .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arch-row button {
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--accent);
+  border-radius: var(--r-sm);
+  padding: 0.15rem 0.45rem;
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+
 .glyph-preview {
   width: 1.8rem;
   height: 1.8rem;

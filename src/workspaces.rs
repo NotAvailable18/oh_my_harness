@@ -159,6 +159,174 @@ pub fn remove_workspace(root: &Path, id: &str) -> Result<bool> {
     Ok(items.len() < before)
 }
 
+/// Проект в архив: запись убрана из активного списка, а `<ws>/.moh` (сессии и медиа)
+/// переезжает в `<root>/archive/<stamp>_<id>/moh`. Папка пользователя не трогается —
+/// иначе архивирование ломало бы рабочий проект.
+pub fn archive_workspace(root: &Path, id: &str) -> Result<ArchivedWorkspace> {
+    let mut items = load_workspaces(root)?;
+    let ws = items
+        .iter()
+        .find(|w| w.id == id)
+        .ok_or_else(|| anyhow!("workspace not found: {id}"))?
+        .clone();
+
+    let dest = root
+        .join("archive")
+        .join(format!("{}_{}", Utc::now().format("%Y%m%d-%H%M%S"), ws.id));
+    std::fs::create_dir_all(&dest)?;
+    let moh = dest.join("moh");
+    let src = ws.path.join(".moh");
+    if src.is_dir() {
+        move_tree(&src, &moh).with_context(|| format!("archive {}: {}", src.display(), moh.display()))?;
+    } else {
+        std::fs::create_dir_all(&moh)?;
+    }
+
+    items.retain(|w| w.id != id);
+    save_workspaces(root, &items)?;
+
+    let rec = ArchivedWorkspace {
+        id: ws.id.clone(),
+        name: ws.name.clone(),
+        path: ws.path.clone(),
+        archive_dir: dest,
+        archived_at: Utc::now(),
+        sessions: count_sessions(&moh.join("sessions")),
+    };
+    let mut arch = load_archives(root)?;
+    arch.retain(|a| a.id != rec.id);
+    arch.push(rec.clone());
+    save_archives(root, &arch)?;
+    Ok(rec)
+}
+
+/// Вернуть проект из архива: `.moh` сливается обратно (свежие файлы не перезаписываются),
+/// запись снова появляется в списке.
+pub fn restore_workspace(root: &Path, id: &str) -> Result<Workspace> {
+    let mut arch = load_archives(root)?;
+    let rec = arch
+        .iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| anyhow!("в архиве нет проекта: {id}"))?
+        .clone();
+    let src = rec.archive_dir.join("moh");
+    if src.is_dir() {
+        merge_tree(&src, &rec.path.join(".moh")).with_context(|| {
+            format!("restore {} → {}", src.display(), rec.path.display())
+        })?;
+    }
+    let ws = Workspace {
+        id: rec.id.clone(),
+        name: rec.name.clone(),
+        path: rec.path.clone(),
+        icon: default_icon(),
+        added_at: Utc::now(),
+    };
+    let mut items = load_workspaces(root)?;
+    if !items.iter().any(|w| w.id == ws.id) {
+        items.push(ws.clone());
+        save_workspaces(root, &items)?;
+    }
+    arch.retain(|a| a.id != id);
+    save_archives(root, &arch)?;
+    Ok(ws)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchivedWorkspace {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub archive_dir: PathBuf,
+    pub archived_at: DateTime<Utc>,
+    pub sessions: usize,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ArchiveFile {
+    archived: Vec<ArchivedWorkspace>,
+}
+
+pub fn archive_registry_path(root: &Path) -> PathBuf {
+    root.join("gui").join("archive.json")
+}
+
+pub fn load_archives(root: &Path) -> Result<Vec<ArchivedWorkspace>> {
+    let path = archive_registry_path(root);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let file: ArchiveFile = serde_json::from_str(&raw)
+        .with_context(|| format!("parse {}", path.display()))?;
+    Ok(file.archived)
+}
+
+fn save_archives(root: &Path, items: &[ArchivedWorkspace]) -> Result<()> {
+    let path = archive_registry_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&ArchiveFile {
+            archived: items.to_vec(),
+        })?,
+    )?;
+    Ok(())
+}
+
+/// Переименование — быстрый путь; если разделы разные, копируем и удаляем.
+fn move_tree(src: &Path, dst: &Path) -> Result<()> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_tree(src, dst)?;
+    std::fs::remove_dir_all(src).ok();
+    Ok(())
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let e = entry?;
+        let p = e.path();
+        let target = dst.join(e.file_name());
+        if p.is_dir() {
+            copy_tree(&p, &target)?;
+        } else {
+            std::fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Слить дерево: то, что уже есть на месте, не трогаем.
+fn merge_tree(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let e = entry?;
+        let p = e.path();
+        let target = dst.join(e.file_name());
+        if p.is_dir() {
+            merge_tree(&p, &target)?;
+        } else if !target.exists() {
+            std::fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn count_sessions(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 pub fn sessions_dir(ws: &Workspace) -> PathBuf {
     ws.path.join(SESSIONS_DIR)
 }
@@ -300,6 +468,34 @@ mod tests {
         assert_eq!(load_workspaces(&root).unwrap().len(), 1);
         assert!(remove_workspace(&root, &ws.id).unwrap());
         assert!(load_workspaces(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn archive_moves_sessions_and_restore_brings_them_back() {
+        let root = tmp("archiveroot");
+        let target = tmp("archivetarget");
+        std::fs::write(target.join("keep.txt"), "код на месте").unwrap();
+        let sess = target.join(".moh").join("sessions");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::write(sess.join("s-1.jsonl"), "{\"role\":\"user\",\"content\":\"x\"}\n").unwrap();
+        std::fs::create_dir_all(sess.join("media")).unwrap();
+        std::fs::write(sess.join("media").join("voice.wav"), b"RIFF").unwrap();
+
+        let ws = add_workspace(&root, target.clone(), Some("П".into()), None).unwrap();
+        let rec = archive_workspace(&root, &ws.id).unwrap();
+        assert_eq!(rec.sessions, 1);
+        assert!(load_workspaces(&root).unwrap().is_empty(), "проект ушёл из списка");
+        assert!(!sess.exists(), "сессии переехали в архив");
+        assert!(target.join("keep.txt").exists(), "папка пользователя не трогается");
+        assert!(rec.archive_dir.join("moh").join("sessions").join("media").join("voice.wav").exists());
+        assert_eq!(load_archives(&root).unwrap().len(), 1);
+
+        let back = restore_workspace(&root, &ws.id).unwrap();
+        assert_eq!(back.id, ws.id);
+        assert!(sess.join("s-1.jsonl").exists());
+        assert!(sess.join("media").join("voice.wav").exists());
+        assert!(load_archives(&root).unwrap().is_empty());
+        assert_eq!(list_sessions(&back).unwrap().len(), 1);
     }
 
     #[test]

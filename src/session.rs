@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -147,10 +147,167 @@ pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     picked.into_iter().map(requestable).collect()
 }
 
+/// Таймлайн GUI из сохранённых сообщений: `user` (+вложения из `media/`),
+/// `reasoning`, `answer`, `tool` с выводом. Мета-строки не выдаются, а `media`
+/// присоединяется к предыдущему сообщению пользователя.
+pub fn timeline_blocks(messages: &[Value], session_dir: &std::path::Path) -> Vec<Value> {
+    use base64::Engine;
+    let mut out: Vec<Value> = Vec::new();
+    let mut tool_pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut last_user: Option<usize> = None;
+
+    for m in messages {
+        if is_meta(m) {
+            let Some(items) = m.get("media").and_then(Value::as_array) else {
+                continue;
+            };
+            let Some(i) = last_user else { continue };
+            let atts: Vec<Value> = items
+                .iter()
+                .filter_map(|it| {
+                    let rel = it.get("path").and_then(Value::as_str)?;
+                    let name = it.get("name").and_then(Value::as_str).unwrap_or(rel);
+                    let file = session_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    let bytes = std::fs::read(&file).ok()?;
+                    let ext = file
+                        .extension()
+                        .map(|e| e.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    let mime = mime_of_ext(&ext)?;
+                    Some(json!({
+                        "kind": if mime.starts_with("audio") { "audio" } else { "image" },
+                        "name": name,
+                        "mime": mime,
+                        "size": bytes.len(),
+                        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    }))
+                })
+                .collect();
+            if !atts.is_empty() {
+                out[i]["meta"]["attachments"] = Value::Array(atts);
+            }
+            continue;
+        }
+
+        match m.get("role").and_then(Value::as_str) {
+            Some("user") => {
+                last_user = Some(out.len());
+                out.push(json!({ "kind": "user", "text": text_of(&m["content"]) }));
+            }
+            Some("assistant") => {
+                if let Some(r) = m.get("reasoning").and_then(Value::as_str) {
+                    if !r.is_empty() {
+                        out.push(json!({ "kind": "reasoning", "text": r }));
+                    }
+                }
+                let content = text_of(m.get("content").unwrap_or(&Value::Null));
+                if !content.is_empty() {
+                    out.push(json!({ "kind": "answer", "text": content }));
+                }
+                if let Some(calls) = m.get("tool_calls").and_then(Value::as_array) {
+                    for c in calls {
+                        let f = c.get("function");
+                        let id = c.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                        let pos = out.len();
+                        out.push(json!({
+                            "kind": "tool",
+                            "meta": {
+                                "name": f.and_then(|x| x.get("name")).and_then(Value::as_str).unwrap_or("tool"),
+                                "arguments": f.and_then(|x| x.get("arguments")).and_then(Value::as_str).unwrap_or(""),
+                                "done": false,
+                            }
+                        }));
+                        tool_pos.insert(id, pos);
+                    }
+                }
+            }
+            Some("tool") => {
+                let id = m.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+                let content = m.get("content").and_then(Value::as_str).unwrap_or("");
+                if let Some(&i) = tool_pos.get(id) {
+                    out[i]["meta"]["done"] = json!(true);
+                    out[i]["meta"]["ok"] = json!(!content.starts_with("ERROR:"));
+                    out[i]["meta"]["output"] = json!(content);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Текст message.content: строка или склейка text-частей content-parts.
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// MIME по расширению сохранённого медиа (в сессии mime не хранится).
+fn mime_of_ext(ext: &str) -> Option<String> {
+    let audio = ["wav", "mp3", "ogg", "flac", "m4a", "aac", "webm", "opus"];
+    let image = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+    if audio.contains(&ext) {
+        Some(format!("audio/{ext}"))
+    } else if image.contains(&ext) {
+        Some(format!("image/{ext}"))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn timeline_replays_messages_and_saved_media() {
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target/test-tmp/timeline");
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("20260101-000000.000_voice.wav"), b"RIFFdata").unwrap();
+
+        let msgs = vec![
+            json!({"type": "meta", "profile": "chat"}),
+            json!({"role": "user", "content": [
+                {"type": "text", "text": "привет"},
+                {"type": "input_audio", "data": "AAA", "format": "wav"}
+            ]}),
+            json!({"type": "meta", "media": [
+                {"path": "media/20260101-000000.000_voice.wav", "name": "voice-1.wav"}
+            ]}),
+            json!({"role": "assistant", "content": "", "reasoning": "думаю",
+                   "tool_calls": [{"id": "c1", "function": {"name": "exec", "arguments": "{\"command\":\"ls\"}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "файлов: 1"}),
+            json!({"role": "assistant", "content": "готово"}),
+        ];
+        let b = timeline_blocks(&msgs, &dir);
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[0]["kind"], "user");
+        assert_eq!(b[0]["text"], "привет");
+        let atts = b[0]["meta"]["attachments"].as_array().unwrap();
+        assert_eq!(atts.len(), 1);
+        assert_eq!(atts[0]["kind"], "audio");
+        assert_eq!(atts[0]["name"], "voice-1.wav");
+        assert_eq!(atts[0]["mime"], "audio/wav");
+        assert_eq!(b[1]["kind"], "reasoning");
+        assert_eq!(b[2]["kind"], "tool");
+        assert_eq!(b[2]["meta"]["name"], json!("exec"));
+        assert_eq!(b[2]["meta"]["done"], json!(true));
+        assert_eq!(b[2]["meta"]["output"], json!("файлов: 1"));
+        assert_eq!(b[3]["kind"], "answer");
+        assert_eq!(b[3]["text"], "готово");
+    }
 
     #[test]
     fn window_keeps_tool_groups_intact() {

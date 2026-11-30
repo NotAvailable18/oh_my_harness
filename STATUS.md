@@ -38,6 +38,16 @@
 ### Workspaces / sessions / providers / settings
 - `src/workspaces.rs`: реестр `<root>/gui/workspaces.json`, сессии `<ws>/.moh/sessions/*.jsonl`,
   id воркспейса = FNV-1a от пути; `session_meta` (title, msg count, est tokens, mtime).
+- `session::timeline_blocks(messages, session_dir)` — таймлайн GUI из JSONL: `user`
+  (+вложения из `media/` в base64 для предпросмотра), `reasoning`, `answer`, `tool`
+  с выводом по `tool_call_id`. Команда shell `load_session`; UI грузит историю при
+  выборе сессии (эффект в App с `loadedRef`/`runSidRef`, чтобы не перечитывать диск
+  посреди активного хода).
+- Архив проектов (`archive_workspace`/`restore_workspace`, `<root>/gui/archive.json`):
+  `<ws>/.moh` переезжает в `<root>/archive/<время>_<id>/moh` (rename, иначе copy+remove),
+  папка пользователя не трогается; «Вернуть» сливает дерево обратно, не перезаписывая
+  свежие файлы. ⋯ в сайдбаре открывает своё окно подтверждения (`ConfirmModal`) —
+  браузерный `window.confirm` в WebView2 срабатывал мгновенно и проект исчезал без спроса.
 - `src/providers.rs`: `GET {base_url}/models` → `ModelInfo {id, context, images}`;
   vision определяется по `architecture.input_modalities` (и прочим подсказкам),
   если данных нет — `images: null` («неизвестно»), polity доводится вручную
@@ -217,12 +227,13 @@
   акцент фиолетовый, моно для путей).
 
 ## Тесты
-- Rust: 50 unit + 4 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`) — зелёные.
+- Rust: 52 unit + 4 integration (`tests/fake_turn.rs`, `tests/exec_powershell.rs`) — зелёные.
   Integration проверяет: раздумья стримятся, тул отработал, ответ собран, 2 раунда,
   скорость посчитана, `reasoning` вырезан из окна запроса и остался в JSONL;
   `exec` реально запускает PowerShell и возвращает вывод.
-- UI: 23 тестов vitest (format-хелперы, mock-бэкенд с вложениями, пикер моделей,
-  классификация файлов/голоса и права модели, монтирование App) — зелёные.
+- UI: 27 тестов vitest (format-хелперы, mock-бэкенд с вложениями/архивом/микрофоном,
+  пикер моделей, классификация файлов/голоса и права модели, монтирование App с окном
+  архивации) — зелёные.
 - `npm run build` собирает без ошибок.
 
 ## Скриншоты (`UI_Plan/shots/`)

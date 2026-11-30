@@ -1,7 +1,10 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { Attachment, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
 import { silentWav } from "./attachments";
+
+/** блок таймлайна без id: id назначает App */
+export type TimelineBlock = Omit<Block, "id">;
 
 export interface MicRecording {
   wav_b64: string;
@@ -20,9 +23,15 @@ export interface Backend {
   listWorkspaces(): Promise<Workspace[]>;
   addWorkspace(path: string, name?: string, icon?: string): Promise<Workspace>;
   removeWorkspace(id: string): Promise<boolean>;
+  /** проект в архив: сессии переезжают в `<root>/archive/…`, папка цела */
+  archiveWorkspace(id: string): Promise<ArchivedWorkspace>;
+  listArchives(): Promise<ArchivedWorkspace[]>;
+  restoreWorkspace(id: string): Promise<Workspace>;
   /** нативный пикер папок Windows; в mock — null */
   pickFolder(): Promise<string | null>;
   listSessions(workspaceId: string): Promise<SessionMeta[]>;
+  /** таймлайн сохранённой сессии: user/answer/reasoning/tool (+вложения из media/) */
+  loadSession(workspaceId: string, sessionId: string): Promise<TimelineBlock[]>;
   createSession(workspaceId: string, title?: string, profile?: string): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -62,8 +71,13 @@ async function tauriBridge(): Promise<Backend> {
     listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
     addWorkspace: (path, name, icon) => invoke<Workspace>("add_workspace", { path, name, icon }),
     removeWorkspace: (id) => invoke<boolean>("remove_workspace", { id }),
+    archiveWorkspace: (id) => invoke<ArchivedWorkspace>("archive_workspace", { id }),
+    listArchives: () => invoke<ArchivedWorkspace[]>("list_archives"),
+    restoreWorkspace: (id) => invoke<Workspace>("restore_workspace", { id }),
     pickFolder: () => invoke<string | null>("pick_folder"),
     listSessions: (workspaceId) => invoke<SessionMeta[]>("list_sessions", { workspaceId }),
+    loadSession: (workspaceId, sessionId) =>
+      invoke<TimelineBlock[]>("load_session", { workspaceId, sessionId }),
     createSession: (workspaceId, title, profile) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -144,6 +158,9 @@ function fakeProvider(): Provider {
 export function mockBackend(): Backend {
   const listeners = new Set<(e: MohEvent) => void>();
   let micT0 = 0;
+  const archives: ArchivedWorkspace[] = [];
+  /** сессии архивированных проектов: вернуть = поставить их обратно */
+  const archivedSessions: Record<string, SessionMeta[]> = {};
   const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
   let profiles: Profile[] = [
     { id: "codex", name: "Кодер", description: "Полный доступ: читает, пишет, исполняет, снимает экран", prompt: null, tools: [], builtin: true },
@@ -259,6 +276,42 @@ export function mockBackend(): Backend {
       ws.splice(i, 1);
       delete sessions[id];
       return true;
+    },
+    archiveWorkspace: async (id) => {
+      const i = ws.findIndex((w) => w.id === id);
+      if (i < 0) throw new Error(`проект не найден: ${id}`);
+      const w = ws[i];
+      const list = sessions[id] ?? [];
+      archivedSessions[id] = list;
+      ws.splice(i, 1);
+      delete sessions[id];
+      const rec: ArchivedWorkspace = {
+        id: w.id,
+        name: w.name,
+        path: w.path,
+        archive_dir: `archive/mock_${w.id}`,
+        archived_at: new Date().toISOString(),
+        sessions: list.length,
+      };
+      archives.push(rec);
+      return rec;
+    },
+    listArchives: async () => archives.slice(),
+    restoreWorkspace: async (id) => {
+      const i = archives.findIndex((a) => a.id === id);
+      if (i < 0) throw new Error(`в архиве нет проекта: ${id}`);
+      const rec = archives[i];
+      archives.splice(i, 1);
+      const w: Workspace = {
+        id: rec.id,
+        name: rec.name,
+        path: rec.path,
+        icon: "⧉",
+        added_at: new Date().toISOString(),
+      };
+      if (!ws.some((x) => x.id === w.id)) ws.push(w);
+      sessions[w.id] = archivedSessions[w.id] ?? [];
+      return w;
     },
     listSessions: async (workspaceId) => sessions[workspaceId] ?? [],
     createSession: async (workspaceId, title, profile) => {
@@ -399,6 +452,25 @@ export function mockBackend(): Backend {
         },
       });
       emit({ type: "done", error: null });
+    },
+    loadSession: async (_workspaceId, sessionId) => {
+      await sleep(60);
+      return [
+        { kind: "user", text: "покажи структуру проекта" },
+        { kind: "reasoning", text: "смотрю src: там ядро, парсер и сессии…" },
+        {
+          kind: "tool",
+          meta: {
+            name: "list_dir",
+            arguments: '{"path":"src"}',
+            done: true,
+            ok: true,
+            ms: 180,
+            output: "agent.rs\nattachments.rs\nllm.rs\nmic.rs\nsession.rs",
+          },
+        },
+        { kind: "answer", text: `В src/ лежит ядро; сессия ${sessionId} открыта.` },
+      ];
     },
     micStart: async () => {
       micT0 = Date.now();

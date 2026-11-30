@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, TurnStats, Workspace } from "./types";
+import ProjectDialog from "./components/ProjectDialog";
+import ConfirmModal from "./components/ConfirmModal";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
 import Settings from "./components/Settings";
-import ProjectDialog from "./components/ProjectDialog";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -35,9 +36,17 @@ export default function App() {
   const [showProject, setShowProject] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** проекты в архиве (сессии переехали в <root>/archive/…) */
+  const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
+  /** проект, для которого открыто окно подтверждения архивации */
+  const [confirmArchive, setConfirmArchive] = useState<Workspace | null>(null);
 
   // live streaming counters for the inspector
   const live = useRef({ startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" });
+  /** история уже подтянута для этой сессии — чтобы не перечитывать диск на каждый чих */
+  const loadedRef = useRef<string | null>(null);
+  /** сессия, в которой сейчас идёт ход: её историю не перечитываем */
+  const runSidRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +61,7 @@ export default function App() {
       setSettings(st);
       setProfileId((cur) => cur ?? st.profile_id);
       setProfiles(await b.listProfiles());
+      setArchives(await b.listArchives().catch(() => []));
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
       if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
@@ -112,6 +122,28 @@ export default function App() {
     setBlocks([]);
     setStats(null);
   }
+
+  // выбор сессии = загрузка её истории с диска (иначе чат выглядит пустым)
+  useEffect(() => {
+    if (!backend || !wsId || !sessionId) return;
+    if (loadedRef.current === sessionId) return;
+    loadedRef.current = sessionId;
+    if (running && runSidRef.current === sessionId) return; // ход идёт: блоки уже собираются из событий
+    let alive = true;
+    backend
+      .loadSession(wsId, sessionId)
+      .then((raw) => {
+        if (!alive) return;
+        setBlocks(raw.map((b) => ({ ...b, id: nid() })));
+      })
+      .catch((e) => {
+        if (alive) setError(`сессия не загрузилась: ${String(e)}`);
+        if (alive) setBlocks([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [backend, wsId, sessionId, running]);
 
   function applyEvent(e: MohEvent) {
     setError(null);
@@ -184,6 +216,7 @@ export default function App() {
         break;
       case "done": {
         setRunning(false);
+        runSidRef.current = null;
         if (e.error) setError(e.error);
         if (wsId && backend) backend.listSessions(wsId).then(setSessions);
         break;
@@ -195,6 +228,7 @@ export default function App() {
   function stop() {
     if (!running) return;
     setRunning(false);
+    runSidRef.current = null;
     setError("ход остановлен локально — ядро может ещё дописывать ответ в сессию");
   }
 
@@ -233,6 +267,7 @@ export default function App() {
       },
     ]);
     setRunning(true);
+    runSidRef.current = sid;
     setStats(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
     try {
@@ -240,6 +275,7 @@ export default function App() {
     } catch (err) {
       setError(String(err));
       setRunning(false);
+      runSidRef.current = null;
     }
   }
 
@@ -281,14 +317,35 @@ export default function App() {
     await selectWorkspace(ws.id);
   }
 
-  async function removeWs(id: string) {
+  /** проект в архив: сессии переезжают, папка остаётся; окно подтверждения — своё */
+  async function archiveWs(id: string) {
     if (!backend) return;
-    await backend.removeWorkspace(id);
+    try {
+      await backend.archiveWorkspace(id);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
     setWorkspaces(await backend.listWorkspaces());
+    setArchives(await backend.listArchives().catch(() => []));
     if (wsId === id) {
       setWsId(null);
       setSessions([]);
       setSessionId(null);
+      setBlocks([]);
+      loadedRef.current = null;
+    }
+  }
+
+  async function restoreArch(id: string) {
+    if (!backend) return;
+    try {
+      const wsBack = await backend.restoreWorkspace(id);
+      setWorkspaces(await backend.listWorkspaces());
+      setArchives(await backend.listArchives().catch(() => []));
+      await selectWorkspace(wsBack.id);
+    } catch (e) {
+      setError(String(e));
     }
   }
 
@@ -309,9 +366,9 @@ export default function App() {
         model={settings?.selected_model ?? "—"}
         onSelect={selectWorkspace}
         onAdd={() => setShowProject(true)}
-        onRemove={(id) => {
-          if (window.confirm("Убрать проект из списка?")) removeWs(id);
-        }}
+        onArchive={(id) => setConfirmArchive(workspaces.find((w) => w.id === id) ?? null)}
+        archives={archives}
+        onRestoreArchive={restoreArch}
         onSelectSession={selectSession}
         onNewSession={newSession}
         onBackToProjects={backToProjects}
@@ -367,6 +424,21 @@ export default function App() {
       )}
       {showProject && backend && (
         <ProjectDialog backend={backend} onClose={() => setShowProject(false)} onCreated={createdProject} />
+      )}
+
+      {confirmArchive && (
+        <ConfirmModal
+          title="Архивировать проект?"
+          body={`«${confirmArchive.name}» уйдёт из списка, а его сессии и записи голоса переедут в архив (папка проекта останется на месте). Вернуть можно там же, в разделе «Архив».`}
+          confirmLabel="В архив"
+          busyLabel="архивирую…"
+          danger
+          onClose={() => setConfirmArchive(null)}
+          onConfirm={async () => {
+            await archiveWs(confirmArchive.id);
+            setConfirmArchive(null);
+          }}
+        />
       )}
     </div>
   );

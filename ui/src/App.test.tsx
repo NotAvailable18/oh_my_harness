@@ -19,4 +19,16 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/Собрать GUI по UI_Plan/i).length).toBeGreaterThan(0);
   }, 15000);
+
+  it("⋯ на карточке проекта открывает своё окно архивации (не браузерный confirm)", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const chev = screen.getAllByTitle("Архивировать проект")[0];
+    fireEvent.click(chev);
+    await waitFor(() => expect(screen.getAllByText("Архивировать проект?").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("В архив").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Отмена").length).toBeGreaterThan(0);
+  }, 15000);
 });
