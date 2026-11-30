@@ -248,6 +248,32 @@ fn list_tools() -> Vec<String> {
     tools::all_names()
 }
 
+/// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект
+/// сжатия), бюджет и модель. Для нижней панели метрик.
+#[tauri::command]
+fn context_report(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let dirs = project(&state, &ws);
+    let mut settings = providers::load_settings(&state.root);
+    let session_path = session_file(&dirs, &ws, &session_id);
+    let session = Session::load(session_path.clone()).map_err(err)?;
+    if let Some(p) = session_profile(&session.messages) {
+        settings.profile_id = p;
+    }
+    let profiles = profiles::load_profiles(&state.root);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    cfg.media_dir = dirs.root.clone();
+    cfg.temp_dir = dirs.temp.clone();
+    let system = harness::prompt::build_system_prompt(&cfg);
+    let schemas = tools::schemas_for(&cfg.allowed_tools);
+    let summary = harness::session::read_summary(&session.messages);
+    let mut rep = harness::session::breakdown(&system, &schemas, &session.messages, summary.as_ref());
+    rep["budget"] = json!(cfg.context_budget_tokens);
+    rep["model"] = json!(cfg.model);
+    rep["messages_total"] = json!(session.messages.iter().filter(|m| !harness::session::is_meta(m)).count());
+    Ok(rep)
+}
+
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> GuiSettings {
     providers::load_settings(&state.root)
@@ -418,6 +444,7 @@ fn main() {
             save_profile,
             delete_profile,
             list_tools,
+            context_report,
             fetch_models,
             run_turn,
             win_minimize,

@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod attachments;
+pub mod compact;
 pub mod config;
 pub mod fake;
 pub mod llm;

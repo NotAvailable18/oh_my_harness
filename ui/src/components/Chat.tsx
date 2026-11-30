@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, GuiSettings, Profile, SessionMetrics, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, TurnStats, Workspace } from "../types";
 import { fmtBytes, fmtMs, fmtTok, oneLine } from "../lib/format";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import type { MicApi } from "../lib/bridge";
@@ -34,8 +34,12 @@ interface Props {
   mic: MicApi | null;
   /** превью PNG из папки проекта (screenshot-инструмент пишет shots/*.png) */
   readImage: ((rel: string) => Promise<string | null>) | null;
-  /** сводка за сессию для строки метрик под композером */
+  /** сводка за сессию для нижней панели метрик */
   metrics: SessionMetrics | null;
+  /** структура контекста от ядра (для подробного меню панели) */
+  report: ContextReport | null;
+  /** пересчитать структуру контекста (кнопка в меню) */
+  onReport: () => void;
 }
 
 const HINTS = [
@@ -96,21 +100,25 @@ export default function Chat(p: Props) {
     };
   }, []);
 
-  // автоскролл «прилипает» к низу: если пользователь уехал вверх — не тянем обратно
+  // автоскролл «прилипает» к низу: если пользователь уехал вверх — не тянем обратно.
+  // слушатель навешивается через callback-ref: `.tl` существует только когда есть
+  // блоки, а mount-эффект ловил null-ref и никогда не подписывался → стриминг тянул
+  // ленту вниз даже при листании вверх.
   const stick = useRef(true);
   const [away, setAway] = useState(false);
-  useEffect(() => {
+  const onScroll = useRef(() => {
     const el = scroller.current;
     if (!el) return;
-    const onScroll = () => {
-      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-      const near = gap < 120;
-      stick.current = near;
-      setAway((v) => (v === !near ? v : !near));
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    stick.current = near;
+    setAway((v) => (v === !near ? v : !near));
+  });
+  const bindScroller = (el: HTMLDivElement | null) => {
+    if (scroller.current === el) return;
+    if (scroller.current) scroller.current.removeEventListener("scroll", onScroll.current);
+    scroller.current = el;
+    if (el) el.addEventListener("scroll", onScroll.current, { passive: true });
+  };
 
   // новый чат / новый ход — снова внизу
   useEffect(() => {
@@ -324,7 +332,7 @@ export default function Chat(p: Props) {
         </div>
       ) : (
         <>
-          <div className="tl" ref={scroller}>
+          <div className="tl" ref={bindScroller}>
           <div className="tl-inner">
             {p.blocks.map((b) => (
               <BlockView
@@ -457,7 +465,7 @@ export default function Chat(p: Props) {
             }}
           />
         </div>
-        {p.metrics && <MetricsBar m={p.metrics} />}
+        <StatBar m={p.metrics} report={p.report} onReport={p.onReport} />
       </footer>
     </section>
   );
@@ -476,6 +484,21 @@ function BlockView({
 }) {
   if (block.kind === "round") {
     return <div className="round-tag">раунд {(block.meta?.round as number) ?? "?"}</div>;
+  }
+  if (block.kind === "turn") {
+    const mm = block.meta ?? {};
+    const tok = Number(mm.answer_tokens ?? 0);
+    const rate = Number(mm.tok_per_sec ?? 0);
+    return (
+      <div className="turnline" title={`раундов ${Number(mm.rounds ?? 0)}, шагов ${Number(mm.steps ?? 0)}`}>
+        <span>⏱ {fmtMs(Number(mm.total_ms ?? 0))}</span>
+        {rate > 0 && <span>⚡ {rate.toFixed(2)} ток/с</span>}
+        <span>▣ {tok} токенов</span>
+        {Number(mm.context_tokens) > 0 && <span>контекст {fmtTok(Number(mm.context_tokens))}</span>}
+        <span>остановка: {stopText(String(mm.finish ?? ""))}</span>
+        {Boolean(mm.compacted) && <span className="sb-compact">контекст сжат</span>}
+      </div>
+    );
   }
   if (block.kind === "user") {
     const atts = (block.meta?.attachments as Attachment[] | undefined) ?? [];
@@ -587,38 +610,106 @@ function ShotPreview({ readImage, rel }: { readImage: (rel: string) => Promise<s
   );
 }
 
-/** строка метрик под композером — как в DSH */
-function MetricsBar({ m }: { m: SessionMetrics }) {
-  const total = m.promptTokens + m.completionTokens;
+/** нижняя панель метрик (как композер, затемнённая): последний ход, контекст, cache.
+    Клик по строке открывает подробное меню — разбивка контекста как в DSH. */
+function StatBar({
+  m,
+  report,
+  onReport,
+}: {
+  m: SessionMetrics | null;
+  report: ContextReport | null;
+  onReport: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const budget = m?.contextBudget ?? report?.budget ?? 0;
+  const ctx = m?.contextTokens ?? report?.messages ?? 0;
+  const pct = budget > 0 ? Math.min(100, Math.round((ctx / budget) * 100)) : 0;
   const cache =
-    m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
-  const ctx = m.contextBudget > 0 ? Math.min(100, Math.round((m.promptTokens / m.contextBudget) * 100)) : 0;
+    m && m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
+  const t = m?.lastTurn ?? null;
+  const rate = t ? turnRate(t) : 0;
   return (
-    <div className="metabar" title="метрики сессии">
-      <span>
-        <b>{m.turns}</b> ход.
-      </span>
-      <span>
-        <b>{m.steps}</b> шагов
-      </span>
-      {m.tokPerSec > 0 && (
-        <span>
-          <b>{m.tokPerSec.toFixed(1)}</b> tok/s
+    <div className="statbar">
+      <button
+        className="sb-main"
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next) onReport();
+        }}
+        title="метрики сессии — клик для подробностей"
+      >
+        {t ? (
+          <>
+            <span>⏱ <b>{fmtMs(Number(t.total_ms))}</b></span>
+            <span>⚡ <b>{rate.toFixed(1)}</b> tok/s</span>
+            <span>▣ <b>{Number(t.completion_tokens) - Number(t.reasoning_tokens)}</b> ток</span>
+            <span>⤹ <b>{stopText(t.finish ?? "")}</b></span>
+          </>
+        ) : (
+          <span className="sb-idle">ход ещё не делался</span>
+        )}
+        <span className="sb-ctx" title={`${fmtTok(ctx)} из ${fmtTok(budget)}`}>
+          <i style={{ width: `${pct}%` }} />
         </span>
+        <span><b>{pct}%</b> контекст · ~{fmtTok(ctx)} / {fmtTok(budget)}</span>
+        {cache > 0 && <span><b>{cache}%</b> cache hit</span>}
+        {m && <span><b>{m.turns}</b> ход. · <b>{m.steps}</b> шагов</span>}
+        <span className="sb-caret">{open ? "⌃" : "⌄"}</span>
+      </button>
+      {open && (
+        <div className="sb-menu">
+          <div className="sb-sec">Контекст запроса</div>
+          <div className="sb-row"><span>System prompt</span><b>~{fmtTok(report?.system ?? 0)}</b></div>
+          <div className="sb-row"><span>Tool definitions</span><b>~{fmtTok(report?.tools ?? 0)}</b></div>
+          <div className="sb-row"><span>Messages</span><b>~{fmtTok(report?.messages ?? 0)}</b></div>
+          {report?.compacted && (
+            <div className="sb-row"><span>из них конспект</span><b>~{fmtTok(report.summary)} · покрыто {report.covered}</b></div>
+          )}
+          <div className="sb-row">
+            <span>Всего в запросе</span>
+            <b>~{fmtTok((report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0))}</b>
+          </div>
+          <div className="sb-row"><span>Бюджет</span><b>{fmtTok(budget)}</b></div>
+          {report?.model && <div className="sb-row"><span>Модель</span><b>{report.model}</b></div>}
+          <div className="sb-sec">Сессия</div>
+          <div className="sb-row"><span>Ходы · шаги</span><b>{m?.turns ?? 0} · {m?.steps ?? 0}</b></div>
+          <div className="sb-row"><span>Токены (вход · выход)</span><b>{fmtTok(m?.promptTokens ?? 0)} · {fmtTok(m?.completionTokens ?? 0)}</b></div>
+          <div className="sb-row"><span>Cache hit</span><b>{cache}%</b></div>
+          <div className="sb-row"><span>Время модели</span><b>{fmtMs(m?.llmMs ?? 0)}</b></div>
+          <div className="sb-row"><span>Время инструментов</span><b>{fmtMs(m?.toolsMs ?? 0)}</b></div>
+          <div className="sb-row"><span>Первый символ (TTFT)</span><b>{fmtMs(t ? Number(t.ttft_ms) : 0)}</b></div>
+          <button className="sb-refresh" onClick={onReport}>пересчитать контекст</button>
+        </div>
       )}
-      <span>
-        <b>{fmtTok(total)}</b> tok
-      </span>
-      {cache > 0 && (
-        <span>
-          <b>{cache}%</b> cache hit
-        </span>
-      )}
-      <span>
-        <b>{ctx}%</b> контекст
-      </span>
     </div>
   );
+}
+
+/** токены ответа/сек: серверные timings, иначе локальные таймеры */
+function turnRate(t: TurnStats): number {
+  if (t.provider_tok_per_sec > 0) return t.provider_tok_per_sec;
+  const ans = t.completion_tokens - t.reasoning_tokens;
+  return t.answer_ms > 0 ? (ans * 1000) / t.answer_ms : 0;
+}
+
+/** Причина остановки ответа по-русски (то же, что печатает ядро). */
+function stopText(finish: string): string {
+  switch (finish) {
+    case "":
+      return "—";
+    case "stop":
+      return "EOS / stop";
+    case "length":
+      return "упёрся в max tokens";
+    case "tool_calls":
+      return "вызвал инструменты";
+    case "content_filter":
+      return "фильтр содержимого";
+    default:
+      return finish;
+  }
 }
 
 /** Tiny PNG (1×1) для демо-скриншота предпросмотра: `?img=1`. */

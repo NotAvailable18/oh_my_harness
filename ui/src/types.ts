@@ -119,6 +119,44 @@ export interface TurnStats {
   tool_errors: number;
   provider_tok_per_sec: number;
   provider_prompt_tok_per_sec: number;
+  /** finish_reason последнего раунда: stop / length / tool_calls … */
+  finish?: string;
+  /** prompt-токены последнего раунда = сколько контекста реально ушло модели */
+  context_tokens?: number;
+  /** в этом ходе ядро свернуло старую часть разговора в конспект */
+  compacted?: boolean;
+}
+
+/** Что занимает контекст (оценка ядра, ~3 символа на токен). */
+export interface ContextReport {
+  system: number;
+  tools: number;
+  messages: number;
+  history_total: number;
+  summary: number;
+  covered: number;
+  compacted: boolean;
+  budget: number;
+  model: string;
+  messages_total: number;
+}
+
+/** Метрики сессии: всё, что показывает нижняя панель. */
+export interface SessionMetrics {
+  turns: number;
+  steps: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  /** время модели и инструментов за сессию */
+  llmMs: number;
+  toolsMs: number;
+  /** бюджет контекста из настроек */
+  contextBudget: number;
+  /** сколько контекста было в последнем запросе (0, если сервер не сообщил) */
+  contextTokens: number;
+  /** метрики последнего хода — строка под ответом */
+  lastTurn: TurnStats | null;
 }
 
 export type MohEvent =
@@ -132,18 +170,6 @@ export type MohEvent =
   | { type: "turn_end"; stats: TurnStats }
   | { type: "done"; error: string | null };
 
-export interface SessionMetrics {
-  turns: number;
-  steps: number;
-  promptTokens: number;
-  completionTokens: number;
-  cachedTokens: number;
-  /** токены/с последнего хода (0, если сервер не сообщал timings) */
-  tokPerSec: number;
-  /** бюджет контекста из настроек, для процента заполнения */
-  contextBudget: number;
-}
-
 export interface ToolCallView {
   kind: "tool";
   id: number;
@@ -155,7 +181,7 @@ export interface ToolCallView {
 }
 
 export interface Block {
-  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round";
+  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn";
   id: number;
   text?: string;
   meta?: Record<string, unknown>;

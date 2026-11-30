@@ -91,7 +91,7 @@ fn part_cost(part: &Value) -> usize {
 }
 
 /// Стоимость сообщения для бюджета окна.
-fn request_cost(msg: &Value) -> usize {
+pub(crate) fn request_cost(msg: &Value) -> usize {
     let mut cost = match msg.get("content") {
         Some(Value::Array(parts)) => parts.iter().map(part_cost).sum::<usize>(),
         Some(Value::String(s)) => estimate_tokens(s),
@@ -145,6 +145,70 @@ pub fn window_messages(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     }
     picked.reverse();
     picked.into_iter().map(requestable).collect()
+}
+
+/// Конспект старой части разговора: модели отправляется он + свежий хвост,
+/// а на диске остаются все сообщения (GUI видит полный чат).
+#[derive(Debug, Clone)]
+pub struct Summary {
+    pub text: String,
+    /// Сколько первых сообщений (кроме meta-строк) покрыто конспектом.
+    pub covered: usize,
+}
+
+/// Строка конспекта в JSONL сессии.
+pub fn compact_line(text: &str, covered: usize) -> Value {
+    json!({ "type": "compact", "summary": text, "covered": covered })
+}
+
+/// Актуальный конспект сессии (последняя compact-строка).
+pub fn read_summary(messages: &[Value]) -> Option<Summary> {
+    messages.iter().rev().find_map(|m| {
+        if m.get("type").and_then(Value::as_str) != Some("compact") {
+            return None;
+        }
+        let text = m.get("summary").and_then(Value::as_str)?.to_string();
+        let covered = m.get("covered").and_then(Value::as_u64).unwrap_or(0) as usize;
+        Some(Summary { text, covered })
+    })
+}
+
+/// Окно запроса с учётом конспекта: покрытые им сообщения заменяются одной
+/// служебной репликой, остальные подбираются как обычно.
+pub fn context_messages(messages: &[Value], budget_tokens: usize, summary: Option<&Summary>) -> Vec<Value> {
+    let Some(s) = summary else {
+        return window_messages(messages, budget_tokens);
+    };
+    let note = format!(
+        "Конспект предыдущей части разговора ({} сообщений):\n{}",
+        s.covered, s.text
+    );
+    let rest = budget_tokens.saturating_sub(estimate_tokens(&note) + 8);
+    let mut out = vec![json!({ "role": "user", "content": note })];
+    out.extend(window_messages(&messages[s.covered.min(messages.len())..], rest));
+    out
+}
+
+/// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект).
+/// Оценка our-эvaluator'ом (~3 символа на токен), для панели метрик.
+pub fn breakdown(system: &str, tools: &Value, messages: &[Value], summary: Option<&Summary>) -> Value {
+    let history: usize = messages.iter().filter(|m| !is_meta(m)).map(request_cost).sum();
+    let covered = summary.map(|s| s.covered).unwrap_or(0);
+    let tail: usize = messages[covered.min(messages.len())..]
+        .iter()
+        .filter(|m| !is_meta(m))
+        .map(request_cost)
+        .sum();
+    let summary_tok = summary.map(|s| estimate_tokens(&s.text)).unwrap_or(0);
+    json!({
+        "system": estimate_tokens(system),
+        "tools": estimate_tokens(&tools.to_string()),
+        "messages": tail + summary_tok,
+        "history_total": history,
+        "summary": summary_tok,
+        "covered": covered,
+        "compacted": summary.is_some(),
+    })
 }
 
 /// Таймлайн GUI из сохранённых сообщений: `user` (+вложения из `<data_dir>/media/`),
@@ -346,6 +410,32 @@ mod tests {
         let tight = window_messages(&msgs, 300);
         assert_eq!(tight.len(), 1);
         assert!(tight[0]["content"].is_array());
+    }
+
+    #[test]
+    fn compact_summary_replaces_old_messages_in_the_request() {
+        let msgs = vec![
+            json!({"role": "user", "content": "старый вопрос ".repeat(60)}),
+            json!({"role": "assistant", "content": "старый ответ ".repeat(60)}),
+            json!({"role": "user", "content": "новый вопрос"}),
+        ];
+        let s = Summary { text: "обсудили X, сделали Y".to_string(), covered: 2 };
+        let w = context_messages(&msgs, 400, Some(&s));
+        assert_eq!(w.len(), 2);
+        assert!(w[0]["content"].as_str().unwrap().contains("обсудили X"));
+        assert_eq!(w[1]["content"], "новый вопрос");
+        // без конспекта окно работает как раньше: бюджет 200 оставляет только свежий вопрос
+        assert_eq!(context_messages(&msgs, 200, None).len(), 1);
+        // read_summary берёт последнюю compact-строку
+        let with_line = vec![compact_line("первый", 1), compact_line("второй", 2)];
+        let got = read_summary(&with_line).unwrap();
+        assert_eq!(got.text, "второй");
+        assert_eq!(got.covered, 2);
+        let b = breakdown("системный промпт", &json!([{"name": "exec"}]), &msgs, Some(&s));
+        assert!(b["system"].as_u64().unwrap() > 0);
+        assert!(b["tools"].as_u64().unwrap() > 0);
+        assert_eq!(b["covered"], 2);
+        assert_eq!(b["compacted"], true);
     }
 
     #[test]

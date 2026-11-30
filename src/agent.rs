@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::llm::{chat_stream, LlmDelta};
 use crate::metrics::TurnStats;
 use crate::prompt::build_system_prompt;
-use crate::session::{window_messages, Session};
+use crate::session::Session;
 use crate::tools;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -66,9 +66,36 @@ pub async fn run_turn(
     let turn_started = Instant::now();
     let mut stats = TurnStats::default();
 
+    // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
+    let tool_schemas = tools::schemas_for(&cfg.allowed_tools);
+    let existing = crate::session::read_summary(&session.messages);
+    if let Some(sum) =
+        crate::compact::maybe_compact(cfg, &system, &tool_schemas, &session.messages, existing.as_ref()).await
+    {
+        let saved = crate::session::estimate_tokens(
+            &session.messages[..sum.covered.min(session.messages.len())]
+                .iter()
+                .filter(|m| !crate::session::is_meta(m))
+                .map(|m| m.to_string())
+                .collect::<String>()
+                .as_str(),
+        );
+        session.push(crate::session::compact_line(&sum.text, sum.covered))?;
+        stats.compacted = true;
+        sink(StreamEvent::Notice(&format!(
+            "контекст сжат: {} сообщений свернуто в конспект (~{saved} ток. заменено ~{} ток.)",
+            sum.covered,
+            crate::session::estimate_tokens(&sum.text)
+        )));
+    }
+
     for round in 1..=cfg.max_tool_rounds {
         sink(StreamEvent::RoundStart { round });
-        let history = window_messages(&session.messages, cfg.context_budget_tokens);
+        let history = crate::session::context_messages(
+            &session.messages,
+            cfg.context_budget_tokens,
+            crate::session::read_summary(&session.messages).as_ref(),
+        );
 
         // Reasoning closes as soon as the answer starts (or when the stream ends).
         let mut reasoning_open = false;
@@ -102,6 +129,8 @@ pub async fn run_turn(
             ));
         }
         stats.add_round(&res.metrics);
+        stats.finish = res.finish.clone();
+        stats.context_tokens = res.metrics.prompt_tokens;
 
         // `reasoning` is display/replay state: session.rs keeps it on disk and
         // strips it from every request body.

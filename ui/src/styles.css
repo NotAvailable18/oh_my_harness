@@ -854,22 +854,132 @@ select:focus {
   }
 }
 
-/* строка метрик под композером: ходы · шаги · tok/s · токены · cache · контекст */
-.metabar {
+/* нижняя панель метрик: затемнённая, как композер; клик открывает подробное меню */
+.statbar {
+  width: min(100%, 78ch);
+  margin: 0.5rem auto 0;
+  position: relative;
+}
+
+.sb-main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
-  width: min(100%, 78ch);
-  margin: 0.45rem auto 0;
-  padding: 0 0.85rem;
-  font: 10.5px var(--mono);
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: 11px var(--mono);
+  cursor: pointer;
+  text-align: left;
+}
+
+.sb-main:hover {
+  border-color: var(--hair-2);
+}
+
+.sb-main b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sb-idle {
   color: var(--text-3);
 }
 
-.metabar b {
+/* полоса заполнения контекста */
+.sb-ctx {
+  display: inline-block;
+  width: 4.5rem;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.sb-ctx i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.sb-caret {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.sb-menu {
+  margin-top: 0.4rem;
+  padding: 0.5rem 0.75rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-3);
+  font: 11px var(--mono);
   color: var(--text-2);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.sb-sec {
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10px;
+  margin-top: 0.35rem;
+}
+
+.sb-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+}
+
+.sb-row span {
+  color: var(--text-2);
+}
+
+.sb-row b {
+  margin-left: auto;
+  color: var(--text);
   font-weight: 600;
+}
+
+.sb-refresh {
+  justify-self: start;
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: 10.5px var(--mono);
+  cursor: pointer;
+}
+
+.sb-refresh:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* строка метрик под ответом: длительность, скорость, токены, причина остановки */
+.turnline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.15rem 0 0.6rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: 10.5px var(--mono);
+}
+
+.turnline .sb-compact {
+  color: var(--accent);
 }
 
 /* кнопка «к последнему сообщению», когда пользователь уехал вверх */

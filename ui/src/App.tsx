@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
 import { answerRate } from "./lib/format";
 import ProjectDialog from "./components/ProjectDialog";
 import ConfirmModal from "./components/ConfirmModal";
@@ -66,8 +66,10 @@ export default function App() {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
-  /** сводка по сессии для строки метрик под композером */
+  /** сводка по сессии для нижней панели метрик */
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
+  /** структура контекста (системный промпт / тулы / история / конспект) от ядра */
+  const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
@@ -155,7 +157,20 @@ export default function App() {
     setBlocks([]);
     setStats(null);
     setMetrics(null);
+    setCtxReport(null);
     setError(null);
+  }
+
+  /** оценка структуры контекста: ядро считает системный промпт, схемы тулов и историю */
+  function refreshReport(w: string | null, s: string | null) {
+    if (!backend || !w || !s) {
+      setCtxReport(null);
+      return;
+    }
+    backend
+      .contextReport(w, s)
+      .then(setCtxReport)
+      .catch(() => setCtxReport(null));
   }
 
   async function selectWorkspace(id: string) {
@@ -165,6 +180,7 @@ export default function App() {
     setBlocks([]);
     setStats(null);
     setMetrics(null);
+    setCtxReport(null);
     setError(null);
     if (!backend) return;
     // список сессий показываем, но саму сессию НЕ открываем: чат пустой до выбора
@@ -182,6 +198,7 @@ export default function App() {
     setStats(null);
     setMetrics(null);
     setError(null);
+    refreshReport(wsId, id);
     try {
       const raw = await backend.loadSession(wsId, id);
       setBlocks(raw.map((b) => ({ ...b, id: nid() })));
@@ -278,24 +295,61 @@ export default function App() {
       case "notice":
         setBlocks((b) => [...b, { kind: "notice", id: nid(), text: e.text }]);
         break;
-      case "turn_end":
-        setStats(e.stats);
+      case "turn_end": {
+        const s = e.stats;
+        setStats(s);
+        setBlocks((b) => [
+          ...b,
+          {
+            kind: "turn",
+            id: nid(),
+            meta: {
+              total_ms: s.total_ms,
+              ttft_ms: s.ttft_ms,
+              tok_per_sec: s.provider_tok_per_sec > 0 ? s.provider_tok_per_sec : answerRate(s),
+              answer_tokens: s.completion_tokens - s.reasoning_tokens,
+              completion_tokens: s.completion_tokens,
+              prompt_tokens: s.prompt_tokens,
+              cached_tokens: s.cached_tokens ?? 0,
+              context_tokens: s.context_tokens ?? 0,
+              finish: s.finish ?? "",
+              rounds: s.rounds,
+              steps: s.tool_calls,
+              compacted: Boolean(s.compacted),
+            },
+          },
+        ]);
         setMetrics((m) => {
           const budget = settings?.context_budget_tokens ?? 0;
           const base =
-            m ?? { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, tokPerSec: 0, contextBudget: budget };
+            m ?? {
+              turns: 0,
+              steps: 0,
+              promptTokens: 0,
+              completionTokens: 0,
+              cachedTokens: 0,
+              llmMs: 0,
+              toolsMs: 0,
+              contextBudget: budget,
+              contextTokens: 0,
+              lastTurn: null,
+            };
           return {
             turns: base.turns + 1,
-            steps: base.steps + e.stats.tool_calls,
-            promptTokens: base.promptTokens + e.stats.prompt_tokens,
-            completionTokens: base.completionTokens + e.stats.completion_tokens,
-            cachedTokens: base.cachedTokens + (e.stats.cached_tokens ?? 0),
-            // серверная скорость точнее; если сервер её не сообщил — считаем по нашим таймерам
-            tokPerSec: e.stats.provider_tok_per_sec > 0 ? e.stats.provider_tok_per_sec : answerRate(e.stats),
+            steps: base.steps + s.tool_calls,
+            promptTokens: base.promptTokens + s.prompt_tokens,
+            completionTokens: base.completionTokens + s.completion_tokens,
+            cachedTokens: base.cachedTokens + (s.cached_tokens ?? 0),
+            llmMs: base.llmMs + s.reasoning_ms + s.answer_ms,
+            toolsMs: base.toolsMs + s.tools_ms,
             contextBudget: budget,
+            contextTokens: s.context_tokens ?? s.prompt_tokens,
+            lastTurn: s,
           };
         });
+        refreshReport(wsId, sessionId);
         break;
+      }
       case "done": {
         setRunning(false);
         runSidRef.current = null;
@@ -495,6 +549,8 @@ export default function App() {
             : null
         }
         metrics={metrics}
+        report={ctxReport}
+        onReport={() => refreshReport(wsId, sessionId)}
         onOpenSettings={() => setShowSettings(true)}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}

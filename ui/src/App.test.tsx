@@ -86,6 +86,36 @@ describe("App mount", () => {
     );
   }, 30000);
 
+  it("после хода появляется строка метрик ответа и панель с разбивкой контекста", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    await waitFor(() => expect(screen.getAllByText(/токенов/).length).toBeGreaterThan(0), { timeout: 12000 });
+    expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/tok\/s/).length).toBeGreaterThan(0);
+
+    // клик по нижней панели — подробное меню с разбивкой контекста
+    fireEvent.click(screen.getByTitle("метрики сессии — клик для подробностей"));
+    await waitFor(() => expect(screen.getAllByText("Tool definitions").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    expect(screen.getAllByText("System prompt").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Время инструментов").length).toBeGreaterThan(0);
+  }, 30000);
+
   it("панель открывается по кнопке, а после хода под композером появляется строка метрик", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {

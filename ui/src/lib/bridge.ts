@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, Workspace } from "../types";
 import { silentWav } from "./attachments";
 
 /** блок таймлайна без id: id назначает App */
@@ -45,6 +45,8 @@ export interface Backend {
   setSessionProfile(workspaceId: string, sessionId: string, profile: string): Promise<boolean>;
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
+  /** что занимает контекст (системный промпт / схемы тулов / история / конспект) */
+  contextReport(workspaceId: string, sessionId: string): Promise<ContextReport | null>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
   /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
@@ -91,6 +93,8 @@ async function tauriBridge(): Promise<Backend> {
     setSessionProfile: (workspaceId, sessionId, profile) =>
       invoke<boolean>("set_session_profile", { workspaceId, sessionId, profile }),
     listTools: () => invoke<string[]>("list_tools"),
+    contextReport: (workspaceId, sessionId) =>
+      invoke<ContextReport | null>("context_report", { workspaceId, sessionId }),
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text, attachments) =>
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
@@ -356,6 +360,23 @@ export function mockBackend(): Backend {
       return true;
     },
     listTools: async () => TOOLS,
+    contextReport: async (workspaceId, sessionId) => {
+      await sleep(40);
+      const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
+      const history = used * 900 + 1200;
+      return {
+        system: 3700,
+        tools: 12300,
+        messages: history,
+        history_total: history,
+        summary: 0,
+        covered: 0,
+        compacted: false,
+        budget: settings.context_budget_tokens,
+        model: settings.selected_model ?? "scripted-model",
+        messages_total: used,
+      };
+    },
     fetchModels: async (providerId) => {
       await sleep(350);
       const p = settings.providers.find((x) => x.id === providerId) ?? fakeProvider();
@@ -452,6 +473,10 @@ export function mockBackend(): Backend {
           tool_errors: 0,
           provider_tok_per_sec: 32.6,
           provider_prompt_tok_per_sec: 18.3,
+          cached_tokens: 5120,
+          finish: "stop",
+          context_tokens: 5622,
+          compacted: false,
         },
       });
       emit({ type: "done", error: null });

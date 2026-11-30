@@ -36,6 +36,37 @@ pub async fn chat_fake(
     let round = rounds_done(history);
     let started = Instant::now();
 
+    // запрос конспектора (сжатие контекста) — свой скрипт, без tool_calls
+    if system.contains("сжимаешь историю") {
+        let answer = "Контекст сжат в конспект: обсуждали структуру ядра, прочитан README, \
+решение — GUI подключается к тому же ядру через IPC. Дальше отвечают по этому конспекту.";
+        let refs: Vec<&str> = answer.split_inclusive(' ').collect();
+        drip(on_delta, LlmDelta::Content, &refs).await;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let prompt_tokens = (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 40;
+        return ChatResult {
+            text: answer.to_string(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: "stop".to_string(),
+            usage: Usage {
+                prompt_tokens,
+                completion_tokens: answer_tokens(answer),
+                reasoning_tokens: 0,
+                cached_tokens: 0,
+            },
+            metrics: RoundMetrics {
+                provider: Some(ProviderTimings {
+                    prompt_ms: 90.0,
+                    predicted_ms: elapsed_ms,
+                    prompt_per_second: 30.0,
+                    predicted_per_second: 38.0,
+                }),
+                ..Default::default()
+            },
+        };
+    }
+
     let mut text = String::new();
     let reasoning;
     let mut calls = Vec::new();

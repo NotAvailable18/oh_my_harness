@@ -69,6 +69,12 @@ pub struct TurnStats {
     pub provider_tok_per_sec: f64,
     /// Prompt processing speed the server reported (cache/warm-up insight).
     pub provider_prompt_tok_per_sec: f64,
+    /// `finish_reason` последнего раунда: stop / length / tool_calls / …
+    pub finish: String,
+    /// Prompt-токены последнего раунда = сколько контекста реально ушло модели.
+    pub context_tokens: usize,
+    /// В этом ходе контекст был сжат в конспект.
+    pub compacted: bool,
 }
 
 impl TurnStats {
@@ -124,6 +130,27 @@ impl TurnStats {
 
     pub fn answer_tok_per_sec(&self) -> f64 {
         Self::rate(self.answer_tokens(), self.answer_ms)
+    }
+
+    /// Ответы/сек для UI: серверные timings, иначе локальные таймеры.
+    pub fn tok_per_sec(&self) -> f64 {
+        if self.provider_tok_per_sec > 0.0 {
+            self.provider_tok_per_sec
+        } else {
+            self.answer_tok_per_sec()
+        }
+    }
+
+    /// Причина остановки ответа человеческим языком (для строки метрик хода).
+    pub fn stop_reason(&self) -> &str {
+        match self.finish.as_str() {
+            "" => "—",
+            "stop" => "EOS / stop",
+            "length" => "упёрся в max tokens",
+            "tool_calls" => "вызвал инструменты",
+            "content_filter" => "фильтр содержимого",
+            other => other,
+        }
     }
 
     /// Share of the turn's wall time per phase, for bar widgets (0..1).
@@ -195,6 +222,28 @@ mod tests {
         assert_eq!(s.cached_tokens, 1400);
         assert!((s.cache_hit() - 0.9333).abs() < 0.001);
         assert_eq!(TurnStats::default().cache_hit(), 0.0);
+    }
+
+    #[test]
+    fn stop_reason_and_fallback_rate() {
+        let s = TurnStats {
+            finish: "length".to_string(),
+            provider_tok_per_sec: 0.0,
+            answer_ms: 500,
+            completion_tokens: 60,
+            ..Default::default()
+        };
+        assert_eq!(s.stop_reason(), "упёрся в max tokens");
+        assert_eq!(s.tok_per_sec(), 120.0, "без серверных timings — локальные");
+        let p = TurnStats {
+            finish: "stop".to_string(),
+            provider_tok_per_sec: 33.0,
+            answer_ms: 500,
+            completion_tokens: 60,
+            ..Default::default()
+        };
+        assert_eq!(p.tok_per_sec(), 33.0);
+        assert_eq!(p.stop_reason(), "EOS / stop");
     }
 
     #[test]
