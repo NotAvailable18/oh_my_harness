@@ -346,27 +346,39 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
     if let Some(p) = settings.providers.iter_mut().find(|p| p.id == provider_id) {
         p.models = merged.clone();
         if p.selected_model.as_deref().is_none_or(|m| !merged.iter().any(|x| x.id == m)) {
-            p.selected_model = merged.first().map(|m| m.id.clone());
+            // активная — первая живая; «остановленные» (missing) в конец
+            p.selected_model = merged
+                .iter()
+                .find(|m| !m.missing)
+                .or(merged.first())
+                .map(|m| m.id.clone());
         }
     }
     providers::save_settings(&state.conf, &settings).map_err(err)?;
     Ok(merged)
 }
 
-/// One agent turn; progress arrives as `moh://event`.
-/// `attachments` — файлы/голос, собранные на стороне GUI (base64 для картинок и аудио).
-#[tauri::command]
-async fn run_turn(
+/// Один ход: текст + вложения, прогресс приходит как `moh://event`.
+/// `provider_id`/`model_id` — собрать конфиг с другой моделью, не с активной.
+async fn run_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     workspace_id: String,
     session_id: String,
     text: String,
     attachments: Vec<harness::attachments::Attachment>,
+    provider_id: Option<String>,
+    model_id: Option<String>,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
+    if let Some(p) = provider_id {
+        settings.active_provider = p;
+    }
+    if let Some(m) = model_id {
+        settings.selected_model = Some(m);
+    }
     let session_path = session_file(&dirs, &ws, &session_id);
     let mut session = Session::load(session_path.clone()).map_err(err)?;
     // профиль заморожен в сессии: менять его можно только до начала чата
@@ -418,6 +430,53 @@ async fn run_turn(
     )
     .ok();
     result.map_err(err)
+}
+
+/// Обычный ход из композера: `attachments` — файлы/голос, собранные GUI (base64).
+#[tauri::command]
+async fn run_turn(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    session_id: String,
+    text: String,
+    attachments: Vec<harness::attachments::Attachment>,
+) -> Result<(), String> {
+    run_text(app, state, workspace_id, session_id, text, attachments, None, None).await
+}
+
+/// Что известно о проекте для панели «проект открыт, чат не выбран»: README-фрагмент,
+/// стек, карта файлов, команды запуска, скриншоты и `Project_Docs/`.
+#[tauri::command]
+fn project_info(state: State<AppState>, workspace_id: String) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let dirs = project(&state, &ws);
+    serde_json::to_value(harness::projectinfo::collect(&ws.path, &dirs.temp)).map_err(err)
+}
+
+/// «Собрать информацию о проекте»: обычный ход агента, который изучает проект и
+/// пишет `Project_Docs/`. Прогресс — те же `moh://event`, GUI показывает его в чате.
+/// Модель для сборки выбирается в панели проекта (по умолчанию — активная).
+#[tauri::command]
+async fn build_project_docs(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    session_id: String,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+) -> Result<(), String> {
+    run_text(
+        app,
+        state,
+        workspace_id,
+        session_id,
+        harness::projectinfo::BUILD_PROMPT.to_string(),
+        Vec::new(),
+        provider_id,
+        model_id,
+    )
+    .await
 }
 
 fn main() {
@@ -512,6 +571,8 @@ fn main() {
             context_report,
             session_stats,
             compact_now,
+            project_info,
+            build_project_docs,
             fetch_models,
             run_turn,
             win_minimize,

@@ -61,6 +61,10 @@ pub struct ModelInfo {
     /// означает «как в общей настройке», так что старые settings.json работают.
     #[serde(default)]
     pub reasoning_selected: Option<String>,
+    /// модель осталась из прежнего списка, но сервер в этот раз её не вернул
+    /// (остановлена/удалена) — в чате она видна и помечена
+    #[serde(default)]
+    pub missing: bool,
 }
 
 impl ModelInfo {
@@ -75,6 +79,7 @@ impl ModelInfo {
             reasoning_enabled: true,
             reasoning_levels: default_levels(),
             reasoning_selected: None,
+            missing: false,
         }
     }
 }
@@ -325,6 +330,8 @@ pub async fn fetch_models(p: &Provider) -> Result<Vec<ModelInfo>> {
 }
 
 /// Merge fetched models, keeping the user's own settings (имя, лимиты, раздумья).
+/// Модель, которую сервер в этот раз не вернул (остановили llama → запустили gemma),
+/// НЕ удаляется: она остаётся помеченной `missing`, а remove — только вручную.
 pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<ModelInfo> {
     let mut out = Vec::new();
     for f in fetched {
@@ -340,8 +347,16 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
                 _ => f.reasoning_levels,
             },
             reasoning_selected: kept.and_then(|k| k.reasoning_selected.clone()),
+            missing: false,
             ..f
         });
+    }
+    for e in existing {
+        if !out.iter().any(|m| m.id == e.id) {
+            let mut keep = e.clone();
+            keep.missing = true;
+            out.push(keep);
+        }
     }
     out
 }
@@ -472,6 +487,21 @@ mod tests {
         // повторная загрузка моделей не сбрасывает выбранный уровень
         let merged = merge_models(std::slice::from_ref(&m), vec![ModelInfo::new("m1")]);
         assert_eq!(merged[0].reasoning_selected, Some("minimal".into()));
+    }
+
+    #[test]
+    fn fetch_keeps_models_the_server_no_longer_returns() {
+        let mut g = ModelInfo::new("gemma-x");
+        g.reasoning_selected = Some("low".into());
+        let old = vec![ModelInfo::new("llama-3.3-70b"), g];
+        // сервер вернул только gemma (llama остановили)
+        let merged = merge_models(&old, vec![ModelInfo::new("gemma-x")]);
+        assert_eq!(merged.len(), 2, "остановленная модель не удаляется");
+        assert_eq!(merged[0].id, "gemma-x");
+        assert!(!merged[0].missing);
+        assert_eq!(merged[0].reasoning_selected.as_deref(), Some("low"), "настройки живые");
+        assert_eq!(merged[1].id, "llama-3.3-70b");
+        assert!(merged[1].missing, "её нет в /models — помечаем, а не выбрасываем");
     }
 
     #[test]

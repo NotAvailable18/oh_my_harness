@@ -743,13 +743,14 @@ function StatBar({
       <div className="sb-cells">
         <button className={`sb-cell ${open === "ctx" ? "on" : ""}`} onClick={() => toggle("ctx")} title="занятый контекст — клик для разбивки">
           <span className="sb-l">контекст</span>
-          <span className="sb-bar" title={`${fmtTok(ctx)} из ${fmtTok(budget)} · ${pct}%`}>
+          <span className="sb-bar" title={`${fmtTok(ctx)} из ${fmtTok(budget)}`}>
             <i style={{ width: `${pct}%` }} />
           </span>
+          <span className="sb-v">{pct}%</span>
         </button>
         <button className={`sb-cell ${open === "tok" ? "on" : ""}`} onClick={() => toggle("tok")} title="токены за сессию — клик для разбивки">
           <span className="sb-l">токены</span>
-          <span className="sb-v">{fmtTok(total)}</span>
+          <span className="sb-v">{m?.estimated ? "~" : ""}{fmtTok(total)}</span>
           {cache > 0 && <span className="sb-tag">{cache}% cache</span>}
         </button>
         <button className={`sb-cell ${open === "sess" ? "on" : ""}`} onClick={() => toggle("sess")} title="статистика сессии — клик для подробностей">
@@ -774,7 +775,7 @@ function StatBar({
           <div className="sb-row">
             <span>Занято</span>
             <b>
-              {pct}% · ~{fmtTok(ctx)} из {fmtTok(budget)}
+              ~{fmtTok(ctx)} из {fmtTok(budget)}
             </b>
           </div>
           <div className="sb-bar wide">
@@ -792,7 +793,7 @@ function StatBar({
         <div className="sb-pop">
           <div className="sb-pop-h">
             <b>Токены</b>
-            <span className="k">за всю сессию</span>
+            <span className="k">{m?.estimated ? "оценка по тексту истории" : "за всю сессию"}</span>
           </div>
           <div className="sb-row"><span>Uncached input</span><b>{fmtTok(Math.max(0, (m?.promptTokens ?? 0) - (m?.cachedTokens ?? 0)))}</b></div>
           <div className="sb-row"><span>Cached input</span><b>{fmtTok(m?.cachedTokens ?? 0)}</b></div>
@@ -808,7 +809,7 @@ function StatBar({
         <div className="sb-pop">
           <div className="sb-pop-h">
             <b>Статистика сессии</b>
-            <span className="k">{m?.hasStats ? "из метрик ходов" : "ходов без метрик"}</span>
+            <span className="k">{m?.hasStats ? "из метрик ходов" : "ходы по истории, токены — оценка"}</span>
           </div>
           <div className="sb-row"><span>Ходы</span><b>{m?.turns ?? 0}</b></div>
           <div className="sb-row"><span>Шаги (вызовы инструментов)</span><b>{m?.steps ?? 0}</b></div>

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
 import { answerRate, fmtTok } from "./lib/format";
 import ProjectDialog from "./components/ProjectDialog";
+import ProjectPanel from "./components/ProjectPanel";
 import ConfirmModal from "./components/ConfirmModal";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
@@ -70,6 +71,10 @@ export default function App() {
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   /** структура контекста (системный промпт / тулы / история / конспект) от ядра */
   const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
+  /** панель проекта: инфо о папке, когда сессия ещё не открыта */
+  const [projInfo, setProjInfo] = useState<ProjectInfo | null>(null);
+  const [projLoading, setProjLoading] = useState(false);
+  const [buildingDocs, setBuildingDocs] = useState(false);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
@@ -100,6 +105,10 @@ export default function App() {
   const loadedRef = useRef<string | null>(null);
   /** сессия, в которой сейчас идёт ход: её историю не перечитываем */
   const runSidRef = useRef<string | null>(null);
+  /** подписка на события живёт один рендер — проект и сборку читаем через refs */
+  const wsIdRef = useRef<string | null>(null);
+  wsIdRef.current = wsId;
+  const docsRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +167,7 @@ export default function App() {
     setStats(null);
     setMetrics(null);
     setCtxReport(null);
+    setProjInfo(null);
     setError(null);
   }
 
@@ -173,6 +183,54 @@ export default function App() {
       .catch(() => setCtxReport(null));
   }
 
+  /** что известно о проекте с диска: README, стек, карта, команды, скриншоты, Project_Docs */
+  function refreshProject(w: string | null) {
+    if (!backend || !w) {
+      setProjInfo(null);
+      return;
+    }
+    setProjLoading(true);
+    backend
+      .projectInfo(w)
+      .then(setProjInfo)
+      .catch(() => setProjInfo(null))
+      .finally(() => setProjLoading(false));
+  }
+
+  /** «собрать информацию о проекте»: ход агента под выбранной моделью, прогресс в чате */
+  async function buildDocs(providerId: string | null, modelId: string | null) {
+    if (!backend || !wsId || buildingDocs) return;
+    let sid: string;
+    try {
+      const created = await backend.createSession(wsId, "документация проекта", profileId ?? settings?.profile_id);
+      setSessions(await backend.listSessions(wsId));
+      setSessionId(created.id);
+      sid = created.id;
+    } catch (err) {
+      setError(String(err));
+      return;
+    }
+    loadedRef.current = sid;
+    setBlocks([]);
+    setStats(null);
+    setMetrics(null);
+    setError(null);
+    setRunning(true);
+    setBuildingDocs(true);
+    docsRef.current = true;
+    runSidRef.current = sid;
+    live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
+    try {
+      await backend.buildProjectDocs(wsId, sid, providerId, modelId);
+    } catch (err) {
+      setError(String(err));
+      setRunning(false);
+      setBuildingDocs(false);
+      docsRef.current = false;
+      runSidRef.current = null;
+    }
+  }
+
   async function selectWorkspace(id: string) {
     setWsId(id);
     setSessionId(null);
@@ -185,6 +243,7 @@ export default function App() {
     if (!backend) return;
     // список сессий показываем, но саму сессию НЕ открываем: чат пустой до выбора
     setSessions(await backend.listSessions(id));
+    refreshProject(id);
   }
 
   /** клик по сессии открывает её историю; повторный клик по уже открытой — ничего не делает */
@@ -384,7 +443,13 @@ export default function App() {
         setRunning(false);
         runSidRef.current = null;
         if (e.error) setError(e.error);
-        if (wsId && backend) backend.listSessions(wsId).then(setSessions);
+        const w = wsIdRef.current;
+        if (w && backend) backend.listSessions(w).then(setSessions);
+        if (docsRef.current) {
+          docsRef.current = false;
+          setBuildingDocs(false);
+          refreshProject(w);
+        }
         break;
       }
     }
@@ -607,8 +672,22 @@ export default function App() {
         title="тяни: сайдбар шире — чат уже, и наоборот"
         onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
-      <Chat
-        blocks={blocks}
+      {wsId && !sessionId ? (
+        <ProjectPanel
+          workspace={workspaces.find((w) => w.id === wsId) ?? null}
+          settings={settings}
+          info={projInfo}
+          loading={projLoading}
+          building={buildingDocs}
+          error={error}
+          readImage={backend && wsId ? (rel) => backend.readImage(wsId, rel).catch(() => null) : null}
+          onStartChat={() => void newSession()}
+          onBuild={(pr, m) => void buildDocs(pr, m)}
+          onRefresh={() => refreshProject(wsId)}
+        />
+      ) : (
+        <Chat
+          blocks={blocks}
         running={running}
         settings={settings}
         error={error}
@@ -666,10 +745,11 @@ export default function App() {
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
         onPickProfile={(id) => void pickProfile(id)}
-        onPickModel={(providerId, modelId) =>
-          void patchSettings((s) => ({ ...s, active_provider: providerId, selected_model: modelId }))
-        }
-      />
+          onPickModel={(providerId, modelId) =>
+            void patchSettings((s) => ({ ...s, active_provider: providerId, selected_model: modelId }))
+          }
+        />
+      )}
       <div
         className={panelOpen ? "rz" : "rz off"}
         title="тяни: панель шире — чат уже (под окно автоматически)"

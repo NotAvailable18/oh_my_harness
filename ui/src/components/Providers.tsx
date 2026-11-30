@@ -230,7 +230,7 @@ export default function Providers(p: Props) {
     const expanded = openId === `${form.id}#${i}`;
     const key = `${form.id}#${i}`;
     return (
-      <div key={key} className="mcard">
+      <div key={key} className={`mcard ${m.missing ? "stop" : ""}`}>
         <div className="mcard-head">
           <input
             type="radio"
@@ -252,6 +252,11 @@ export default function Providers(p: Props) {
             placeholder={m.id}
             onChange={(e) => patchModel(i, (x) => ({ ...x, display: e.target.value || null }))}
           />
+          {m.missing && (
+            <em className="mstop" title="сервер в этот раз её не вернул (остановлена/убрана) — в списке она остаётся">
+              нет в /models
+            </em>
+          )}
           <button
             className="x"
             title={expanded ? "свернуть" : "настройки модели"}

@@ -222,12 +222,21 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value 
         .iter()
         .filter(|m| m.get("role").and_then(Value::as_str) == Some("user"))
         .count();
+    // в старых сессиях метрик нет: токены оцениваем по тексту сообщений,
+    // чтобы панель не показывала нули вместо «токенов за сессию»
+    let est_prompt: usize = messages.iter().filter(|m| !is_service(m)).map(request_cost).sum();
+    let est_completion: usize = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+        .map(|m| estimate_tokens(m.get("content").and_then(Value::as_str).unwrap_or("")))
+        .sum();
     let last = stats.last();
+    let estimated = stats.is_empty();
     json!({
         "turns": if stats.is_empty() { user_turns } else { stats.len() },
         "steps": steps,
-        "promptTokens": prompt,
-        "completionTokens": completion,
+        "promptTokens": if estimated { est_prompt } else { prompt },
+        "completionTokens": if estimated { est_completion } else { completion },
         "cachedTokens": cached,
         "llmMs": llm,
         "toolsMs": tools,
@@ -236,6 +245,8 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value 
             .map(|s| num(s, "context_tokens"))
             .unwrap_or_else(|| messages.iter().filter(|m| !is_service(m)).map(request_cost).sum()),
         "hasStats": !stats.is_empty(),
+        // токены посчитаны по тексту, а не по метрикам провайдера
+        "estimated": estimated,
         "lastTurn": last.cloned().unwrap_or(Value::Null),
         "contextBudget": budget,
         "model": model,
@@ -592,6 +603,13 @@ mod tests {
         let s2 = session_summary(&legacy, 8000, "m");
         assert_eq!(s2["turns"], 1);
         assert_eq!(s2["hasStats"], false);
+        assert_eq!(s2["estimated"], true);
+        assert!(
+            s2["promptTokens"].as_u64().unwrap_or(0) > 0,
+            "токены вход оцениваются по истории: {:?}",
+            s2["promptTokens"]
+        );
+        assert!(s2["completionTokens"].as_u64().unwrap_or(0) > 0, "выход оценивается по ответам");
         assert!(
             s2["contextTokens"].as_u64().unwrap_or(0) > 0,
             "без метрик полоса контекста считается по истории: {:?}",

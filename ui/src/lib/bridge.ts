@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, ModelInfo, Profile, Provider, SessionMeta, SessionMetrics, TurnStats, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, TurnStats, Workspace } from "../types";
 import { silentWav } from "./attachments";
 
 /** блок таймлайна без id: id назначает App */
@@ -51,6 +51,10 @@ export interface Backend {
   sessionStats(workspaceId: string, sessionId: string): Promise<SessionMetrics | null>;
   /** ручное сжатие контекста (`/compact`); null — сжимать нечего */
   compactNow(workspaceId: string, sessionId: string): Promise<{ covered: number; count: number; summaryTokens: number } | null>;
+  /** что известно о проекте: README-фрагмент, стек, карта, команды, скриншоты, Project_Docs */
+  projectInfo(workspaceId: string): Promise<ProjectInfo | null>;
+  /** «собрать информацию о проекте»: ход агента пишет Project_Docs/; модель — выбранная в панели */
+  buildProjectDocs(workspaceId: string, sessionId: string, providerId?: string | null, modelId?: string | null): Promise<void>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
   /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
@@ -103,6 +107,9 @@ async function tauriBridge(): Promise<Backend> {
       invoke<SessionMetrics>("session_stats", { workspaceId, sessionId }),
     compactNow: (workspaceId, sessionId) =>
       invoke<{ covered: number; count: number; summaryTokens: number }>("compact_now", { workspaceId, sessionId }),
+    projectInfo: (workspaceId) => invoke<ProjectInfo | null>("project_info", { workspaceId }),
+    buildProjectDocs: (workspaceId, sessionId, providerId, modelId) =>
+      invoke<void>("build_project_docs", { workspaceId, sessionId, providerId: providerId ?? null, modelId: modelId ?? null }),
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text, attachments) =>
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
@@ -197,6 +204,8 @@ export function mockBackend(): Backend {
   const archives: ArchivedWorkspace[] = [];
   /** сессии архивированных проектов: вернуть = поставить их обратно */
   const archivedSessions: Record<string, SessionMeta[]> = {};
+  // «собрать информацию о проекте» в mock: записанная Project_Docs появляется в панели
+  const projectDocs: Record<string, DocFile[]> = {};
   const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
   let profiles: Profile[] = [
     { id: "codex", name: "Кодер", description: "Полный доступ: читает, пишет, исполняет, снимает экран", prompt: null, tools: [], builtin: true },
@@ -432,6 +441,61 @@ export function mockBackend(): Backend {
       const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
       if (used < 6) throw new Error("сжимать нечего: история короткая");
       return { covered: used - 2, count: used - 2, summaryTokens: 120 };
+    },
+    projectInfo: async (workspaceId) => {
+      await sleep(60);
+      const w = ws.find((x) => x.id === workspaceId);
+      return {
+        path: w?.path ?? "D:\\AI\\Documents\\oh_my_harness",
+        readme:
+          "# oh_my_harness\n\nРучной агент на Rust: цикл, раздумья по SSE, JSONL-сессии,\nинструменты (файлы, exec, скриншоты) и Tauri-GUI поверх того же ядра.\n\nЗапуск:\n\n```\nnpm run tauri dev\n```\n",
+        readme_name: "README.md",
+        stack: ["Rust", "TypeScript", "React", "Vite", "Tauri", "Vitest"],
+        tree: [
+          { path: "src/", kind: "dir" },
+          { path: "src/agent.rs", kind: "file" },
+          { path: "src/llm.rs", kind: "file" },
+          { path: "src/session.rs", kind: "file" },
+          { path: "src-tauri/", kind: "dir" },
+          { path: "src-tauri/src/main.rs", kind: "file" },
+          { path: "ui/", kind: "dir" },
+          { path: "ui/src/App.tsx", kind: "file" },
+          { path: "Cargo.toml", kind: "file" },
+          { path: "README.md", kind: "file" },
+        ],
+        run: ["npm run tauri dev", "cargo test", "cd ui && npx vitest run"],
+        screenshots: [],
+        docs: projectDocs[workspaceId] ?? [],
+        has_any: true,
+      };
+    },
+    buildProjectDocs: async (workspaceId, sessionId, providerId, modelId) => {
+      const meta = (sessions[workspaceId] ?? []).find((s) => s.id === sessionId);
+      if (meta) meta.messages += 2;
+      const model = modelId ?? settings.selected_model ?? "scripted-model";
+      emit({ type: "notice", text: `сборка документации проекта · модель: ${providerId ? `${providerId}/` : ""}${model}` });
+      emit({ type: "round", round: 1 });
+      emit({ type: "tool_start", name: "list_dir", arguments: '{"path":"."}' });
+      await sleep(140);
+      emit({ type: "tool_end", name: "list_dir", ok: true, ms: 140, output: "src/\nsrc-tauri/\nui/\nCargo.toml\nREADME.md" });
+      const files = ["01_obzor.md", "02_stek.md", "03_karta.md", "04_zapusk.md"];
+      for (const f of files) {
+        emit({ type: "tool_start", name: "write_file", arguments: `{"path":"Project_Docs/${f}"}` });
+        await sleep(90);
+        emit({ type: "tool_end", name: "write_file", ok: true, ms: 40, output: "записано" });
+      }
+      projectDocs[workspaceId] = [
+        { name: "01_obzor.md", preview: "# Обзор\n\nЯдро агента на Rust: цикл, SSE-раздумья, JSONL-сессии." },
+        { name: "02_stek.md", preview: "# Стек\n\nRust, Tauri 2, React, Vite, Vitest." },
+        { name: "03_karta.md", preview: "# Карта\n\nsrc/ — ядро, src-tauri/ — IPC-оболочка, ui/ — GUI." },
+        { name: "04_zapusk.md", preview: "# Запуск\n\nnpm run tauri dev, cargo test, npx vitest run." },
+      ];
+      for (const part of ["Собрал информацию о проекте.\n\nЗаписано: ", files.map((f) => `\`Project_Docs/${f}\``).join(", ") + "."]) {
+        emit({ type: "delta", text: part });
+        await sleep(60);
+      }
+      emit({ type: "turn_end", stats: MOCK_TURN });
+      emit({ type: "done", error: null });
     },
     fetchModels: async (providerId) => {
       await sleep(350);

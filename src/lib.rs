@@ -11,6 +11,7 @@ pub mod llm;
 pub mod metrics;
 pub mod mic;
 pub mod profiles;
+pub mod projectinfo;
 pub mod prompt;
 pub mod providers;
 pub mod render;

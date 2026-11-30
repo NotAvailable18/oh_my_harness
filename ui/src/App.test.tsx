@@ -42,8 +42,8 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    // чат остаётся пустым: сессия не выбрана сама
-    expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1);
+    // чат не открывается сам: вместо него панель проекта
+    expect(screen.getAllByText(/Карта проекта/).length).toBeGreaterThan(0);
     expect(document.querySelectorAll(".card.active")).toHaveLength(0);
   }, 15000);
 
@@ -180,6 +180,8 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("начать чат"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBeGreaterThan(0), { timeout: 4000 });
 
     const pill = screen.getByTitle(/Уровень раздумий этой модели/);
     fireEvent.click(pill);
@@ -210,6 +212,10 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("начать чат"));
+    await waitFor(() => expect(screen.getAllByPlaceholderText("Написать сообщение… — Enter").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },
@@ -220,4 +226,31 @@ describe("App mount", () => {
     expect(screen.getAllByText(/шагов/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/токены|tok/i).length).toBeGreaterThan(0);
   }, 25000);
+
+  it("панель проекта: README, стек, карта и сборка Project_Docs выбранной моделью", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/npm run tauri dev/).length).toBeGreaterThan(0), { timeout: 6000 });
+    expect(screen.getAllByText(/Карта проекта/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Tauri/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/папки `Project_Docs\/` нет/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText("собрать информацию о проекте"));
+    await waitFor(() => expect(screen.getAllByText(/Project_Docs\/01_obzor\.md/).length).toBeGreaterThan(0), {
+      timeout: 12000,
+    });
+
+    // назад к проектам и снова в проект: панель показывает собранные документы
+    fireEvent.click(screen.getAllByText(/← проекты/)[0]);
+    await waitFor(() => expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0));
+    const card2 = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card2) throw new Error("карточка проекта не найдена повторно");
+    fireEvent.click(card2);
+    await waitFor(() => expect(screen.getAllByText("01_obzor.md").length).toBeGreaterThan(0), { timeout: 6000 });
+  }, 30000);
 });

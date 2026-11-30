@@ -64,6 +64,8 @@ export interface ModelInfo {
   reasoning_levels?: ReasoningLevel[];
   /** выбранный уровень раздумий этой модели: имя уровня, "off" или null — «авто» */
   reasoning_selected?: string | null;
+  /** сервер в этот раз её не вернул (остановлена) — в списке она остаётся */
+  missing?: boolean;
 }
 
 export interface Provider {
@@ -79,6 +81,32 @@ export interface Provider {
   protocol?: string;
   /** "custom" — добавлен пользователем */
   kind?: string | null;
+}
+
+export interface TreeItem {
+  /** относительный путь от корня проекта */
+  path: string;
+  kind: "dir" | "file";
+}
+
+export interface DocFile {
+  name: string;
+  /** начало файла, не весь текст */
+  preview: string;
+}
+
+/** что ядро нашло о проекте для панели «проект открыт, чат не выбран» */
+export interface ProjectInfo {
+  path: string;
+  readme: string | null;
+  readme_name: string;
+  stack: string[];
+  tree: TreeItem[];
+  run: string[];
+  /** скриншоты проекта: temp/<имя>.png */
+  screenshots: string[];
+  docs: DocFile[];
+  has_any: boolean;
 }
 
 export interface UiPrefs {
@@ -163,6 +191,8 @@ export interface SessionMetrics {
   contextBudget: number;
   /** есть ли записанные метрики ходов (в старых сессиях их нет) */
   hasStats: boolean;
+  /** токены посчитаны по тексту истории (старые сессии без метрик) */
+  estimated?: boolean;
   /** сколько контекста было в последнем запросе (0, если сервер не сообщил) */
   contextTokens: number;
   /** метрики последнего хода — строка под ответом */
