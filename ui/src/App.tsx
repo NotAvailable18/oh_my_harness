@@ -39,12 +39,14 @@ function resizeColumn(
   key: string,
 ) {
   e.preventDefault();
+  document.documentElement.classList.add("resizing");
   const startX = e.clientX;
   const next = (x: number) => Math.round(Math.min(max, Math.max(min, current + dir * (x - startX))));
   const move = (ev: PointerEvent) => apply(next(ev.clientX));
   const up = (ev: PointerEvent) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    document.documentElement.classList.remove("resizing");
     try {
       localStorage.setItem(key, String(next(ev.clientX)));
     } catch {

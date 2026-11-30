@@ -217,6 +217,13 @@ html.tauri .insp {
   pointer-events: none;
 }
 
+/* во время перетаскивания ширины анимация мешает: панель должна идти за мышью, а не
+   догонять её с задержкой */
+.resizing .insp,
+.resizing .side {
+  transition: none;
+}
+
 /* ─── сайдбар ─────────────────────────────────────────────── */
 .side {
   display: flex;
@@ -502,7 +509,8 @@ select:focus {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.9rem var(--pad);
+  /* справа такой же отступ, что и сверху: кнопки не висят вдвое дальше от края */
+  padding: 0.9rem 0.9rem 0.9rem var(--pad);
   flex-wrap: wrap;
 }
 
