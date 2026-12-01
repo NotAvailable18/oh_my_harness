@@ -2,6 +2,11 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+/// Сколько модельных раундов разрешено одному ходу по умолчанию.
+/// 12 было мало для «собери информацию о проекте»: чтение файлов + запись
+/// Project_Docs/ спокойно уходит в 15–20 раундов и ход обрывался на середине.
+pub const DEFAULT_MAX_ROUNDS: usize = 24;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub name: String,
@@ -197,7 +202,7 @@ impl Config {
                 .map(|p| (p.clamp(5, 95) as f64) / 100.0)
                 .unwrap_or(crate::compact::DEFAULT_TRIGGER),
             max_tokens: file_cfg.max_tokens,
-            max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(12),
+            max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             show_reasoning: file_cfg.show_reasoning.unwrap_or(true),
             pretty: file_cfg.pretty.unwrap_or(true),
             enable_thinking: file_cfg.enable_thinking,

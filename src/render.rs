@@ -61,10 +61,29 @@ impl Renderer {
     pub fn text(&mut self, ev: StreamEvent<'_>) -> String {
         let mut out = String::new();
         match ev {
-            StreamEvent::RoundStart { round } => {
+            StreamEvent::RoundStart { round, max_rounds, last } => {
                 out.push_str(&self.close_line());
                 self.section = Section::None;
-                out.push_str(&self.paint(&format!("── раунд {round} ──\n"), DIM));
+                let head = if last {
+                    format!("── финальный раунд {round} (без инструментов) ──\n")
+                } else {
+                    format!("── раунд {round} из {max_rounds} ──\n")
+                };
+                out.push_str(&self.paint(&head, DIM));
+            }
+            StreamEvent::RoundEnd { round, stats } => {
+                out.push_str(&self.close_line());
+                out.push_str(&self.paint(
+                    &format!(
+                        "│ раунд {}: ход · {} раунд. · {} ток. в / {} из · контекст {}\n",
+                        round,
+                        stats.rounds,
+                        stats.prompt_tokens,
+                        stats.completion_tokens,
+                        stats.context_tokens
+                    ),
+                    DIM,
+                ));
             }
             StreamEvent::Reasoning(s) => {
                 if !self.show_reasoning {

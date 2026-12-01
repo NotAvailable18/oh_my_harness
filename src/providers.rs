@@ -198,7 +198,7 @@ impl Default for GuiSettings {
             context_budget_tokens: 16_000,
             auto_compact: true,
             compact_trigger_percent: default_compact_trigger(),
-            max_tool_rounds: 12,
+            max_tool_rounds: crate::config::DEFAULT_MAX_ROUNDS,
             show_reasoning: true,
             pretty: true,
             reasoning_mode: Some("on".into()),
@@ -388,6 +388,32 @@ pub fn reasoning_for(model: Option<&ModelInfo>, setting: Option<&str>) -> (Optio
     }
 }
 
+/// Нижняя граница бюджета: даже если сервер сообщает крошечное окно, историю
+/// сжимать ниже 1024 токенов бессмысленно.
+pub const MIN_CONTEXT_BUDGET: usize = 1024;
+
+/// Бюджет контекста для хода: окно **самой модели** (`/models`: `context_length`,
+/// `max_model_len`, `n_ctx`), за вычетом резерва на генерацию. Настройка
+/// `context_budget_tokens` остаётся запасным значением — она используется, только
+/// когда модель своё окно не сообщает (или сообщает меньше минимума).
+pub fn context_budget(model: Option<&ModelInfo>, fallback: usize) -> usize {
+    match model.and_then(|m| m.context) {
+        Some(win) if win >= MIN_CONTEXT_BUDGET => {
+            let reserve = model.and_then(|m| m.max_output).unwrap_or(0);
+            win.saturating_sub(reserve).max(MIN_CONTEXT_BUDGET)
+        }
+        _ => fallback,
+    }
+}
+
+/// Откуда взялся бюджет: из модели или из настроек — для панели метрик.
+pub fn context_source(model: Option<&ModelInfo>) -> &'static str {
+    match model.and_then(|m| m.context) {
+        Some(win) if win >= MIN_CONTEXT_BUDGET => "model",
+        _ => "settings",
+    }
+}
+
 impl GuiSettings {
     pub fn provider(&self) -> Option<&Provider> {
         self.providers.iter().find(|p| p.id == self.active_provider)
@@ -432,7 +458,8 @@ impl GuiSettings {
             session_path: session.clone(),
             media_dir: session.parent().map(Path::to_path_buf).unwrap_or_else(|| workspace.clone()),
             temp_dir: workspace.join("shots"),
-            context_budget_tokens: self.context_budget_tokens,
+            // бюджет берётся из окна модели, настройка — только как запасное значение
+            context_budget_tokens: context_budget(model, self.context_budget_tokens),
             auto_compact: self.auto_compact,
             compact_trigger: (self.compact_trigger_percent.clamp(5, 95) as f64) / 100.0,
             max_tokens: model.and_then(|m| m.max_output),
@@ -576,6 +603,36 @@ mod tests {
         assert_eq!(m[0].max_output, Some(8192));
         assert_eq!(m[0].reasoning_levels.len(), 1);
         assert_eq!(m[1].reasoning_levels.len(), 4);
+    }
+
+    #[test]
+    fn budget_comes_from_the_model_not_the_settings() {
+        // модель сообщает окно → бюджет его (за вычетом резерва на генерацию)
+        let mut m = ModelInfo::new("qwen-vl");
+        m.context = Some(262_144);
+        m.max_output = Some(4096);
+        assert_eq!(context_budget(Some(&m), 16_000), 262_144 - 4096);
+        assert_eq!(context_source(Some(&m)), "model");
+
+        // модель без окна — запасное значение настройки
+        let plain = ModelInfo::new("no-meta");
+        assert_eq!(context_budget(Some(&plain), 16_000), 16_000);
+        assert_eq!(context_source(Some(&plain)), "settings");
+        assert_eq!(context_budget(None, 8_000), 8_000);
+
+        // окно меньше минимума (сервер сообщает 512) — не сжимаемся ниже MIN
+        let tiny = ModelInfo {
+            context: Some(512),
+            ..ModelInfo::new("tiny")
+        };
+        assert_eq!(context_budget(Some(&tiny), 16_000), 16_000);
+
+        // резерва нет — всё окно идёт в историю; окно ровно минимум — минимум
+        let exact = ModelInfo {
+            context: Some(MIN_CONTEXT_BUDGET),
+            ..ModelInfo::new("exact")
+        };
+        assert_eq!(context_budget(Some(&exact), 16_000), MIN_CONTEXT_BUDGET);
     }
 
     #[test]

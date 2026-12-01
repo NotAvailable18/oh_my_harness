@@ -60,9 +60,29 @@ const DISPLAY_ONLY_KEYS: [&str; 1] = ["reasoning"];
 /// Первая строка сессии может быть служебной (`{"type":"meta", ...}`): она описывает
 /// сессию (например, профиль), но не участвует в запросе к модели.
 pub fn session_profile(messages: &[Value]) -> Option<String> {
+    meta_field(messages, "profile")
+}
+
+/// Провайдер, привязанный к сессии (пусто — использовать глобально активный).
+pub fn session_provider(messages: &[Value]) -> Option<String> {
+    meta_field(messages, "provider")
+}
+
+/// Модель, привязанная к сессии (пусто — использовать глобально активную).
+pub fn session_model(messages: &[Value]) -> Option<String> {
+    meta_field(messages, "model")
+}
+
+/// Название сессии, записанное при создании (например, «документация проекта»).
+/// Пусто — название выводится из первого сообщения.
+pub fn session_title(messages: &[Value]) -> Option<String> {
+    meta_field(messages, "title")
+}
+
+fn meta_field(messages: &[Value], key: &str) -> Option<String> {
     messages.iter().find_map(|m| {
         if m.get("type").and_then(Value::as_str) == Some("meta") {
-            m.get("profile").and_then(Value::as_str).map(str::to_string)
+            m.get(key).and_then(Value::as_str).map(str::to_string)
         } else {
             None
         }
@@ -79,9 +99,47 @@ pub fn is_service(msg: &Value) -> bool {
     msg.get("type").and_then(Value::as_str).is_some()
 }
 
-/// Строка meta для записи в начало новой сессии.
-pub fn meta_line(profile_id: &str) -> Value {
-    serde_json::json!({ "type": "meta", "profile": profile_id })
+/// Строка meta для записи в начало новой сессии. Профиль обязателен;
+/// `provider`/`model` привязывают модель к этой сессии (иначе — глобально активная),
+/// `title` фиксирует название до первого сообщения.
+pub fn meta_line(profile_id: &str, provider: Option<&str>, model: Option<&str>, title: Option<&str>) -> Value {
+    let mut m = serde_json::json!({ "type": "meta", "profile": profile_id });
+    if let Some(p) = provider {
+        m["provider"] = Value::String(p.to_string());
+    }
+    if let Some(md) = model {
+        m["model"] = Value::String(md.to_string());
+    }
+    if let Some(t) = title.filter(|t| !t.is_empty()) {
+        m["title"] = Value::String(t.to_string());
+    }
+    m
+}
+
+/// Обновляет существующую мета-строку, сохраняя прочие поля: меняет только
+/// переданные (`profile`/`provider`/`model`/`title`). Если мета-строки нет — создаёт.
+pub fn patch_meta(
+    existing: Option<&Value>,
+    profile: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+    title: Option<&str>,
+) -> Value {
+    let mut m = existing.cloned().unwrap_or_else(|| json!({ "type": "meta" }));
+    if let Some(p) = profile {
+        m["profile"] = Value::String(p.to_string());
+    }
+    if let Some(p) = provider {
+        m["provider"] = Value::String(p.to_string());
+    }
+    if let Some(md) = model {
+        m["model"] = Value::String(md.to_string());
+    }
+    if let Some(t) = title {
+        m["title"] = Value::String(t.to_string());
+    }
+    m["type"] = Value::String("meta".to_string());
+    m
 }
 
 /// base64-вложения не считаем по длине: картинка/аудио стоят константу,
@@ -190,7 +248,7 @@ pub fn turn_stats_line(stats: &crate::metrics::TurnStats) -> Value {
     v
 }
 
-/// Все записанные метрики ходов, в порядке появления.
+/// Все записанные метрики ходов, в порядке появления (включая частичные).
 pub fn read_turn_stats(messages: &[Value]) -> Vec<Value> {
     messages
         .iter()
@@ -199,10 +257,46 @@ pub fn read_turn_stats(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Сводка по сессии для нижней панели: считается из записанных метрик; если их нет
-/// (старые сессии), ходов — число вопросов пользователя, метрик — ноль.
-pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value {
-    let stats = read_turn_stats(messages);
+/// Последняя запись метрик каждого хода. Во время хода ядро пишет частичные строки
+/// (`partial: true`) с тем же `turn_id`, поэтому один ход считается один раз, а не
+/// столько раз, сколько раундов в нём было. Строки старых сессий без `turn_id`
+/// считаются отдельными ходами.
+pub fn turn_entries(messages: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut pos: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let mut fallback = 0u64;
+    for m in messages {
+        if m.get("type").and_then(Value::as_str) != Some("turn_stats") {
+            continue;
+        }
+        let id = match m.get("turn_id").and_then(Value::as_u64) {
+            Some(v) => v,
+            None => {
+                fallback += 1;
+                fallback
+            }
+        };
+        match pos.get(&id) {
+            Some(&i) => out[i] = m.clone(),
+            None => {
+                pos.insert(id, out.len());
+                out.push(m.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Сколько ходов уже лежит в сессии — по нему нумеруется следующий ход.
+pub fn completed_turns(messages: &[Value]) -> usize {
+    turn_entries(messages).len()
+}
+
+/// Сводка по сессии для нижней панели: считается из метрик каждого хода (последняя
+/// запись хода, частичные строки не удваивают); если метрик нет (старые сессии),
+/// ходов — число вопросов пользователя, метрик — ноль.
+pub fn session_summary(messages: &[Value], budget: usize, model: &str, source: &str) -> Value {
+    let stats = turn_entries(messages);
     let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
     let mut prompt = 0usize;
     let mut completion = 0usize;
@@ -249,6 +343,8 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str) -> Value 
         "estimated": estimated,
         "lastTurn": last.cloned().unwrap_or(Value::Null),
         "contextBudget": budget,
+        // откуда взят бюджет: окно активной модели или настройка
+        "budgetSource": source,
         "model": model,
     })
 }
@@ -319,28 +415,35 @@ pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Va
                     ),
                     "meta": { "done": true },
                 })),
-                // метрики хода — строка под ответом
-                Some("turn_stats") => out.push(json!({
-                    "kind": "turn",
-                    "meta": {
-                        "total_ms": m.get("total_ms").and_then(Value::as_u64).unwrap_or(0),
-                        "ttft_ms": m.get("ttft_ms").and_then(Value::as_u64).unwrap_or(0),
-                        "tok_per_sec": m
-                            .get("provider_tok_per_sec")
-                            .and_then(Value::as_f64)
-                            .unwrap_or(0.0),
-                        "answer_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0)
-                            - m.get("reasoning_tokens").and_then(Value::as_u64).unwrap_or(0),
-                        "completion_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0),
-                        "prompt_tokens": m.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
-                        "cached_tokens": m.get("cached_tokens").and_then(Value::as_u64).unwrap_or(0),
-                        "context_tokens": m.get("context_tokens").and_then(Value::as_u64).unwrap_or(0),
-                        "finish": m.get("finish").and_then(Value::as_str).unwrap_or(""),
-                        "rounds": m.get("rounds").and_then(Value::as_u64).unwrap_or(0),
-                        "steps": m.get("tool_calls").and_then(Value::as_u64).unwrap_or(0),
-                        "compacted": m.get("compacted").and_then(Value::as_bool).unwrap_or(false),
-                    },
-                })),
+                // метрики хода — строка под ответом; незавершённый ход (частичная
+                // строка) в истории не показываем: он ещё пишется
+                Some("turn_stats") => {
+                    if m.get("partial").and_then(Value::as_bool).unwrap_or(false) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "kind": "turn",
+                        "meta": {
+                            "total_ms": m.get("total_ms").and_then(Value::as_u64).unwrap_or(0),
+                            "ttft_ms": m.get("ttft_ms").and_then(Value::as_u64).unwrap_or(0),
+                            "tok_per_sec": m
+                                .get("provider_tok_per_sec")
+                                .and_then(Value::as_f64)
+                                .unwrap_or(0.0),
+                            "answer_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0)
+                                - m.get("reasoning_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            "completion_tokens": m.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            "prompt_tokens": m.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            "cached_tokens": m.get("cached_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            "context_tokens": m.get("context_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            "finish": m.get("finish").and_then(Value::as_str).unwrap_or(""),
+                            "rounds": m.get("rounds").and_then(Value::as_u64).unwrap_or(0),
+                            "steps": m.get("tool_calls").and_then(Value::as_u64).unwrap_or(0),
+                            "compacted": m.get("compacted").and_then(Value::as_bool).unwrap_or(false),
+                            "turn_id": m.get("turn_id").and_then(Value::as_u64).unwrap_or(0),
+                        },
+                    }));
+                }
                 _ => {}
             }
             continue;
@@ -578,7 +681,7 @@ mod tests {
             ..Default::default()
         };
         let msgs = vec![
-            meta_line("codex"),
+            meta_line("codex", None, None, None),
             json!({"role": "user", "content": "вопрос"}),
             compact_line("конспект", 1, 1),
             turn_stats_line(&st),
@@ -589,7 +692,7 @@ mod tests {
         assert_eq!(w.len(), 2);
         assert!(w.iter().all(|m| m.get("role").is_some()));
         // сводка сессии считает метрики
-        let sum = session_summary(&msgs, 8000, "test-model");
+        let sum = session_summary(&msgs, 8000, "test-model", "model");
         assert_eq!(sum["turns"], 1);
         assert_eq!(sum["steps"], 1);
         assert_eq!(sum["promptTokens"], 900);
@@ -600,7 +703,7 @@ mod tests {
         assert_eq!(sum["model"], "test-model");
         // старая сессия без метрик: ходы = число вопросов, hasStats = false
         let legacy = vec![json!({"role": "user", "content": "а"}), json!({"role": "assistant", "content": "б"})];
-        let s2 = session_summary(&legacy, 8000, "m");
+        let s2 = session_summary(&legacy, 8000, "m", "settings");
         assert_eq!(s2["turns"], 1);
         assert_eq!(s2["hasStats"], false);
         assert_eq!(s2["estimated"], true);
@@ -632,5 +735,41 @@ mod tests {
         let w = window_messages(&msgs, 10_000);
         assert_eq!(w[1]["content"], "a");
         assert!(w[1].get("reasoning").is_none());
+    }
+
+    #[test]
+    fn live_round_lines_update_the_same_turn_and_stay_out_of_history() {
+        let mut msgs = vec![meta_line("codex", None, None, None), json!({"role": "user", "content": "вопрос"})];
+        let mut live = crate::metrics::TurnStats::default();
+        live.turn_id = 1;
+        live.partial = true;
+        live.rounds = 1;
+        live.prompt_tokens = 900;
+        live.completion_tokens = 120;
+        msgs.push(turn_stats_line(&live)); // метрика после первого раунда
+        live.rounds = 2;
+        live.prompt_tokens = 1800;
+        msgs.push(turn_stats_line(&live)); // тот же ход, второй раунд
+        let mut done = live;
+        done.partial = false;
+        done.total_ms = 4000;
+        msgs.push(turn_stats_line(&done));
+
+        assert_eq!(completed_turns(&msgs), 1, "следующий ход получит id 2");
+        let sum = session_summary(&msgs, 8000, "m", "model");
+        assert_eq!(sum["turns"], 1, "ход считается один раз, несмотря на частичные строки");
+        assert_eq!(sum["promptTokens"], 1800, "берётся последняя запись хода");
+        assert_eq!(sum["budgetSource"], "model");
+        let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
+        let turns: Vec<&Value> = blocks.iter().filter(|b| b["kind"] == "turn").collect();
+        assert_eq!(turns.len(), 1, "живой ход в истории не показывается");
+        assert_eq!(turns[0]["meta"]["rounds"], 2);
+
+        // старый формат без turn_id: каждая строка метрик — отдельный ход
+        let legacy = vec![
+            json!({"type": "turn_stats", "rounds": 1}),
+            json!({"type": "turn_stats", "rounds": 1}),
+        ];
+        assert_eq!(session_summary(&legacy, 8000, "m", "settings")["turns"], 2);
     }
 }

@@ -58,7 +58,7 @@ async fn fake_turn_streams_everything() {
 
     {
         let mut sink = |ev: StreamEvent<'_>| match ev {
-            StreamEvent::RoundStart { round } => rounds = round,
+            StreamEvent::RoundStart { round, .. } => rounds = round,
             StreamEvent::Reasoning(s) => reasoning.push_str(s),
             StreamEvent::Delta(s) => answer.push_str(s),
             StreamEvent::ToolStart { name, .. } => tool_names.push(name.to_string()),

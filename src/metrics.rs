@@ -75,6 +75,12 @@ pub struct TurnStats {
     pub context_tokens: usize,
     /// В этом ходе контекст был сжат в конспект.
     pub compacted: bool,
+    /// Ход оборвался на лимите раундов (итог пишется уже без инструментов).
+    pub capped: bool,
+    /// Порядковый номер хода в сессии: частичные строки метрики принадлежат ему же.
+    pub turn_id: usize,
+    /// Метрики написаны посреди хода (панель показывает их живыми), ход ещё не закрыт.
+    pub partial: bool,
 }
 
 impl TurnStats {
@@ -143,6 +149,9 @@ impl TurnStats {
 
     /// Причина остановки ответа человеческим языком (для строки метрик хода).
     pub fn stop_reason(&self) -> &str {
+        if self.capped {
+            return "лимит раундов";
+        }
         match self.finish.as_str() {
             "" => "—",
             "stop" => "EOS / stop",
@@ -244,6 +253,23 @@ mod tests {
         };
         assert_eq!(p.tok_per_sec(), 33.0);
         assert_eq!(p.stop_reason(), "EOS / stop");
+    }
+
+    #[test]
+    fn capped_turn_reports_the_round_limit() {
+        let s = TurnStats {
+            capped: true,
+            finish: "stop".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(s.stop_reason(), "лимит раундов", "лимит важнее finish последнего запроса");
+        let live = TurnStats {
+            turn_id: 3,
+            partial: true,
+            ..Default::default()
+        };
+        assert_eq!(live.turn_id, 3);
+        assert!(live.partial, "строка метрик написана посреди хода");
     }
 
     #[test]

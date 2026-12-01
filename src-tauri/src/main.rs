@@ -5,7 +5,7 @@ use harness::agent::{self, StreamEvent};
 use harness::config::{data_root, discover_root, gui_dir, migrate_gui, Config};
 use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
-use harness::session::{Session, session_profile};
+use harness::session::{Session, session_model, session_profile, session_provider};
 use harness::tools;
 use harness::workspaces::{self, ArchivedWorkspace, ProjectDirs, SessionMeta, Workspace};
 use serde_json::{json, Value};
@@ -161,6 +161,35 @@ fn list_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<Ses
     workspaces::list_sessions(&state.data, &ws).map_err(err)
 }
 
+/// Удалить сессию: файл jsonl стирается. Медиа остаётся — на него могут
+/// ссылаться другие чаты этого проекта.
+#[tauri::command]
+fn delete_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::delete_session(&state.data, &ws, &session_id).map_err(err)
+}
+
+/// Сессию в архив проекта: файл переезжает в `archive_sessions/`, из списка пропадает.
+#[tauri::command]
+fn archive_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::archive_session(&state.data, &ws, &session_id).map_err(err)
+}
+
+/// Архивированные сессии проекта (для раздела «Архив сессий» в сайдбаре).
+#[tauri::command]
+fn list_archived_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<SessionMeta>, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::list_archived_sessions(&state.data, &ws).map_err(err)
+}
+
+/// Вернуть сессию из архива.
+#[tauri::command]
+fn restore_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::restore_session(&state.data, &ws, &session_id).map_err(err)
+}
+
 /// Таймлайн сессии для GUI: сообщения, раздумья, вызовы инструментов с выводами
 /// и сохранённое медиа (для предпросмотра картинок и голоса).
 #[tauri::command]
@@ -197,13 +226,16 @@ fn create_session(
     workspace_id: String,
     title: Option<String>,
     profile: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
 ) -> Result<SessionMeta, String> {
     let ws = find_ws(&state, &workspace_id)?;
     let profiles = profiles::load_profiles(&state.conf);
     let chosen = profile
         .or_else(|| Some(providers::load_settings(&state.conf).profile_id))
         .filter(|p| profiles::find(&profiles, Some(p)).is_some());
-    workspaces::create_session(&state.data, &ws, title.as_deref(), chosen.as_deref()).map_err(err)
+    workspaces::create_session(&state.data, &ws, title.as_deref(), chosen.as_deref(), provider.as_deref(), model.as_deref())
+        .map_err(err)
 }
 
 /// Список профилей (встроенные + пользовательские).
@@ -224,6 +256,20 @@ fn set_session_profile(
     workspaces::set_session_profile(&state.data, &ws, &session_id, &profile).map_err(err)
 }
 
+/// Привязать модель к сессии. В отличие от профиля — можно в любой момент:
+/// следующий ход этого чата пойдёт уже новой моделью, другие сессии не затрагиваются.
+#[tauri::command]
+fn set_session_model(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+    provider_id: String,
+    model_id: String,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::set_session_model(&state.data, &ws, &session_id, &provider_id, &model_id).map_err(err)
+}
+
 #[tauri::command]
 fn save_profile(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
     profiles::upsert_profile(&state.conf, profile).map_err(err)
@@ -241,6 +287,20 @@ fn list_tools() -> Vec<String> {
 }
 
 /// Конфиг хода + загруженная сессия для одной и той же пары (проект, сессия).
+/// Привязка сессии (провайдер/модель/профиль из мета-строки) важнее глобальных
+/// настроек: выбранная в чате модель принадлежит чату, а не всем сессиям.
+fn apply_session_binding(settings: &mut GuiSettings, messages: &[Value]) {
+    if let Some(p) = session_provider(messages) {
+        settings.active_provider = p;
+    }
+    if let Some(m) = session_model(messages) {
+        settings.selected_model = Some(m);
+    }
+    if let Some(p) = session_profile(messages) {
+        settings.profile_id = p;
+    }
+}
+
 fn session_ctx(
     state: &State<'_, AppState>,
     workspace_id: &str,
@@ -251,9 +311,7 @@ fn session_ctx(
     let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, session_id);
     let session = Session::load(session_path.clone()).map_err(err)?;
-    if let Some(p) = session_profile(&session.messages) {
-        settings.profile_id = p;
-    }
+    apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     cfg.media_dir = dirs.root.clone();
@@ -266,10 +324,14 @@ fn session_ctx(
 #[tauri::command]
 fn session_stats(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
     let (cfg, session) = session_ctx(&state, &workspace_id, &session_id)?;
+    let mut settings = providers::load_settings(&state.conf);
+    apply_session_binding(&mut settings, &session.messages);
+    let source = providers::context_source(settings.active_model());
     Ok(harness::session::session_summary(
         &session.messages,
         cfg.context_budget_tokens,
         &cfg.model,
+        source,
     ))
 }
 
@@ -304,9 +366,7 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, &session_id);
     let session = Session::load(session_path.clone()).map_err(err)?;
-    if let Some(p) = session_profile(&session.messages) {
-        settings.profile_id = p;
-    }
+    apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     cfg.media_dir = dirs.root.clone();
@@ -316,6 +376,8 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     let summary = harness::session::read_summary(&session.messages);
     let mut rep = harness::session::breakdown(&system, &schemas, &session.messages, summary.as_ref());
     rep["budget"] = json!(cfg.context_budget_tokens);
+    // откуда бюджет: окно активной модели или настройка
+    rep["budgetSource"] = json!(providers::context_source(settings.active_model()));
     rep["model"] = json!(cfg.model);
     rep["messages_total"] = json!(session.messages.iter().filter(|m| !harness::session::is_meta(m)).count());
     Ok(rep)
@@ -360,6 +422,7 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
 
 /// Один ход: текст + вложения, прогресс приходит как `moh://event`.
 /// `provider_id`/`model_id` — собрать конфиг с другой моделью, не с активной.
+/// `max_rounds` — потолок раундов для этой задачи (сборка документации просит свой).
 async fn run_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -369,31 +432,39 @@ async fn run_text(
     attachments: Vec<harness::attachments::Attachment>,
     provider_id: Option<String>,
     model_id: Option<String>,
+    max_rounds: Option<usize>,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
+    let session_path = session_file(&dirs, &ws, &session_id);
+    let mut session = Session::load(session_path.clone()).map_err(err)?;
+    // привязка сессии: модель/провайдер/профиль из мета-строки важнее глобальных настроек
+    apply_session_binding(&mut settings, &session.messages);
+    // явный выбор (сборка Project_Docs) перекрывает привязку этого хода
     if let Some(p) = provider_id {
         settings.active_provider = p;
     }
     if let Some(m) = model_id {
         settings.selected_model = Some(m);
     }
-    let session_path = session_file(&dirs, &ws, &session_id);
-    let mut session = Session::load(session_path.clone()).map_err(err)?;
-    // профиль заморожен в сессии: менять его можно только до начала чата
-    if let Some(p) = session_profile(&session.messages) {
-        settings.profile_id = p;
-    }
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
+    if let Some(r) = max_rounds {
+        cfg.max_tool_rounds = r.max(cfg.max_tool_rounds);
+    }
 
     let emit = |ev: &StreamEvent<'_>| {
         let payload: Value = match ev {
-            StreamEvent::RoundStart { round } => json!({"type": "round", "round": round}),
+            StreamEvent::RoundStart { round, max_rounds, last } => json!({
+                "type": "round",
+                "round": round,
+                "max": max_rounds,
+                "last": last
+            }),
             StreamEvent::Reasoning(s) => json!({"type": "reasoning", "text": s}),
             StreamEvent::ReasoningEnd { chars, ms } => json!({"type": "reasoning_end", "chars": chars, "ms": ms}),
             StreamEvent::Delta(s) => json!({"type": "delta", "text": s}),
@@ -403,6 +474,11 @@ async fn run_text(
             StreamEvent::ToolEnd { name, ok, ms, output } => {
                 json!({"type": "tool_end", "name": name, "ok": ok, "ms": ms, "output": output})
             }
+            StreamEvent::RoundEnd { round, stats } => json!({
+                "type": "round_end",
+                "round": round,
+                "stats": stats
+            }),
             StreamEvent::Notice(s) => json!({"type": "notice", "text": s}),
             StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
             StreamEvent::CompactEnd {
@@ -441,8 +517,20 @@ async fn run_turn(
     session_id: String,
     text: String,
     attachments: Vec<harness::attachments::Attachment>,
+    max_rounds: Option<usize>,
 ) -> Result<(), String> {
-    run_text(app, state, workspace_id, session_id, text, attachments, None, None).await
+    run_text(
+        app,
+        state,
+        workspace_id,
+        session_id,
+        text,
+        attachments,
+        None,
+        None,
+        max_rounds,
+    )
+    .await
 }
 
 /// Что известно о проекте для панели «проект открыт, чат не выбран»: README-фрагмент,
@@ -456,7 +544,8 @@ fn project_info(state: State<AppState>, workspace_id: String) -> Result<Value, S
 
 /// «Собрать информацию о проекте»: обычный ход агента, который изучает проект и
 /// пишет `Project_Docs/`. Прогресс — те же `moh://event`, GUI показывает его в чате.
-/// Модель для сборки выбирается в панели проекта (по умолчанию — активная).
+/// Модель для сборки выбирается в панели проекта (по умолчанию — активная);
+/// раундов на сборку всегда хватает (`DOCS_ROUNDS`).
 #[tauri::command]
 async fn build_project_docs(
     app: tauri::AppHandle,
@@ -475,6 +564,7 @@ async fn build_project_docs(
         Vec::new(),
         provider_id,
         model_id,
+        Some(harness::projectinfo::DOCS_ROUNDS),
     )
     .await
 }
@@ -558,6 +648,10 @@ fn main() {
             list_archives,
             restore_workspace,
             list_sessions,
+            delete_session,
+            archive_session,
+            list_archived_sessions,
+            restore_session,
             load_session,
             read_image,
             create_session,
@@ -565,6 +659,7 @@ fn main() {
             save_settings,
             list_profiles,
             set_session_profile,
+            set_session_model,
             save_profile,
             delete_profile,
             list_tools,

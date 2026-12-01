@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::llm::{chat_stream, LlmDelta};
+use crate::llm::{chat_stream_opts, ChatResult, LlmDelta};
 use crate::metrics::TurnStats;
 use crate::prompt::build_system_prompt;
 use crate::session::Session;
@@ -8,11 +8,17 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-/// What happened inside one user turn, in order, for whatever renders it
+/// Что happened inside one user turn, in order, for whatever renders it
 /// (REPL today, Tauri timeline in Phase 2).
 #[derive(Debug)]
 pub enum StreamEvent<'a> {
-    RoundStart { round: usize },
+    /// `max_rounds` — потолок хода (GUI показывает «раунд N из M»),
+    /// `last` — финальный запрос без инструментов после лимита.
+    RoundStart {
+        round: usize,
+        max_rounds: usize,
+        last: bool,
+    },
     Reasoning(&'a str),
     ReasoningEnd { chars: usize, ms: u128 },
     Delta(&'a str),
@@ -36,12 +42,60 @@ pub enum StreamEvent<'a> {
         summary_tokens: usize,
         ms: u128,
     },
+    /// Раунд закрыт: метрики хода на этот момент. Панель метрик обновляется
+    /// сразу, не дожидаясь конца хода.
+    RoundEnd { round: usize, stats: &'a TurnStats },
     /// Full turn accounting: phases, tokens, speeds.
     TurnEnd { stats: &'a TurnStats },
 }
 
-/// One user turn: loop model→tools→model until the model stops calling tools.
-/// `attachments` — файлы/голос из GUI; неподдерживаемые уходят в Notice, а не молча.
+/// Один запрос к модели: раздумья закрываются, как только начинается ответ.
+/// `send_tools` — false на финальном запросе, когда лимит раундов исчерпан.
+async fn stream_round(
+    cfg: &Config,
+    system: &str,
+    history: &[Value],
+    sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
+    send_tools: bool,
+) -> Result<ChatResult> {
+    let mut reasoning_open = false;
+    let res = chat_stream_opts(cfg, system, history, &mut |d| match d {
+        LlmDelta::Reasoning(s) => {
+            reasoning_open = true;
+            sink(StreamEvent::Reasoning(s));
+        }
+        LlmDelta::Content(s) => {
+            if reasoning_open {
+                sink(StreamEvent::ReasoningEnd {
+                    chars: s.chars().count(),
+                    ms: 0,
+                });
+                reasoning_open = false;
+            }
+            sink(StreamEvent::Delta(s));
+        }
+    }, send_tools)
+        .await?;
+
+    if reasoning_open {
+        sink(StreamEvent::ReasoningEnd {
+            chars: res.reasoning.chars().count(),
+            ms: res.metrics.reasoning_ms,
+        });
+    }
+    Ok(res)
+}
+
+/// Добавить раунд в метрики хода (токены, время, контекст последнего запроса).
+fn account(stats: &mut TurnStats, res: &ChatResult) {
+    stats.add_round(&res.metrics);
+    stats.finish = res.finish.clone();
+    stats.context_tokens = res.metrics.prompt_tokens;
+}
+
+/// Один пользовательский ход: loop model→tools→model пока модель не перестанет
+/// вызывать инструменты. `attachments` — файлы/голос из GUI; неподдерживаемые
+/// уходят в Notice, а не молча.
 pub async fn run_turn(
     cfg: &Config,
     session: &mut Session,
@@ -73,7 +127,11 @@ pub async fn run_turn(
     }
     let system = build_system_prompt(cfg);
     let turn_started = Instant::now();
+    // номер хода в сессии: частичные строки метрик принадлежат ему же
+    let turn_id = crate::session::completed_turns(&session.messages) + 1;
     let mut stats = TurnStats::default();
+    stats.turn_id = turn_id;
+    let cap = cfg.max_tool_rounds.max(1);
 
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
     let tool_schemas = tools::schemas_for(&cfg.allowed_tools);
@@ -112,70 +170,29 @@ pub async fn run_turn(
         }
     }
 
-    for round in 1..=cfg.max_tool_rounds {
-        sink(StreamEvent::RoundStart { round });
+    for round in 1..=cap {
+        sink(StreamEvent::RoundStart {
+            round,
+            max_rounds: cap,
+            last: false,
+        });
         let history = crate::session::context_messages(
             &session.messages,
             cfg.context_budget_tokens,
             crate::session::read_summary(&session.messages).as_ref(),
         );
 
-        // Reasoning closes as soon as the answer starts (or when the stream ends).
-        let mut reasoning_open = false;
-        let res = chat_stream(cfg, &system, &history, &mut |d| match d {
-            LlmDelta::Reasoning(s) => {
-                reasoning_open = true;
-                sink(StreamEvent::Reasoning(s));
-            }
-            LlmDelta::Content(s) => {
-                if reasoning_open {
-                    sink(StreamEvent::ReasoningEnd {
-                        chars: s.chars().count(),
-                        ms: 0,
-                    });
-                    reasoning_open = false;
-                }
-                sink(StreamEvent::Delta(s));
-            }
-        })
-        .await?;
-
-        if reasoning_open {
-            sink(StreamEvent::ReasoningEnd {
-                chars: res.reasoning.chars().count(),
-                ms: res.metrics.reasoning_ms,
-            });
-        }
+        let res = stream_round(cfg, &system, &history, sink, true).await?;
         if res.finish == "length" {
             sink(StreamEvent::Notice(
                 "model response hit max tokens (finish=length)",
             ));
         }
-        stats.add_round(&res.metrics);
-        stats.finish = res.finish.clone();
-        stats.context_tokens = res.metrics.prompt_tokens;
+        account(&mut stats, &res);
 
         // `reasoning` is display/replay state: session.rs keeps it on disk and
         // strips it from every request body.
-        let mut msg = json!({ "role": "assistant", "content": res.text });
-        if !res.reasoning.is_empty() {
-            msg["reasoning"] = json!(res.reasoning);
-        }
-        if !res.tool_calls.is_empty() {
-            let calls: Vec<Value> = res
-                .tool_calls
-                .iter()
-                .map(|c| {
-                    json!({
-                        "id": c.id,
-                        "type": "function",
-                        "function": { "name": c.name, "arguments": c.arguments }
-                    })
-                })
-                .collect();
-            msg["tool_calls"] = json!(calls);
-        }
-        session.push(msg)?;
+        session.push(assistant_message(&res))?;
 
         if res.tool_calls.is_empty() {
             finish_turn(session, &mut stats, turn_started, sink)?;
@@ -234,11 +251,68 @@ pub async fn run_turn(
                 }
             }
         }
+
+        // Живой учёт хода: метрики пишутся служебной строкой после каждого раунда,
+        // поэтому панель (и повторное открытие сессии) видит токены до конца хода.
+        stats.partial = true;
+        session.push(crate::session::turn_stats_line(&stats))?;
+        sink(StreamEvent::RoundEnd { round, stats: &stats });
     }
 
-    sink(StreamEvent::Notice("stopped: reached max tool rounds"));
+    // Лимит раундов исчерпан на вызове инструмента: один финальный запрос без
+    // инструментов, иначе ход обрывается без итога — как раз то, что происходило
+    // на «собери информацию о проекте».
+    stats.capped = true;
+    sink(StreamEvent::Notice(&format!(
+        "остановка: лимит раундов ({cap}) — итоговый ответ без инструментов"
+    )));
+    let note = "Лимит раундов исчерпан, инструменты больше не выполняются. Подведи итог тем, что уже сделано.";
+    let mut history = crate::session::context_messages(
+        &session.messages,
+        cfg.context_budget_tokens,
+        crate::session::read_summary(&session.messages).as_ref(),
+    );
+    history.push(json!({ "role": "user", "content": note }));
+    sink(StreamEvent::RoundStart {
+        round: cap + 1,
+        max_rounds: cap,
+        last: true,
+    });
+    let res = stream_round(cfg, &system, &history, sink, false).await?;
+    account(&mut stats, &res);
+    if !res.tool_calls.is_empty() {
+        // вызов в финальном запросе не исполняется: раундов больше нет
+        sink(StreamEvent::Notice(
+            "модель вызвала инструмент в финальном запросе — он не выполнен",
+        ));
+    }
+    session.push(assistant_message(&res))?;
+
     finish_turn(session, &mut stats, turn_started, sink)?;
     Ok(())
+}
+
+/// Строка ассистента для JSONL: раздумья остаются на диске для реплея.
+fn assistant_message(res: &ChatResult) -> Value {
+    let mut msg = json!({ "role": "assistant", "content": res.text });
+    if !res.reasoning.is_empty() {
+        msg["reasoning"] = json!(res.reasoning);
+    }
+    if !res.tool_calls.is_empty() {
+        let calls: Vec<Value> = res
+            .tool_calls
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "type": "function",
+                    "function": { "name": c.name, "arguments": c.arguments }
+                })
+            })
+            .collect();
+        msg["tool_calls"] = json!(calls);
+    }
+    msg
 }
 
 /// Итог хода: метрики пишутся в JSONL служебной строкой (`turn_stats`), чтобы GUI
@@ -250,6 +324,7 @@ fn finish_turn(
     sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
     stats.total_ms = elapsed_ms(t0);
+    stats.partial = false;
     session.push(crate::session::turn_stats_line(stats))?;
     sink(StreamEvent::TurnEnd { stats });
     Ok(())

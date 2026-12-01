@@ -185,7 +185,10 @@ pub async fn execute_in(root: &Path, out_dir: &Path, out_prefix: &str, name: &st
                 if total < offset || shown >= limit {
                     continue;
                 }
-                let row = format!("{:5}| {}\n", total, String::from_utf8_lossy(&raw).trim_end());
+                // нумерация по фактической длине файла: «22| …» вместо «   22| …» —
+                // широкий gutter съедал место в карточке инструмента
+                let width = total.to_string().len().max(2);
+                let row = format!("{total:>width$}| {}\n", String::from_utf8_lossy(&raw).trim_end());
                 chars += row.chars().count();
                 if chars > 16_000 {
                     out.push_str("…[ответ обрезан по размеру, продолжи с следующей строки]\n");

@@ -57,6 +57,12 @@ pub struct SessionMeta {
     /// профиль, зафиксированный при создании сессии (меняется только до первого хода)
     #[serde(default)]
     pub profile: Option<String>,
+    /// провайдер, привязанный к сессии (пусто = глобально активный)
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// модель, привязанная к сессии (пусто = глобально активная)
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -173,7 +179,13 @@ pub fn set_session_profile(data_root: &Path, ws: &Workspace, session_id: &str, p
     if real > 0 {
         return Err(anyhow!("в этом чате уже есть сообщения — профиль не меняется"));
     }
-    std::fs::write(&path, format!("{}\n", crate::session::meta_line(profile).to_string()))?;
+    // патчим существующую мета-строку: привязанная модель не должна потеряться
+    let existing = raw
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| crate::session::is_meta(v));
+    let line = crate::session::patch_meta(existing.as_ref(), Some(profile), None, None, None);
+    std::fs::write(&path, format!("{}\n", line.to_string()))?;
     Ok(true)
 }
 
@@ -412,27 +424,133 @@ pub fn legacy_sessions_dir(ws: &Workspace) -> PathBuf {
     ws.path.join(SESSIONS_DIR)
 }
 
+/// Папка архива отдельных сессий проекта (рядом с `sessions/`).
+pub const ARCHIVE_SESSIONS_DIR: &str = "archive_sessions";
+
+pub fn archived_sessions_dir(dirs: &ProjectDirs) -> PathBuf {
+    dirs.root.join(ARCHIVE_SESSIONS_DIR)
+}
+
+/// Где лежит файл сессии: новая (рядом с exe) или legacy (в папке проекта).
+pub fn locate_session(data_root: &Path, ws: &Workspace, session_id: &str) -> Option<PathBuf> {
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
+        .into_iter()
+        .find(|p| p.exists())
+}
+
+/// Удалить сессию: jsonl стирается безвозвратно. Медиа остаётся —
+/// на записи голоса и картинки могут ссылаться другие чаты проекта.
+pub fn delete_session(data_root: &Path, ws: &Workspace, session_id: &str) -> Result<bool> {
+    let path = locate_session(data_root, ws, session_id)
+        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    std::fs::remove_file(&path).with_context(|| format!("удалить {}", path.display()))?;
+    Ok(true)
+}
+
+/// Сессия в архив: файл переезжает в `archive_sessions/` и пропадает из списка.
+/// Обратимо — `restore_session`.
+pub fn archive_session(data_root: &Path, ws: &Workspace, session_id: &str) -> Result<bool> {
+    let path = locate_session(data_root, ws, session_id)
+        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let dirs = ensure_project(data_root, ws);
+    let dest = archived_sessions_dir(&dirs);
+    std::fs::create_dir_all(&dest)?;
+    std::fs::rename(&path, dest.join(format!("{session_id}.jsonl")))
+        .with_context(|| format!("в архив: {} → {}", path.display(), dest.display()))?;
+    Ok(true)
+}
+
+/// Вернуть сессию из архива обратно в `sessions/`.
+pub fn restore_session(data_root: &Path, ws: &Workspace, session_id: &str) -> Result<bool> {
+    let dirs = ensure_project(data_root, ws);
+    let src = archived_sessions_dir(&dirs).join(format!("{session_id}.jsonl"));
+    if !src.exists() {
+        return Err(anyhow!("в архиве нет сессии: {session_id}"));
+    }
+    std::fs::create_dir_all(&dirs.sessions)?;
+    std::fs::rename(&src, dirs.sessions.join(format!("{session_id}.jsonl")))
+        .with_context(|| format!("из архива: {} → {}", src.display(), dirs.sessions.display()))?;
+    Ok(true)
+}
+
+/// Архивированные сессии проекта, свежие первыми.
+pub fn list_archived_sessions(data_root: &Path, ws: &Workspace) -> Result<Vec<SessionMeta>> {
+    let dir = archived_sessions_dir(&ensure_project(data_root, ws));
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir)? {
+        let p = e?.path();
+        if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
+            out.push(session_meta(&p)?);
+        }
+    }
+    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(out)
+}
+
 /// Create a new session file; returns its metadata. Профиль записывается служебной
 /// строкой в начало файла — с тех пор он «заморожен» для этой сессии.
-pub fn create_session(data_root: &Path, ws: &Workspace, title: Option<&str>, profile: Option<&str>) -> Result<SessionMeta> {
+pub fn create_session(
+    data_root: &Path,
+    ws: &Workspace,
+    title: Option<&str>,
+    profile: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Result<SessionMeta> {
     let dir = ensure_project(data_root, ws).sessions;
     std::fs::create_dir_all(&dir)?;
     let id = format!("s-{}", Utc::now().timestamp_millis());
     let path = dir.join(format!("{id}.jsonl"));
     let profile = profile.unwrap_or(crate::profiles::DEFAULT_PROFILE);
-    std::fs::write(&path, format!("{}\n", crate::session::meta_line(profile).to_string()))?;
+    let title = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    std::fs::write(
+        &path,
+        format!("{}\n", crate::session::meta_line(profile, provider, model, title.as_deref()).to_string()),
+    )?;
     Ok(SessionMeta {
         id,
         path,
-        title: title
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| "новая сессия".into()),
+        title: title.unwrap_or_else(|| "новая сессия".into()),
         messages: 0,
         est_tokens: 0,
         updated_at: Utc::now(),
         profile: Some(profile.to_string()),
+        provider: provider.map(str::to_string),
+        model: model.map(str::to_string),
     })
+}
+
+/// Привязка модели к сессии: в отличие от профиля, менять можно в любой момент —
+/// следующий ход этого чата пойдёт уже новой моделью. Мета-строка обновляется
+/// на месте, остальные строки (история) не трогаются.
+pub fn set_session_model(
+    data_root: &Path,
+    ws: &Workspace,
+    session_id: &str,
+    provider: &str,
+    model: &str,
+) -> Result<bool> {
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    let path = [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
+        .into_iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let mut lines = raw.lines();
+    let first_meta = lines
+        .next()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| crate::session::is_meta(v));
+    let patched = crate::session::patch_meta(first_meta.as_ref(), None, Some(provider), Some(model), None);
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, format!("{}\n{}", patched.to_string(), rest))?;
+    Ok(true)
 }
 
 /// Summarize one session file for the sidebar row.
@@ -441,7 +559,10 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let mut messages = 0usize;
     let mut est_tokens = 0usize;
     let mut title = String::new();
+    let mut meta_title: Option<String> = None;
     let mut profile: Option<String> = None;
+    let mut provider: Option<String> = None;
+    let mut model: Option<String> = None;
     for line in raw.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -452,6 +573,9 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         };
         if crate::session::is_meta(&v) {
             profile = v.get("profile").and_then(serde_json::Value::as_str).map(str::to_string);
+            provider = v.get("provider").and_then(serde_json::Value::as_str).map(str::to_string);
+            model = v.get("model").and_then(serde_json::Value::as_str).map(str::to_string);
+            meta_title = v.get("title").and_then(serde_json::Value::as_str).map(str::to_string);
             continue;
         }
         messages += 1;
@@ -475,11 +599,15 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     Ok(SessionMeta {
         id,
         path: path.to_path_buf(),
-        title: if title.is_empty() { "новая сессия".into() } else { title },
+        title: meta_title
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| if title.is_empty() { "новая сессия".into() } else { title }),
         messages,
         est_tokens,
         updated_at,
         profile,
+        provider,
+        model,
     })
 }
 
@@ -605,7 +733,7 @@ mod tests {
         assert!(!target.join(".moh").exists());
         assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
 
-        let fresh = create_session(&data, &ws, Some("новая"), Some("chat")).unwrap();
+        let fresh = create_session(&data, &ws, Some("новая"), Some("chat"), None, None).unwrap();
         assert_eq!(fresh.path.parent(), Some(dirs.sessions.as_path()));
         assert_eq!(list_sessions(&data, &ws).unwrap().len(), 2);
     }
@@ -621,7 +749,7 @@ mod tests {
             icon: default_icon(),
             added_at: Utc::now(),
         };
-        let s = create_session(&data, &ws, None, Some("codex")).unwrap();
+        let s = create_session(&data, &ws, None, Some("codex"), None, None).unwrap();
         std::fs::write(
             &s.path,
             "{\"role\":\"user\",\"content\":\"привет мир\"}\n{\"role\":\"assistant\",\"content\":\"ok\"}\n",
@@ -634,5 +762,86 @@ mod tests {
         let listed = list_sessions(&data, &ws).unwrap();
         assert_eq!(listed.len(), 1);
         std::fs::remove_dir_all(ensure_project(&data, &ws).sessions).ok();
+    }
+
+    #[test]
+    fn delete_and_archive_session_roundtrip() {
+        let root = tmp("sessops");
+        let data = tmp("sessopsdata");
+        let target = tmp("sessopstarget");
+        std::fs::create_dir_all(&target).unwrap();
+        let ws = add_workspace(&root, target.clone(), Some("С".into()), None).unwrap();
+
+        let s1 = create_session(&data, &ws, Some("первая"), Some("chat"), None, None).unwrap();
+        let s2 = create_session(&data, &ws, Some("вторая"), Some("chat"), None, None).unwrap();
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 2);
+
+        // архив: сессия уходит из списка и появляется в архиве
+        assert!(archive_session(&data, &ws, &s1.id).unwrap());
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
+        let arch = list_archived_sessions(&data, &ws).unwrap();
+        assert_eq!(arch.len(), 1);
+        assert_eq!(arch[0].id, s1.id);
+
+        // возврат из архива
+        assert!(restore_session(&data, &ws, &s1.id).unwrap());
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 2);
+        assert!(list_archived_sessions(&data, &ws).unwrap().is_empty());
+
+        // удаление
+        assert!(delete_session(&data, &ws, &s2.id).unwrap());
+        assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
+        assert!(!s2.path.exists());
+        assert!(delete_session(&data, &ws, "s-нет").is_err(), "нет такой — ошибка, не тишина");
+        std::fs::remove_dir_all(ensure_project(&data, &ws).root).ok();
+    }
+
+    #[test]
+    fn session_model_binding_survives_history_and_profile() {
+        let root = tmp("bindroot");
+        let data = tmp("binddata");
+        let target = tmp("bindtarget");
+        std::fs::create_dir_all(&target).unwrap();
+        let ws = add_workspace(&root, target.clone(), Some("B".into()), None).unwrap();
+
+        // создание сразу с привязкой модели и названием
+        let s = create_session(
+            &data,
+            &ws,
+            Some("документация проекта"),
+            Some("chat"),
+            Some("local"),
+            Some("gyro-m"),
+        )
+        .unwrap();
+        assert_eq!(s.provider.as_deref(), Some("local"));
+        assert_eq!(s.model.as_deref(), Some("gyro-m"));
+        let m = session_meta(&s.path).unwrap();
+        assert_eq!(m.title, "документация проекта", "название видно до первого сообщения");
+
+        // ход записал сообщения — модель можно сменить, история и профиль остаются
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&s.path).unwrap();
+            writeln!(f, "{{\"role\":\"user\",\"content\":\"привет\"}}").unwrap();
+        }
+        assert!(set_session_model(&data, &ws, &s.id, "cloud", "llama-3.3").unwrap());
+        let m = session_meta(&s.path).unwrap();
+        assert_eq!(m.provider.as_deref(), Some("cloud"));
+        assert_eq!(m.model.as_deref(), Some("llama-3.3"));
+        assert_eq!(m.title, "документация проекта");
+        assert_eq!(m.messages, 1);
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        assert!(raw.contains("\"profile\":\"chat\""), "профиль не потерян");
+        assert!(raw.contains("привет"), "история не тронута");
+
+        // профиль меняем на пустой сессии — привязка модели не исчезает
+        let s2 = create_session(&data, &ws, None, Some("chat"), Some("local"), Some("gyro-m")).unwrap();
+        assert!(set_session_profile(&data, &ws, &s2.id, "codex").unwrap());
+        let m2 = session_meta(&s2.path).unwrap();
+        assert_eq!(m2.profile.as_deref(), Some("codex"));
+        assert_eq!(m2.model.as_deref(), Some("gyro-m"));
+
+        std::fs::remove_dir_all(ensure_project(&data, &ws).root).ok();
     }
 }

@@ -281,6 +281,18 @@ pub async fn chat_stream(
     history: &[Value],
     on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
 ) -> Result<ChatResult> {
+    chat_stream_opts(cfg, system, history, on_delta, true).await
+}
+
+/// Тот же стрим, но со schemas по выбору: `send_tools = false` — запрос без
+/// инструментов, чтобы модель на финальном раунде подвела итог текстом.
+pub async fn chat_stream_opts(
+    cfg: &Config,
+    system: &str,
+    history: &[Value],
+    on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
+    send_tools: bool,
+) -> Result<ChatResult> {
     let started = Instant::now();
     let mut first_reasoning: Option<Instant> = None;
     let mut first_content: Option<Instant> = None;
@@ -303,7 +315,7 @@ pub async fn chat_stream(
     let mut result = if cfg.fake {
         crate::fake::chat_fake(system, history, &mut track).await
     } else {
-        http_stream(cfg, system, history, &mut track).await?
+        http_stream(cfg, system, history, &mut track, send_tools).await?
     };
 
     let end = Instant::now();
@@ -331,6 +343,7 @@ async fn http_stream(
     system: &str,
     history: &[Value],
     on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
+    send_tools: bool,
 ) -> Result<ChatResult> {
     if cfg.api_key.is_empty() {
         return Err(anyhow!(
@@ -344,10 +357,12 @@ async fn http_stream(
     let mut body = json!({
         "model": cfg.model,
         "messages": messages,
-        "tools": tools::schemas_for(&cfg.allowed_tools),
-        "tool_choice": "auto",
         "stream": true,
     });
+    if send_tools {
+        body["tools"] = json!(tools::schemas_for(&cfg.allowed_tools));
+        body["tool_choice"] = json!("auto");
+    }
     // Optional thinking knobs: only sent when configured, so strict servers stay happy.
     if let Some(n) = cfg.max_tokens {
         body["max_tokens"] = json!(n);
