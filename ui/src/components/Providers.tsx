@@ -202,6 +202,21 @@ export default function Providers(p: Props) {
           : m;
       });
       setForm((f) => ({ ...f, models: merged, selected_model: f.selected_model ?? merged[0]?.id ?? null }));
+      // сливаем результат в общий draft и сохраняем: Rust записал merge в settings.json,
+      // а без этого окна настройки и App живут старым списком — после перезахода
+      // «загруженная» модель исчезала
+      p.patch((s) => {
+        const i = s.providers.findIndex((x) => x.id === form.id);
+        if (i < 0) return;
+        s.providers[i] = { ...s.providers[i], models: merged };
+        if (!s.providers[i].selected_model || !merged.some((m) => m.id === s.providers[i].selected_model)) {
+          s.providers[i].selected_model = merged.find((m) => !m.missing)?.id ?? merged[0]?.id ?? null;
+        }
+        if (s.active_provider === s.providers[i].id && s.providers[i].selected_model) {
+          s.selected_model = s.providers[i].selected_model;
+        }
+      });
+      await save();
       note(`загружено моделей: ${merged.length}`, false);
     } catch (e) {
       note(`ошибка загрузки: ${String(e)}`);

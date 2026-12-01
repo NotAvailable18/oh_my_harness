@@ -1,31 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import Providers from "./Providers";
 import { mockBackend } from "../lib/bridge";
+import type { Backend } from "../lib/bridge";
 import type { GuiSettings } from "../types";
 
-/** черновик настроек живёт вstate — как в Settings.tsx */
-function Harness() {
-  const backend = mockBackend();
+/** черновик настроек живёт в state — как в Settings.tsx, включая draftRef:
+    persist обязан сохранять свежее значение, а не замыкание рендера */
+function Harness({ backend }: { backend: Backend }) {
   const [draft, setDraft] = useState<GuiSettings | null>(null);
+  const draftRef = useRef<GuiSettings | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    void backend.getSettings().then(setDraft);
-  }, []);
+    void backend.getSettings().then((s) => {
+      draftRef.current = s;
+      setDraft(s);
+    });
+  }, [backend]);
   if (!draft) return null;
   return (
     <Providers
       draft={draft}
-      patch={(mut) =>
-        setDraft((d) => {
-          if (!d) return d;
-          const c = structuredClone(d);
-          mut(c);
-          return c;
-        })
-      }
-      persist={async () => backend.saveSettings(draft)}
+      patch={(mut) => {
+        const next = structuredClone(draftRef.current!);
+        mut(next);
+        draftRef.current = next;
+        setDraft(next);
+      }}
+      persist={async () => backend.saveSettings(structuredClone(draftRef.current!))}
       backend={backend}
       busy={busy}
       setBusy={setBusy}
@@ -35,7 +38,7 @@ function Harness() {
 
 describe("Providers", () => {
   it("создание провайдера: заполнил → добавил → вернулся к списку", async () => {
-    render(<Harness />);
+    render(<Harness backend={mockBackend()} />);
     await waitFor(() => expect(screen.getAllByText("＋ Добавить провайдера").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("＋ Добавить провайдера")[0]);
 
@@ -53,7 +56,7 @@ describe("Providers", () => {
   }, 15000);
 
   it("загрузка моделей не мешает создать того же провайдера (черновик — наш)", async () => {
-    render(<Harness />);
+    render(<Harness backend={mockBackend()} />);
     await waitFor(() => expect(screen.getAllByText("＋ Добавить провайдера").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("＋ Добавить провайдера")[0]);
 
@@ -70,7 +73,7 @@ describe("Providers", () => {
   }, 15000);
 
   it("«Настроить» раскрывает один редактор (поля + модели) под карточкой", async () => {
-    render(<Harness />);
+    render(<Harness backend={mockBackend()} />);
     await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("Настроить")[0]);
     await waitFor(() => expect(screen.getAllByText("Сохранить провайдера").length).toBeGreaterThan(0));
@@ -84,7 +87,7 @@ describe("Providers", () => {
   }, 15000);
 
   it("настройки модели раскрываются прямо в карточке модели", async () => {
-    render(<Harness />);
+    render(<Harness backend={mockBackend()} />);
     await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("Настроить")[0]);
     await waitFor(() => expect(screen.getAllByText("Сохранить провайдера").length).toBeGreaterThan(0));
@@ -93,5 +96,23 @@ describe("Providers", () => {
     expect(screen.getAllByText("Типы входа").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByTitle("свернуть"));
     await waitFor(() => expect(screen.queryAllByText("Окно контекста").length).toBe(0));
+  }, 15000);
+
+  it("загруженные модели сохраняются в настройки сразу, без «Сохранить провайдера»", async () => {
+    const backend = mockBackend();
+    render(<Harness backend={backend} />);
+    await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText("Настроить")[0]);
+    await waitFor(() => expect(screen.getAllByText("Загрузить доступные").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Загрузить доступные"));
+    await waitFor(() => expect(screen.getAllByText(/загружено моделей: \d/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    // скачали и НЕ жали сохранение — но на диске модель уже есть
+    await waitFor(async () => {
+      const s = await backend.getSettings();
+      const local = s.providers.find((x) => x.id === "local");
+      expect(local?.models.some((m) => m.id === "llama-3.3-70b-instruct")).toBe(true);
+    }, { timeout: 4000 });
   }, 15000);
 });

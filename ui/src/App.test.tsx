@@ -47,7 +47,7 @@ describe("App mount", () => {
     expect(document.querySelectorAll(".card.active")).toHaveLength(0);
   }, 15000);
 
-  it("клик по сессии грузит историю, повторный клик по открытой — не перезагружает", async () => {
+  it("клик по сессии грузит историю; повторный клик — выход к панели проекта", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
       timeout: 4000,
@@ -66,17 +66,14 @@ describe("App mount", () => {
     );
     expect(screen.getAllByText(/В src\/ лежит ядро/).length).toBeGreaterThan(0);
 
-    // повторный клик по уже открытой сессии: история не моргает и не перечитывается
+    // повторный клик по открытой сессии — выход на главную проекта
     fireEvent.click(row);
-    expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getAllByText(/Карта проекта/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    expect(screen.queryAllByText(/покажи структуру проекта/)).toHaveLength(0);
 
-    // назад к проектам и снова клик по той же сессии — история должна вернуться
-    fireEvent.click(screen.getAllByText(/← проекты/)[0]);
-    await waitFor(() => expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0));
-    const card2 = screen.getAllByText("oh_my_harness")[0].closest("button");
-    if (!card2) throw new Error("карточка проекта не найдена повторно");
-    fireEvent.click(card2);
-    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    // и повторное открытие — история возвращается
     const again = document.querySelectorAll(".card")[1];
     if (!again) throw new Error("строка сессии снова не найдена");
     fireEvent.click(again);
@@ -84,6 +81,70 @@ describe("App mount", () => {
       () => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0),
       { timeout: 6000 },
     );
+  }, 30000);
+
+  it("клик по закреплённому проекту — выход из открытой сессии к панели", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    const row = document.querySelectorAll(".card")[1];
+    if (!row) throw new Error("строка сессии не найдена");
+    fireEvent.click(row);
+    await waitFor(
+      () => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0),
+      { timeout: 6000 },
+    );
+
+    const pinned = document.querySelector(".pinned-card.clickable");
+    if (!pinned) throw new Error("закреплённая карточка проекта не найдена");
+    fireEvent.click(pinned);
+    await waitFor(() => expect(screen.getAllByText(/Карта проекта/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    expect(screen.queryAllByText(/покажи структуру проекта/)).toHaveLength(0);
+  }, 30000);
+
+  it("сессия в архив и обратно; удаление через своё окно подтверждения", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const guiRow = () =>
+      [...document.querySelectorAll(".card")].find((r) => /Собрать GUI/.test(r.textContent ?? ""));
+    const row = guiRow();
+    if (!row) throw new Error("строка сессии не найдена");
+
+    // архив: ⤓ — сессия уходит из списка и появляется в разделе «Архив сессий»
+    const archBtn = row.querySelector(".row-act:not(.del)");
+    if (!archBtn) throw new Error("кнопка «в архив» не найдена");
+    fireEvent.click(archBtn);
+    await waitFor(() => expect(screen.getAllByText("Архив сессий").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    expect(guiRow()).toBeUndefined();
+    // вернуть
+    fireEvent.click(screen.getByText("Вернуть"));
+    await waitFor(() => expect(guiRow()).toBeTruthy(), { timeout: 4000 });
+
+    // удаление: 🗑 — своё окно подтверждения, потом строка исчезает
+    const delBtn = guiRow()?.querySelector(".row-act.del");
+    if (!delBtn) throw new Error("кнопка «удалить» не найдена");
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(screen.getAllByText("Удалить сессию?").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    fireEvent.click(screen.getByText("Удалить"));
+    await waitFor(() => expect(guiRow()).toBeUndefined(), { timeout: 4000 });
   }, 30000);
 
   it("после хода появляется строка метрик ответа и панель с разбивкой контекста", async () => {
@@ -103,8 +164,10 @@ describe("App mount", () => {
     });
     fireEvent.click(screen.getByTitle("отправить"));
 
-    await waitFor(() => expect(screen.getAllByText(/токенов/).length).toBeGreaterThan(0), { timeout: 12000 });
-    expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0);
+    // ждём конца хода (partial-строка появляется раньше — на ней EOS ещё нет)
+    await waitFor(() => expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0), {
+      timeout: 12000,
+    });
     expect(screen.getAllByText(/ток\/с/).length).toBeGreaterThan(0);
 
     // клик по плитке «контекст» — своя панель с разбивкой запроса
@@ -114,6 +177,7 @@ describe("App mount", () => {
     });
     expect(screen.getAllByText("System prompt").length).toBeGreaterThan(0);
     expect(screen.getAllByText("сжать сейчас (/compact)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/из окна модели|из настройки/).length).toBeGreaterThan(0);
 
     // плитка «сессия» — отдельная панель со временем модели и TTFT
     fireEvent.click(screen.getByTitle("статистика сессии — клик для подробностей"));
@@ -123,6 +187,37 @@ describe("App mount", () => {
     expect(screen.getAllByText("Время модели").length).toBeGreaterThan(0);
     // разбивка контекста при этом закрылась: каждая плитка — своё меню
     expect(screen.queryAllByText("Tool definitions")).toHaveLength(0);
+  }, 30000);
+
+  it("живой счёт: токены и строка метрик обновляются до конца хода", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    // partial-строка появляется после первого раунда — ещё до turn_end
+    await waitFor(() => expect(screen.getAllByText(/счёт идёт…/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    // плитка «токены» при этом уже не нулевая
+    const tokTile = screen.getByTitle("токены за сессию — клик для разбивки");
+    expect(tokTile.textContent).toMatch(/токены\d/);
+    expect(tokTile.textContent).not.toMatch(/токены0/);
+
+    // конец хода: partial-метка уходит, остаётся закрытая строка
+    await waitFor(() => expect(screen.queryAllByText(/счёт идёт…/)).toHaveLength(0), { timeout: 12000 });
+    expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0);
   }, 30000);
 
   it("открытие старой сессии восстанавливает ходы и токены из её метрик", async () => {
@@ -141,7 +236,9 @@ describe("App mount", () => {
       target: { value: "привет" },
     });
     fireEvent.click(screen.getByTitle("отправить"));
-    await waitFor(() => expect(screen.getAllByText(/токенов/).length).toBeGreaterThan(0), { timeout: 12000 });
+    await waitFor(() => expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0), {
+      timeout: 12000,
+    });
 
     // назад к списку проектов и снова открываем ту же сессию: метрики берутся из сессии,
     // а не из событий живого хода (ноду проекта берём заново — список перерисовался)
@@ -241,6 +338,10 @@ describe("App mount", () => {
     expect(screen.getAllByText(/папки `Project_Docs\/` нет/).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByText("собрать информацию о проекте"));
+    // авто-сообщение сборки видно сразу, без перезахода в сессию
+    await waitFor(() => expect(screen.getAllByText(/Собери информацию о проекте/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
     await waitFor(() => expect(screen.getAllByText(/Project_Docs\/01_obzor\.md/).length).toBeGreaterThan(0), {
       timeout: 12000,
     });
@@ -252,5 +353,105 @@ describe("App mount", () => {
     if (!card2) throw new Error("карточка проекта не найдена повторно");
     fireEvent.click(card2);
     await waitFor(() => expect(screen.getAllByText("01_obzor.md").length).toBeGreaterThan(0), { timeout: 6000 });
+  }, 30000);
+
+  it("загруженные модели видны после закрытия и повторного открытия настроек", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    fireEvent.click(screen.getByText("Настройки"));
+    await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0), { timeout: 4000 });
+    fireEvent.click(screen.getAllByText("Настроить")[0]);
+    fireEvent.click(screen.getByText("Загрузить доступные"));
+    await waitFor(() => expect(screen.getAllByText(/загружено моделей: \d/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+
+    // закрыть настройки и открыть заново: скачанная модель должна остаться
+    fireEvent.click(screen.getByTitle("Закрыть"));
+    await waitFor(() => expect(screen.queryAllByText("Настроить")).toHaveLength(0), { timeout: 4000 });
+    fireEvent.click(screen.getByText("Настройки"));
+    await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0), { timeout: 4000 });
+    fireEvent.click(screen.getAllByText("Настроить")[0]);
+    // id модели живёт в input — искали по display value
+    await waitFor(() => expect(screen.getAllByDisplayValue(/llama-3\.3-70b-instruct/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+  }, 30000);
+
+  it("модель привязывается к сессии: выбор в чате не трогает другие сессии", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const rowOf = (re: RegExp) =>
+      [...document.querySelectorAll(".card")].find((r) => re.test(r.textContent ?? ""));
+    const pill = () => screen.getByTitle("Модель: поиск по всем провайдерам");
+
+    // первая сессия: пилла показывает глобальную модель по умолчанию
+    fireEvent.click(rowOf(/Собрать GUI/)!);
+    await waitFor(() => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    expect(pill().textContent).toContain("qwen3.8-flash-next-gyro");
+
+    // выбор deepseek — привязка к ЭТОЙ сессии
+    fireEvent.click(pill());
+    fireEvent.click(screen.getByText("deepseek-chat"));
+    await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });
+
+    // вторая сессия осталась с дефолтной моделью — выбор не расползся
+    fireEvent.click(rowOf(/Парсер раздумий/)!);
+    await waitFor(() => expect(pill().textContent).toContain("qwen3.8-flash-next-gyro"), { timeout: 4000 });
+
+    // возврат в первую — привязка сохранилась
+    fireEvent.click(rowOf(/Собрать GUI/)!);
+    await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });
+  }, 30000);
+
+  it("ход в одной сессии не льётся в другую; во время ответа можно переключаться и выйти", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "секрет хода альфа" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+    await waitFor(() => expect(screen.getAllByText(/секрет хода альфа/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+
+    // прямо во время хода — переход к другой сессии: только её собственная история
+    const rowB = [...document.querySelectorAll(".card")].find((r) => /Парсер раздумий/.test(r.textContent ?? ""));
+    if (!rowB) throw new Error("строка сессии не найдена");
+    fireEvent.click(rowB);
+    await waitFor(() => expect(screen.getAllByText(/смотрю src/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    // выждать: события чужого хода (тексты, метрики) не должны появиться здесь
+    await new Promise((r) => setTimeout(r, 900));
+    expect(screen.queryAllByText(/секрет хода альфа/)).toHaveLength(0);
+
+    // и выход к панели проекта во время хода возможен
+    const pinned = document.querySelector(".pinned-card.clickable");
+    if (!pinned) throw new Error("закреплённая карточка проекта не найдена");
+    fireEvent.click(pinned);
+    await waitFor(() => expect(screen.getAllByText(/Карта проекта/).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
   }, 30000);
 });

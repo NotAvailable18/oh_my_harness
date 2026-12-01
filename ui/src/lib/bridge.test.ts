@@ -96,6 +96,11 @@ describe("mock backend (screenshots/tests without live requests)", () => {
     const turnEnd = events.find((e) => e.type === "turn_end");
     expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.rounds : 0).toBe(3);
     expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.provider_tok_per_sec : 0).toBeCloseTo(32.6);
+    // живой учёт: каждый раунд отдаёт partial-снимок, turn_end закрывает тот же ход
+    const roundEnds = events.filter((e) => e.type === "round_end");
+    expect(roundEnds).toHaveLength(3);
+    expect(roundEnds.every((e) => "stats" in e && e.stats.partial === true)).toBe(true);
+    expect(turnEnd && "stats" in turnEnd ? turnEnd.stats.partial : true).toBe(false);
     expect((events.at(-1) as { error: string | null }).error).toBeNull();
   });
 

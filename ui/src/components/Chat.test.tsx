@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { OutputView } from "./Chat";
+import { ContentPreview, EditDiff, OutputView } from "./Chat";
 
 describe("вывод инструмента в карточке", () => {
   it("короткий вывод показан целиком без кнопки", () => {
@@ -19,5 +19,38 @@ describe("вывод инструмента в карточке", () => {
     fireEvent.click(screen.getByText(/ещё 35 строк/));
     expect(container.textContent).toContain("строка 20");
     expect(screen.queryByText(/ещё 35 строк/)).toBeNull();
+  });
+});
+
+describe("превью правки и записи в тулкарточке", () => {
+  const args = (o: Record<string, unknown>) => JSON.stringify(o);
+
+  it("EditDiff показывает удалённую и добавленную строки (− / +)", () => {
+    const { container } = render(
+      <EditDiff args={args({ path: "a.ts", old_text: "const a = 1;", new_text: "const a = 2;" })} />,
+    );
+    expect(container.querySelector(".dl-del")?.textContent).toContain("const a = 1;");
+    expect(container.querySelector(".dl-add")?.textContent).toContain("const a = 2;");
+    expect(container.textContent).toContain("−1 +1 строк");
+  });
+
+  it("EditDiff при обрезанных на полслове аргументах не падает", () => {
+    const { container } = render(<EditDiff args={`{"path":"a","old_text":"x","new_te`} />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("ContentPreview показывает записанное содержимое, а не только размер", () => {
+    const { container } = render(<ContentPreview args={args({ path: "b.txt", content: "раз\nдва\nтри" })} />);
+    expect(container.textContent).toContain("раз");
+    expect(container.textContent).toContain("три");
+    expect(container.querySelector(".dl-add")?.textContent).toContain("+");
+  });
+
+  it("ContentPreview длинное сворачивает и разворачивает по кнопке", () => {
+    const content = Array.from({ length: 40 }, (_, i) => `строка ${i + 1}`).join("\n");
+    const { container } = render(<ContentPreview args={args({ path: "c.txt", content })} />);
+    expect(container.textContent).not.toContain("строка 30");
+    fireEvent.click(screen.getByText(/ещё 16 строк/));
+    expect(container.textContent).toContain("строка 30");
   });
 });

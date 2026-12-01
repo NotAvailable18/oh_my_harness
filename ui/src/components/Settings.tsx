@@ -23,23 +23,29 @@ export default function Settings(p: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const savedRef = useRef(p.settings);
   savedRef.current = p.settings;
+  /** зеркало draft для синхронного чтения: patch + await persist в одном тике
+      иначе persist сохранит замыкание рендера (старый draft) и потеряет правки,
+      например только что загруженные модели */
+  const draftRef = useRef(draft);
 
   // живой предпросмотр прозрачности/цвета; при закрытии без сохранения — откат
   useEffect(() => applyUiPrefs(draft.ui), [draft.ui]);
   useEffect(() => () => applyUiPrefs(savedRef.current.ui), []);
 
   function patch(mut: (s: GuiSettings) => void) {
-    setDraft((s) => {
-      const next = structuredClone(s);
-      mut(next);
-      return next;
-    });
+    // клонируем из draftRef, а не из замыкания: несколько patch в одном тике
+    // должны накопиться, а следующий persist обязан увидеть свежее значение
+    const next = structuredClone(draftRef.current);
+    mut(next);
+    draftRef.current = next;
+    setDraft(next);
   }
 
   async function persist() {
-    await p.backend.saveSettings(draft);
-    p.onSaved(draft);
-    savedRef.current = draft;
+    const now = draftRef.current;
+    await p.backend.saveSettings(now);
+    p.onSaved(now);
+    savedRef.current = now;
   }
 
   async function save() {

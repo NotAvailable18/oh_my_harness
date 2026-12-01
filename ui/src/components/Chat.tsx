@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, TurnStats, Workspace } from "../types";
 import { fmtBytes, fmtMs, fmtTok, oneLine } from "../lib/format";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
+import { contextSource } from "../lib/context";
+import { diffCounts, diffLines, trimDiff } from "../lib/diff";
 import type { MicApi } from "../lib/bridge";
 import ModelPicker from "./ModelPicker";
 
@@ -375,6 +377,7 @@ export default function Chat(p: Props) {
                 running={p.running}
                 showReasoning={p.settings?.show_reasoning ?? true}
                 readImage={p.readImage}
+                wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
               />
             ))}
             {p.error && <div className="warn-note">⚠ {p.error}</div>}
@@ -553,7 +556,7 @@ export default function Chat(p: Props) {
             }}
           />
         </div>
-        <StatBar m={p.metrics} report={p.report} onReport={p.onReport} onCompact={p.onCompact} />
+        <StatBar m={p.metrics} report={p.report} settings={p.settings} onReport={p.onReport} onCompact={p.onCompact} />
       </footer>
     </section>
   );
@@ -564,27 +567,42 @@ function BlockView({
   running,
   showReasoning,
   readImage,
+  wsPath,
 }: {
   block: Block;
   running: boolean;
   showReasoning: boolean;
   readImage: ((rel: string) => Promise<string | null>) | null;
+  /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
+  wsPath: string | null;
 }) {
   if (block.kind === "round") {
-    return <div className="round-tag">раунд {(block.meta?.round as number) ?? "?"}</div>;
+    const n = Number(block.meta?.round ?? 0);
+    const max = Number(block.meta?.max ?? 0);
+    const label = block.meta?.last
+      ? `финальный раунд ${n} · без инструментов`
+      : max > 0
+        ? `раунд ${n} из ${max}`
+        : `раунд ${n}`;
+    return <div className="round-tag">{label}</div>;
   }
   if (block.kind === "turn") {
     const mm = block.meta ?? {};
     const tok = Number(mm.answer_tokens ?? 0);
     const rate = Number(mm.tok_per_sec ?? 0);
+    const partial = Boolean(mm.partial);
     return (
-      <div className="turnline" title={`раундов ${Number(mm.rounds ?? 0)}, шагов ${Number(mm.steps ?? 0)}`}>
+      <div
+        className={`turnline${partial ? " partial" : ""}`}
+        title={`раундов ${Number(mm.rounds ?? 0)}, шагов ${Number(mm.steps ?? 0)}`}
+      >
         <span>⏱ {fmtMs(Number(mm.total_ms ?? 0))}</span>
         {rate > 0 && <span>⚡ {rate.toFixed(2)} ток/с</span>}
         <span>▣ {tok} токенов</span>
         {Number(mm.context_tokens) > 0 && <span>контекст {fmtTok(Number(mm.context_tokens))}</span>}
-        <span>остановка: {stopText(String(mm.finish ?? ""))}</span>
+        <span>остановка: {stopText(String(mm.finish ?? ""), Boolean(mm.capped))}</span>
         {Boolean(mm.compacted) && <span className="sb-compact">контекст сжат</span>}
+        {partial && <span className="sb-compact">счёт идёт…</span>}
       </div>
     );
   }
@@ -638,18 +656,26 @@ function BlockView({
     const ms = block.meta?.ms as number | undefined;
     const output = (block.meta?.output as string) ?? "";
     const shot = shotRel(output);
+    const t = toolTitle(name, args);
     return (
       <div className="tcard">
         <div className="r">
           <span className={`chip ${done ? (ok ? "ok" : "err") : ""}`}>{done ? (ok ? "✓" : "✗") : "…"}</span>
-          <b style={{ fontFamily: "var(--mono)" }}>{name}</b>
+          <b>{t.title}</b>
           {done && ms !== undefined && <span style={{ color: "var(--text-3)" }}>{fmtMs(ms)}</span>}
           {done && output && <span style={{ color: "var(--text-3)" }}>{fmtBytes(output.length)}</span>}
         </div>
-        {args && <div style={{ color: "var(--text-3)", font: "11px var(--mono)" }}>{oneLine(args)}</div>}
+        {t.detail && <div className="tcard-sub">{t.detail}</div>}
+        {t.path && (
+          <div className="tcard-path" title={absPath(wsPath, t.path)}>
+            {absPath(wsPath, t.path)}
+          </div>
+        )}
+        {name === "edit_file" && <EditDiff args={args} />}
+        {name === "write_file" && <ContentPreview args={args} />}
         {shot && readImage && <ShotPreview readImage={readImage} rel={shot} />}
         {output && (
-          <details className="toutput" open={name !== "screenshot"}>
+          <details className="toutput" open={name !== "screenshot" && name !== "write_file" && name !== "edit_file"}>
             <summary>
               вывод · {output.split("\n").length} строк · {fmtBytes(output.length)}
             </summary>
@@ -660,6 +686,56 @@ function BlockView({
     );
   }
   return <div className="turn answer">{block.text}</div>;
+}
+
+/** Человекочитаемое имя вызова: «Чтение файла …» вместо read_file + сырой JSON.
+    `path` — путь аргумента (для файловых инструментов), чтобы под заголовком
+    показать полный абсолютный путь мелким шрифтом. */
+function toolTitle(name: string, args: string): { title: string; detail: string; path: string } {
+  let a: Record<string, unknown> = {};
+  try {
+    a = JSON.parse(args) as Record<string, unknown>;
+  } catch {
+    // аргументы бывают обрезаны на полслове посреди стриминга — не беда
+  }
+  const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
+  switch (name) {
+    case "read_file": {
+      const bits = [a.offset ? `с строки ${a.offset}` : "", a.limit ? `${a.limit} строк` : ""].filter(Boolean).join(", ");
+      return { title: `Чтение файла «${str("path")}»`, detail: bits, path: str("path") };
+    }
+    case "write_file":
+      return {
+        title: `Запись файла «${str("path")}»`,
+        detail: "",
+        path: str("path"),
+      };
+    case "edit_file":
+      return { title: `Правка файла «${str("path")}»`, detail: "", path: str("path") };
+    case "list_dir": {
+      const p = str("path");
+      return { title: p && p !== "." ? `Просмотр папки «${p}»` : "Просмотр папки проекта", detail: "", path: p };
+    }
+    case "exec":
+      // в ядре exec — это PowerShell (pwsh -Command), а не «exec»
+      return { title: "PowerShell", detail: clip(oneLine(str("command")), 140), path: "" };
+    case "screenshot":
+      return { title: "Снимок экрана", detail: "", path: "" };
+    default:
+      return { title: name, detail: clip(oneLine(args), 120), path: "" };
+  }
+}
+
+/** полный путь для подзаголовка: относительный от корня проекта → абсолютный (windows) */
+function absPath(wsPath: string | null, p: string): string {
+  if (!p) return "";
+  if (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\") || p.startsWith("/")) return p;
+  if (!wsPath) return p;
+  return `${wsPath.replace(/[\\/]+$/, "")}\\${p.replace(/^[\\/]+/, "").replace(/\//g, "\\")}`;
+}
+
+function clip(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
 /** вывод инструмента: длинное не показываем целиком — начало, «ещё N строк», конец */
@@ -679,6 +755,88 @@ export function OutputView({ text }: { text: string }) {
       <pre className="tail">{lines.slice(lines.length - TAIL).join("\n")}</pre>
     </>
   );
+}
+
+/** правка файла: построчный дифф old_text → new_text, чтобы было видно «что на что» */
+export function EditDiff({ args }: { args: string }) {
+  const a = parseArgs(args);
+  const old = typeof a.old_text === "string" ? a.old_text : "";
+  const nw = typeof a.new_text === "string" ? a.new_text : "";
+  if (!old && !nw) return null;
+  const dl = diffLines(old, nw);
+  if (!dl) {
+    return (
+      <details className="tdiff" open>
+        <summary>замена · фрагмент слишком большой для построчного диффа</summary>
+        <div className="tdiff-body">
+          <div className="dl dl-del">
+            <span className="dl-sign">−</span>
+            <span className="dl-text">было: {clip(oneLine(old), 200)}</span>
+          </div>
+          <div className="dl dl-add">
+            <span className="dl-sign">+</span>
+            <span className="dl-text">стало: {clip(oneLine(nw), 200)}</span>
+          </div>
+        </div>
+      </details>
+    );
+  }
+  const { del, add } = diffCounts(dl);
+  const shown = trimDiff(dl);
+  return (
+    <details className="tdiff" open>
+      <summary>
+        замена · −{del} +{add} строк
+      </summary>
+      <div className="tdiff-body">
+        {shown.map((l, i) => (
+          <div key={i} className={`dl dl-${l.kind}`}>
+            <span className="dl-sign">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+            <span className="dl-text">{l.text || "\u00A0"}</span>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** запись файла: показываем САМО содержимое (зелёными строками), а не только размер */
+export function ContentPreview({ args }: { args: string }) {
+  const [full, setFull] = useState(false);
+  const content = typeof parseArgs(args).content === "string" ? (parseArgs(args).content as string) : "";
+  if (!content) return null;
+  const lines = content.split("\n");
+  const HEAD = 24;
+  const shownLines = full ? lines : lines.slice(0, HEAD);
+  const hidden = lines.length - shownLines.length;
+  return (
+    <details className="tdiff" open>
+      <summary>
+        записано · {lines.length} строк · {fmtBytes(content.length)}
+      </summary>
+      <div className="tdiff-body">
+        {shownLines.map((ln, i) => (
+          <div key={i} className="dl dl-add">
+            <span className="dl-sign">+</span>
+            <span className="dl-text">{ln || "\u00A0"}</span>
+          </div>
+        ))}
+        {hidden > 0 && (
+          <button className="out-more" onClick={() => setFull(true)} title="показать всё содержимое">
+            … ещё {hidden} строк · показать всё
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function parseArgs(args: string): Record<string, unknown> {
+  try {
+    return JSON.parse(args) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 /** относительный путь PNG: temp/… (рядом с exe) или исторический shots/… */
@@ -713,11 +871,13 @@ function ShotPreview({ readImage, rel }: { readImage: (rel: string) => Promise<s
 function StatBar({
   m,
   report,
+  settings,
   onReport,
   onCompact,
 }: {
   m: SessionMetrics | null;
   report: ContextReport | null;
+  settings: GuiSettings | null;
   onReport: () => void;
   onCompact: () => void;
 }) {
@@ -728,6 +888,9 @@ function StatBar({
     if (next) onReport();
   };
   const budget = m?.contextBudget || report?.budget || 0;
+  // откуда бюджет: окно модели (как в ядре) или настройка — если окно не известно
+  const budgetSrc =
+    m?.budgetSource ?? report?.budgetSource ?? (settings ? contextSource(activeModel(settings)) : undefined);
   // в старых сессиях метрик нет (contextTokens = 0) — берём разбивку от ядра
   const reportTotal = (report?.system ?? 0) + (report?.tools ?? 0) + (report?.messages ?? 0);
   const ctx = m?.contextTokens || reportTotal;
@@ -778,6 +941,7 @@ function StatBar({
               ~{fmtTok(ctx)} из {fmtTok(budget)}
             </b>
           </div>
+          <div className="sb-row"><span>Бюджет</span><b>{budgetSrc === "model" ? "из окна модели" : "из настройки"}</b></div>
           <div className="sb-bar wide">
             <i style={{ width: `${pct}%` }} />
           </div>
@@ -819,7 +983,7 @@ function StatBar({
           <div className="sb-row"><span>Последний ход</span><b>{t ? fmtMs(Number(t.total_ms)) : "—"}</b></div>
           <div className="sb-row"><span>Первый символ (TTFT)</span><b>{t ? fmtMs(Number(t.ttft_ms)) : "—"}</b></div>
           <div className="sb-row"><span>Раундов в последнем ходе</span><b>{t ? Number(t.rounds) : "—"}</b></div>
-          <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "")}</b></div>
+          <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "", Boolean(t?.capped))}</b></div>
         </div>
       )}
     </div>
@@ -834,7 +998,8 @@ function turnRate(t: TurnStats): number {
 }
 
 /** Причина остановки ответа по-русски (то же, что печатает ядро). */
-function stopText(finish: string): string {
+function stopText(finish: string, capped = false): string {
+  if (capped) return "лимит раундов";
   switch (finish) {
     case "":
       return "—";
@@ -864,9 +1029,17 @@ function statusOf(blocks: Block[]): string {
   const b = [...blocks].reverse().find((x) => x.kind !== "notice");
   if (!b) return "запрос отправлен…";
   if (b.kind === "reasoning") return "думаю…";
-  if (b.kind === "tool") return b.meta?.done ? "жду продолжение…" : `выполняю ${String(b.meta?.name ?? "инструмент")}…`;
+  if (b.kind === "tool")
+    return b.meta?.done
+      ? "жду продолжение…"
+      : `выполняю: ${toolTitle(String(b.meta?.name ?? "инструмент"), String(b.meta?.arguments ?? "")).title.toLowerCase()}…`;
   if (b.kind === "answer") return "пишу ответ…";
-  if (b.kind === "round") return `раунд ${b.meta?.round ?? "?"}…`;
+  if (b.kind === "round") {
+    const n = b.meta?.round ?? "?";
+    if (b.meta?.last) return "итог без инструментов…";
+    const max = Number(b.meta?.max ?? 0);
+    return max > 0 ? `раунд ${n} из ${max}…` : `раунд ${n}…`;
+  }
   if (b.kind === "user") return "отправляю…";
   return "работает…";
 }

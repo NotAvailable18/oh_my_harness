@@ -1,7 +1,8 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
 import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, TurnStats, Workspace } from "../types";
-import { silentWav } from "./attachments";
+import { silentWav, activeModel } from "./attachments";
+import { contextBudget, contextSource } from "./context";
 
 /** блок таймлайна без id: id назначает App */
 export type TimelineBlock = Omit<Block, "id">;
@@ -30,11 +31,17 @@ export interface Backend {
   /** нативный пикер папок Windows; в mock — null */
   pickFolder(): Promise<string | null>;
   listSessions(workspaceId: string): Promise<SessionMeta[]>;
+  /** удалить сессию: файл jsonl стирается безвозвратно (медиа остаётся) */
+  deleteSession(workspaceId: string, sessionId: string): Promise<boolean>;
+  /** сессию в архив проекта — обратимо через listArchivedSessions/restoreSession */
+  archiveSession(workspaceId: string, sessionId: string): Promise<boolean>;
+  listArchivedSessions(workspaceId: string): Promise<SessionMeta[]>;
+  restoreSession(workspaceId: string, sessionId: string): Promise<boolean>;
   /** таймлайн сохранённой сессии: user/answer/reasoning/tool (+вложения из media/) */
   loadSession(workspaceId: string, sessionId: string): Promise<TimelineBlock[]>;
   /** превью PNG из папки проекта (`shots/…`) как data: URL; null, если файла нет или он крупный */
   readImage(workspaceId: string, rel: string): Promise<string | null>;
-  createSession(workspaceId: string, title?: string, profile?: string): Promise<SessionMeta>;
+  createSession(workspaceId: string, title?: string, profile?: string, providerId?: string | null, modelId?: string | null): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
   /** профили агента (встроенные + пользовательские) */
@@ -43,6 +50,8 @@ export interface Backend {
   deleteProfile(id: string): Promise<boolean>;
   /** профиль ещё не начатого чата (сообщений в сессии быть не должно) */
   setSessionProfile(workspaceId: string, sessionId: string, profile: string): Promise<boolean>;
+  /** привязать модель к сессии — следующий ход этого чата пойдёт этой моделью */
+  setSessionModel(workspaceId: string, sessionId: string, providerId: string, modelId: string): Promise<boolean>;
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
   /** что занимает контекст (системный промпт / схемы тулов / история / конспект) */
@@ -88,11 +97,19 @@ async function tauriBridge(): Promise<Backend> {
     restoreWorkspace: (id) => invoke<Workspace>("restore_workspace", { id }),
     pickFolder: () => invoke<string | null>("pick_folder"),
     listSessions: (workspaceId) => invoke<SessionMeta[]>("list_sessions", { workspaceId }),
+    deleteSession: (workspaceId, sessionId) =>
+      invoke<boolean>("delete_session", { workspaceId, sessionId }),
+    archiveSession: (workspaceId, sessionId) =>
+      invoke<boolean>("archive_session", { workspaceId, sessionId }),
+    listArchivedSessions: (workspaceId) =>
+      invoke<SessionMeta[]>("list_archived_sessions", { workspaceId }),
+    restoreSession: (workspaceId, sessionId) =>
+      invoke<boolean>("restore_session", { workspaceId, sessionId }),
     loadSession: (workspaceId, sessionId) =>
       invoke<TimelineBlock[]>("load_session", { workspaceId, sessionId }),
     readImage: (workspaceId, rel) => invoke<string | null>("read_image", { workspaceId, rel }),
-    createSession: (workspaceId, title, profile) =>
-      invoke<SessionMeta>("create_session", { workspaceId, title, profile }),
+    createSession: (workspaceId, title, profile, providerId, modelId) =>
+      invoke<SessionMeta>("create_session", { workspaceId, title, profile, provider: providerId ?? null, model: modelId ?? null }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
     saveSettings: (settings) => invoke<void>("save_settings", { settings }),
     listProfiles: () => invoke<Profile[]>("list_profiles"),
@@ -100,6 +117,8 @@ async function tauriBridge(): Promise<Backend> {
     deleteProfile: (id) => invoke<boolean>("delete_profile", { id }),
     setSessionProfile: (workspaceId, sessionId, profile) =>
       invoke<boolean>("set_session_profile", { workspaceId, sessionId, profile }),
+    setSessionModel: (workspaceId, sessionId, providerId, modelId) =>
+      invoke<boolean>("set_session_model", { workspaceId, sessionId, providerId, modelId }),
     listTools: () => invoke<string[]>("list_tools"),
     contextReport: (workspaceId, sessionId) =>
       invoke<ContextReport | null>("context_report", { workspaceId, sessionId }),
@@ -204,6 +223,8 @@ export function mockBackend(): Backend {
   const archives: ArchivedWorkspace[] = [];
   /** сессии архивированных проектов: вернуть = поставить их обратно */
   const archivedSessions: Record<string, SessionMeta[]> = {};
+  /** архив отдельных сессий (не проекта): mirror <data>/projects/…/archive_sessions */
+  const sessionArchive: Record<string, SessionMeta[]> = {};
   // «собрать информацию о проекте» в mock: записанная Project_Docs появляется в панели
   const projectDocs: Record<string, DocFile[]> = {};
   const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
@@ -290,7 +311,7 @@ export function mockBackend(): Backend {
     context_budget_tokens: 16000,
     auto_compact: true,
     compact_trigger_percent: 72,
-    max_tool_rounds: 12,
+    max_tool_rounds: 24,
     show_reasoning: true,
     pretty: true,
     reasoning_mode: "on",
@@ -360,8 +381,8 @@ export function mockBackend(): Backend {
       sessions[w.id] = archivedSessions[w.id] ?? [];
       return w;
     },
-    listSessions: async (workspaceId) => sessions[workspaceId] ?? [],
-    createSession: async (workspaceId, title, profile) => {
+    listSessions: async (workspaceId) => (sessions[workspaceId] ?? []).map((x) => ({ ...x })),
+    createSession: async (workspaceId, title, profile, providerId, modelId) => {
       const meta: SessionMeta = {
         id: `s-${Date.now()}`,
         path: `.moh/sessions/s-${Date.now()}.jsonl`,
@@ -370,9 +391,33 @@ export function mockBackend(): Backend {
         est_tokens: 0,
         updated_at: new Date().toISOString(),
         profile: profile ?? settings.profile_id,
+        provider: providerId ?? null,
+        model: modelId ?? null,
       };
       (sessions[workspaceId] ??= []).unshift(meta);
       return meta;
+    },
+    deleteSession: async (workspaceId, sessionId) => {
+      const list = sessions[workspaceId] ?? [];
+      const i = list.findIndex((s) => s.id === sessionId);
+      if (i < 0) throw new Error(`сессия не найдена: ${sessionId}`);
+      list.splice(i, 1);
+      return true;
+    },
+    archiveSession: async (workspaceId, sessionId) => {
+      const list = sessions[workspaceId] ?? [];
+      const i = list.findIndex((s) => s.id === sessionId);
+      if (i < 0) throw new Error(`сессия не найдена: ${sessionId}`);
+      (sessionArchive[workspaceId] ??= []).unshift(list.splice(i, 1)[0]);
+      return true;
+    },
+    listArchivedSessions: async (workspaceId) => (sessionArchive[workspaceId] ?? []).slice(),
+    restoreSession: async (workspaceId, sessionId) => {
+      const arch = sessionArchive[workspaceId] ?? [];
+      const i = arch.findIndex((s) => s.id === sessionId);
+      if (i < 0) throw new Error(`в архиве нет сессии: ${sessionId}`);
+      (sessions[workspaceId] ??= []).unshift(arch.splice(i, 1)[0]);
+      return true;
     },
     getSettings: async () => settings,
     saveSettings: async (s) => {
@@ -399,11 +444,24 @@ export function mockBackend(): Backend {
       s.profile = profile;
       return true;
     },
+    setSessionModel: async (workspaceId, sessionId, providerId, modelId) => {
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      if (!s) throw new Error("сессия не найдена");
+      s.provider = providerId;
+      s.model = modelId;
+      return true;
+    },
     listTools: async () => TOOLS,
     contextReport: async (workspaceId, sessionId) => {
       await sleep(40);
-      const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      const used = s?.messages ?? 0;
       const history = used * 900 + 1200;
+      // модель сессии: привязанная важнее глобально активной
+      const mm =
+        s?.provider && s?.model
+          ? settings.providers.find((x) => x.id === s.provider)?.models.find((m) => m.id === s.model) ?? null
+          : activeModel(settings);
       return {
         system: 3700,
         tools: 12300,
@@ -413,15 +471,21 @@ export function mockBackend(): Backend {
         covered: 0,
         count: 0,
         compacted: false,
-        budget: settings.context_budget_tokens,
-        model: settings.selected_model ?? "scripted-model",
+        budget: contextBudget(mm, settings.context_budget_tokens),
+        budgetSource: contextSource(mm),
+        model: s?.model ?? settings.selected_model ?? "scripted-model",
         messages_total: used,
       };
     },
     sessionStats: async (workspaceId, sessionId) => {
       await sleep(30);
-      const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      const used = s?.messages ?? 0;
       const turns = used > 0 ? Math.max(1, Math.floor(used / 3)) : 0;
+      const mm =
+        s?.provider && s?.model
+          ? settings.providers.find((x) => x.id === s.provider)?.models.find((m) => m.id === s.model) ?? null
+          : activeModel(settings);
       return {
         turns,
         steps: turns * 2,
@@ -430,7 +494,8 @@ export function mockBackend(): Backend {
         cachedTokens: turns * 5120,
         llmMs: turns * 6600,
         toolsMs: turns * 2320,
-        contextBudget: settings.context_budget_tokens,
+        contextBudget: contextBudget(mm, settings.context_budget_tokens),
+        budgetSource: contextSource(mm),
         hasStats: turns > 0,
         contextTokens: turns * 5622,
         lastTurn: turns > 0 ? MOCK_TURN : null,
@@ -474,16 +539,33 @@ export function mockBackend(): Backend {
       if (meta) meta.messages += 2;
       const model = modelId ?? settings.selected_model ?? "scripted-model";
       emit({ type: "notice", text: `сборка документации проекта · модель: ${providerId ? `${providerId}/` : ""}${model}` });
-      emit({ type: "round", round: 1 });
+      const cap = settings.max_tool_rounds;
+      const snap = (_round: number, rounds: number, calls: number, prompt: number, completion: number, ctx: number, finish: string): TurnStats => ({
+        ...MOCK_TURN,
+        rounds,
+        tool_calls: calls,
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        context_tokens: ctx,
+        finish,
+        capped: false,
+        turn_id: 1,
+        partial: true,
+      });
+      emit({ type: "round", round: 1, max: cap });
       emit({ type: "tool_start", name: "list_dir", arguments: '{"path":"."}' });
       await sleep(140);
       emit({ type: "tool_end", name: "list_dir", ok: true, ms: 140, output: "src/\nsrc-tauri/\nui/\nCargo.toml\nREADME.md" });
+      emit({ type: "round_end", round: 1, stats: snap(1, 1, 1, 4200, 60, 4200, "tool_calls") });
+      emit({ type: "round", round: 2, max: cap });
       const files = ["01_obzor.md", "02_stek.md", "03_karta.md", "04_zapusk.md"];
       for (const f of files) {
         emit({ type: "tool_start", name: "write_file", arguments: `{"path":"Project_Docs/${f}"}` });
         await sleep(90);
         emit({ type: "tool_end", name: "write_file", ok: true, ms: 40, output: "записано" });
       }
+      emit({ type: "round_end", round: 2, stats: snap(2, 2, 5, 9400, 180, 5200, "tool_calls") });
+      emit({ type: "round", round: 3, max: cap });
       projectDocs[workspaceId] = [
         { name: "01_obzor.md", preview: "# Обзор\n\nЯдро агента на Rust: цикл, SSE-раздумья, JSONL-сессии." },
         { name: "02_stek.md", preview: "# Стек\n\nRust, Tauri 2, React, Vite, Vitest." },
@@ -494,7 +576,8 @@ export function mockBackend(): Backend {
         emit({ type: "delta", text: part });
         await sleep(60);
       }
-      emit({ type: "turn_end", stats: MOCK_TURN });
+      emit({ type: "round_end", round: 3, stats: snap(3, 3, 5, 14700, 348, 5300, "stop") });
+      emit({ type: "turn_end", stats: { ...MOCK_TURN, tool_calls: 5, partial: false, turn_id: 1 } });
       emit({ type: "done", error: null });
     },
     fetchModels: async (providerId) => {
@@ -553,7 +636,28 @@ export function mockBackend(): Backend {
           text: `вложений: ${attachments.length} — ${attachments.map((a) => `${a.name} (${a.kind})`).join(", ")}`,
         });
       }
-      emit({ type: "round", round: 1 });
+      // живой учёт: после каждого раунда — partial-метрики, как в ядре (round_end)
+      const cap = settings.max_tool_rounds;
+      let acc = { rounds: 0, prompt: 0, completion: 0, reasoning: 0, cached: 0, rms: 0, ams: 0, tms: 0, calls: 0 };
+      const live = (finish: string, ctx: number, extraMs: number): TurnStats => ({
+        ...MOCK_TURN,
+        rounds: acc.rounds,
+        prompt_tokens: acc.prompt,
+        completion_tokens: acc.completion,
+        reasoning_tokens: acc.reasoning,
+        cached_tokens: acc.cached,
+        reasoning_ms: acc.rms,
+        answer_ms: acc.ams,
+        tools_ms: acc.tms,
+        tool_calls: acc.calls,
+        finish,
+        context_tokens: ctx,
+        total_ms: extraMs,
+        capped: false,
+        turn_id: 1,
+        partial: true,
+      });
+      emit({ type: "round", round: 1, max: cap });
       for (const part of ["Разбираю запрос: ", `«${text.slice(0, 40)}». `, "Сначала посмотрю ", "структуру проекте."]) {
         emit({ type: "reasoning", text: part });
         await sleep(60);
@@ -568,7 +672,9 @@ export function mockBackend(): Backend {
         ms: 180,
         output: "agent.rs (4.6 KB)\nconfig.rs (3.9 KB)\nllm.rs (13.7 KB)\nrender.rs (13.2 KB)\nsession.rs (3.6 KB)\ntools.rs (8.4 KB)",
       });
-      emit({ type: "round", round: 2 });
+      acc = { rounds: 1, prompt: 4200, completion: 110, reasoning: 96, cached: 3900, rms: 2400, ams: 0, tms: 180, calls: 1 };
+      emit({ type: "round_end", round: 1, stats: live("tool_calls", 4200, 3200) });
+      emit({ type: "round", round: 2, max: cap });
       emit({ type: "tool_start", name: "exec", arguments: '{"command":"cargo test","shell":"powershell"}' });
       await sleep(260);
       emit({
@@ -597,7 +703,9 @@ export function mockBackend(): Backend {
           "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
         ].join("\n"),
       });
-      emit({ type: "round", round: 3 });
+      acc = { rounds: 2, prompt: 8600, completion: 190, reasoning: 150, cached: 8300, rms: 4000, ams: 0, tms: 2320, calls: 2 };
+      emit({ type: "round_end", round: 2, stats: live("tool_calls", 5622, 6800) });
+      emit({ type: "round", round: 3, max: cap });
       for (const part of ["Файлы прочитаны. ", "Соберу ответ: ", "ядро на Rust, GUI на Tauri."] as string[]) {
         emit({ type: "reasoning", text: part });
         await sleep(50);
@@ -611,6 +719,8 @@ export function mockBackend(): Backend {
         emit({ type: "delta", text: part });
         await sleep(90);
       }
+      acc = { rounds: 3, prompt: 12900, completion: 348, reasoning: 154, cached: 12500, rms: 4000, ams: 2600, tms: 2320, calls: 2 };
+      emit({ type: "round_end", round: 3, stats: live("stop", 5622, 9400) });
       emit({
         type: "turn_end",
         stats: {
@@ -631,6 +741,9 @@ export function mockBackend(): Backend {
           finish: "stop",
           context_tokens: 5622,
           compacted: false,
+          capped: false,
+          turn_id: 1,
+          partial: false,
         },
       });
       emit({ type: "done", error: null });

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Block, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
+import { contextBudget, contextSource } from "../lib/context";
 
 interface Props {
   stats: TurnStats | null;
@@ -45,7 +46,13 @@ export default function Inspector(p: Props) {
               <h3>Контекст</h3>
               <dl className="kv">
                 <dt>Бюджет</dt>
-                <dd>{p.settings ? `${group(p.settings.context_budget_tokens)} ток.` : "—"}</dd>
+                <dd>
+                  {p.settings
+                    ? `${group(contextBudget(activeModel(p.settings), p.settings.context_budget_tokens))} ток. · ${
+                        contextSource(activeModel(p.settings)) === "model" ? "окно модели" : "настройка"
+                      }`
+                    : "—"}
+                </dd>
                 <dt>Сообщений</dt>
                 <dd>{p.session ? p.session.messages : 0}</dd>
                 <dt>Оценка окна</dt>

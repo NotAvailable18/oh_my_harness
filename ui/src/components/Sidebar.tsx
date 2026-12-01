@@ -28,6 +28,13 @@ interface Props {
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onBackToProjects: () => void;
+  /** выход из открытого чата к панели проекта (клик по закреплённому проекту) */
+  onExitSession: () => void;
+  /** архив отдельных сессий этого проекта */
+  sessionArchives: SessionMeta[];
+  onArchiveSession: (id: string) => void;
+  onDeleteSession: (id: string) => void;
+  onRestoreSession: (id: string) => void;
   onOpenSettings: () => void;
   fake: boolean;
   tauri: boolean;
@@ -42,10 +49,17 @@ export default function Sidebar(p: Props) {
         <span className="name">Moh</span>
       </div>
 
-      {/* выбранный проект закреплён над списком */}
+      {/* выбранный проект закреплён над списком; клик — выход из чата к панели проекта */}
       {activeWs && (
         <div className="pinned">
-          <div className="pinned-card">
+          <div
+            className="pinned-card clickable"
+            role="button"
+            tabIndex={0}
+            title="к панели проекта (сессия закроется)"
+            onClick={p.onExitSession}
+            onKeyDown={(e) => e.key === "Enter" && p.onExitSession()}
+          >
             <span className="glyph">{activeWs.icon ?? "⧉"}</span>
             <span className="body">
               <span className="t">{activeWs.name}</span>
@@ -111,6 +125,7 @@ export default function Sidebar(p: Props) {
               key={s.id}
               className={`card${s.id === p.activeSessionId ? " active" : ""}`}
               onClick={() => p.onSelectSession(s.id)}
+              title={s.id === p.activeSessionId ? "клик — выйти из чата к панели проекта" : undefined}
             >
               <span className="glyph">◫</span>
               <span className="body">
@@ -126,8 +141,45 @@ export default function Sidebar(p: Props) {
                   <span>{p.model}</span>
                 </span>
               </span>
+              <span className="row-acts">
+                <span
+                  className="row-act"
+                  title="в архив (вернуть можно там же)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onArchiveSession(s.id);
+                  }}
+                >
+                  ⤓
+                </span>
+                <span
+                  className="row-act del"
+                  title="удалить сессию"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onDeleteSession(s.id);
+                  }}
+                >
+                  🗑
+                </span>
+              </span>
             </button>
           ))}
+
+        {activeWs && p.sessionArchives.length > 0 && (
+          <>
+            <div className="side-label">Архив сессий</div>
+            {p.sessionArchives.map((s) => (
+              <div key={s.id} className="arch-row" title={s.path}>
+                <span className="glyph">🗄</span>
+                <span className="t">
+                  {s.title} · {s.messages} сообщ.
+                </span>
+                <button onClick={() => p.onRestoreSession(s.id)}>Вернуть</button>
+              </div>
+            ))}
+          </>
+        )}
 
         {activeWs && (
           <button className="nav-row" onClick={p.onNewSession}>

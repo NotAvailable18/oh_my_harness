@@ -330,6 +330,16 @@ select:focus {
   border: 1px solid rgba(139, 92, 246, 0.26);
 }
 
+/* клик по закреплённому проекту = выход из чата к панели проекта */
+.pinned-card.clickable {
+  cursor: pointer;
+}
+
+.pinned-card.clickable:hover {
+  border-color: rgba(139, 92, 246, 0.6);
+  background: rgba(139, 92, 246, 0.16);
+}
+
 .projects,
 .sessions {
   padding: 0 calc(var(--pad) * 0.55);
@@ -714,13 +724,102 @@ select:focus {
 
 .tcard pre {
   margin: 0;
-  padding: 0.5rem 0.65rem;
+  padding: 0.4rem 0.5rem;
+  tab-size: 2;
   border-radius: var(--r-sm);
   background: rgba(0, 0, 0, 0.5);
   font: 0.8rem/1.45 var(--mono);
   color: var(--text-2);
   max-height: 10rem;
   overflow: auto;
+}
+
+/* подробность вызова: путь/команда под человекочитаемым заголовком */
+.tcard-sub {
+  color: var(--text-3);
+  font: 11px var(--mono);
+  word-break: break-all;
+}
+
+/* полный абсолютный путь файла — самая мелкая строка тулкарточки */
+.tcard-path {
+  color: var(--text-3);
+  opacity: 0.72;
+  font: 10px var(--mono);
+  word-break: break-all;
+}
+
+/* предпросмотр правки/записи внутри тулкарточки */
+.tdiff {
+  margin-top: 6px;
+}
+
+.tdiff summary {
+  font: 10.5px var(--mono);
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+}
+
+.tdiff summary::-webkit-details-marker {
+  display: none;
+}
+
+.tdiff summary::before {
+  content: "▸ ";
+  color: var(--accent);
+}
+
+.tdiff[open] summary::before {
+  content: "▾ ";
+}
+
+.tdiff-body {
+  margin-top: 4px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.3);
+  overflow: auto;
+  max-height: 18rem;
+}
+
+/* одна строка диффа: знак + текст, фон по смыслу */
+.dl {
+  display: flex;
+  gap: 6px;
+  padding: 1px 8px;
+  font: 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+  tab-size: 2;
+}
+
+.dl-sign {
+  flex: 0 0 1ch;
+  color: var(--text-3);
+  user-select: none;
+}
+
+.dl-del {
+  background: rgba(239, 106, 106, 0.12);
+  color: var(--err);
+}
+
+.dl-del .dl-sign {
+  color: var(--err);
+}
+
+.dl-add {
+  background: rgba(89, 217, 140, 0.1);
+  color: var(--ok);
+}
+
+.dl-add .dl-sign {
+  color: var(--ok);
+}
+
+.dl-ctx {
+  color: var(--text-3);
 }
 
 .warn-note {
@@ -1025,6 +1124,50 @@ select:focus {
 
 .turnline .sb-compact {
   color: var(--accent);
+}
+
+/* ход ещё идёт: живая строка метрик приглушена, мигает «счёт идёт…» */
+.turnline.partial {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+/* действия над сессией в сайдбаре: «в архив» и «удалить» — только при наведении */
+.card .row-acts {
+  display: none;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-left: auto;
+  align-self: center;
+}
+
+.card:hover .row-acts,
+.card.active .row-acts {
+  display: flex;
+}
+
+.row-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-3, rgba(255, 255, 255, 0.04));
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.row-act:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.row-act.del:hover {
+  color: var(--err);
+  border-color: var(--err);
 }
 
 /* строка сжатия контекста: «сжимаю…» → «сжат: N сообщений, освобождено ~X ток. » */
@@ -2471,6 +2614,7 @@ input[type="color"] {
 .toutput pre {
   max-height: 18rem;
   overflow: auto;
+  tab-size: 2;
 }
 
 /* длинный вывод показываем частями: начало — кнопка — конец */

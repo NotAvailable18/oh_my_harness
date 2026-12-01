@@ -28,6 +28,10 @@ export interface SessionMeta {
   updated_at: string;
   /** профиль заморожен при создании сессии */
   profile?: string | null;
+  /** провайдер, привязанный к сессии (пусто = глобально активный) */
+  provider?: string | null;
+  /** модель, привязанная к сессии (пусто = глобально активная) */
+  model?: string | null;
 }
 
 /** Профиль агента: свой системный промпт + разрешённые инструменты. */
@@ -159,6 +163,12 @@ export interface TurnStats {
   context_tokens?: number;
   /** в этом ходе ядро свернуло старую часть разговора в конспект */
   compacted?: boolean;
+  /** ход оборвался на лимите раундов: итог писался без инструментов */
+  capped?: boolean;
+  /** номер хода в сессии */
+  turn_id?: number;
+  /** метрики написаны посреди хода (живая панель), ход ещё не закрыт */
+  partial?: boolean;
 }
 
 /** Что занимает контекст (оценка ядра, ~3 символа на токен). */
@@ -173,6 +183,8 @@ export interface ContextReport {
   count: number;
   compacted: boolean;
   budget: number;
+  /** откуда бюджет: окно модели (`model`) или настройка (`settings`) */
+  budgetSource?: "model" | "settings";
   model: string;
   messages_total: number;
 }
@@ -187,8 +199,10 @@ export interface SessionMetrics {
   /** время модели и инструментов за сессию */
   llmMs: number;
   toolsMs: number;
-  /** бюджет контекста из настроек */
+  /** бюджет контекста: окно модели или настройка, если модель его не сообщает */
   contextBudget: number;
+  /** откуда взят бюджет: `model` — окно активной модели, `settings` — запасное значение */
+  budgetSource?: "model" | "settings";
   /** есть ли записанные метрики ходов (в старых сессиях их нет) */
   hasStats: boolean;
   /** токены посчитаны по тексту истории (старые сессии без метрик) */
@@ -200,7 +214,7 @@ export interface SessionMetrics {
 }
 
 export type MohEvent =
-  | { type: "round"; round: number }
+  | { type: "round"; round: number; max?: number; last?: boolean }
   | { type: "reasoning"; text: string }
   | { type: "reasoning_end"; chars: number; ms: number }
   | { type: "delta"; text: string }
@@ -209,6 +223,8 @@ export type MohEvent =
   | { type: "notice"; text: string }
   | { type: "compact_start"; messages: number }
   | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number }
+  /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
+  | { type: "round_end"; round: number; stats: TurnStats }
   | { type: "turn_end"; stats: TurnStats }
   | { type: "done"; error: string | null };
 

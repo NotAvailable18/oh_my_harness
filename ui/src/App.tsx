@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
 import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
-import { answerRate, fmtTok } from "./lib/format";
+import { answerRate, answerTokens, fmtTok } from "./lib/format";
+import { contextBudget, contextSource } from "./lib/context";
+import { activeModel } from "./lib/attachments";
 import ProjectDialog from "./components/ProjectDialog";
 import ProjectPanel from "./components/ProjectPanel";
 import ConfirmModal from "./components/ConfirmModal";
@@ -58,6 +60,56 @@ function resizeColumn(
   window.addEventListener("pointerup", up);
 }
 
+/** сводка сессии до начала хода: живой ход прибавляется к ней, а не заменяет её */
+function emptyMetrics(budget: number): SessionMetrics {
+  return {
+    turns: 0,
+    steps: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedTokens: 0,
+    llmMs: 0,
+    toolsMs: 0,
+    contextBudget: budget,
+    hasStats: false,
+    contextTokens: 0,
+    lastTurn: null,
+  };
+}
+
+/** строка метрик хода из TurnStats (живая — пока ход не закрыт) */
+function turnMeta(s: TurnStats) {
+  return {
+    total_ms: s.total_ms,
+    ttft_ms: s.ttft_ms,
+    tok_per_sec: s.provider_tok_per_sec > 0 ? s.provider_tok_per_sec : answerRate(s),
+    answer_tokens: answerTokens(s),
+    completion_tokens: s.completion_tokens,
+    prompt_tokens: s.prompt_tokens,
+    cached_tokens: s.cached_tokens ?? 0,
+    context_tokens: s.context_tokens ?? 0,
+    finish: s.finish ?? "",
+    rounds: s.rounds,
+    steps: s.tool_calls,
+    compacted: Boolean(s.compacted),
+    capped: Boolean(s.capped),
+    partial: Boolean(s.partial),
+    turn_id: s.turn_id ?? 0,
+  };
+}
+
+/** обновить строку этого же хода, а не добавлять новую на каждый раунд */
+function upsertTurnBlock(b: Block[], s: TurnStats): Block[] {
+  const meta = turnMeta(s);
+  const tid = s.turn_id ?? 0;
+  const idx = [...b].reverse().findIndex((x) => x.kind === "turn" && (x.meta?.turn_id ?? 0) === tid);
+  if (idx < 0) return [...b, { kind: "turn", id: nid(), meta }];
+  const i = b.length - 1 - idx;
+  const copy = [...b];
+  copy[i] = { ...copy[i], meta };
+  return copy;
+}
+
 export default function App() {
   const [backend, setBackend] = useState<Backend | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -96,8 +148,12 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   /** проекты в архиве (сессии переехали в <root>/archive/…) */
   const [archives, setArchives] = useState<ArchivedWorkspace[]>([]);
+  /** архив отдельных сессий текущего проекта */
+  const [sessArchives, setSessArchives] = useState<SessionMeta[]>([]);
   /** проект, для которого открыто окно подтверждения архивации */
   const [confirmArchive, setConfirmArchive] = useState<Workspace | null>(null);
+  /** сессия, которую подтверждают на удаление */
+  const [confirmDel, setConfirmDel] = useState<SessionMeta | null>(null);
 
   // live streaming counters for the inspector
   const live = useRef({ startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" });
@@ -108,7 +164,37 @@ export default function App() {
   /** подписка на события живёт один рендер — проект и сборку читаем через refs */
   const wsIdRef = useRef<string | null>(null);
   wsIdRef.current = wsId;
+  // открытая сессия для обработчика событий: он подписан один раз и иначе замкнёт
+  // устаревший sessionId — события хода льлись бы в чужой/пустой таймлайн
+  const openSidRef = useRef<string | null>(null);
+  openSidRef.current = sessionId;
   const docsRef = useRef(false);
+  /** сводка сессии ДО этого хода: живой ход прибавляется к ней, а не перезаписывает */
+  const turnBaseRef = useRef<SessionMetrics | null>(null);
+
+  function effectiveBudget(): number {
+    return viewSettings ? contextBudget(activeModel(viewSettings), viewSettings.context_budget_tokens) : 0;
+  }
+
+  /** прибавить к сводке текущий ход: метрики раундов кумулятивны, поэтому берём целиком */
+  function mergeTurn(s: TurnStats) {
+    const base = turnBaseRef.current ?? emptyMetrics(effectiveBudget());
+    setMetrics({
+      ...base,
+      turns: base.turns + 1,
+      steps: base.steps + s.tool_calls,
+      promptTokens: base.promptTokens + s.prompt_tokens,
+      completionTokens: base.completionTokens + s.completion_tokens,
+      cachedTokens: base.cachedTokens + (s.cached_tokens ?? 0),
+      llmMs: base.llmMs + s.reasoning_ms + s.answer_ms,
+      toolsMs: base.toolsMs + s.tools_ms,
+      contextBudget: effectiveBudget(),
+      budgetSource: viewSettings ? contextSource(activeModel(viewSettings)) : undefined,
+      hasStats: true,
+      contextTokens: s.context_tokens ?? s.prompt_tokens,
+      lastTurn: s,
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +288,13 @@ export default function App() {
     if (!backend || !wsId || buildingDocs) return;
     let sid: string;
     try {
-      const created = await backend.createSession(wsId, "документация проекта", profileId ?? settings?.profile_id);
+      const created = await backend.createSession(
+        wsId,
+        "документация проекта",
+        profileId ?? settings?.profile_id,
+        providerId ?? activeProviderId,
+        modelId ?? activeModelId,
+      );
       setSessions(await backend.listSessions(wsId));
       setSessionId(created.id);
       sid = created.id;
@@ -211,9 +303,24 @@ export default function App() {
       return;
     }
     loadedRef.current = sid;
-    setBlocks([]);
+    // первое сообщение сборки — то же, что отправляет ядро: показываем сразу,
+    // иначе чат пустой до перезахода в сессию
+    setBlocks([
+      {
+        kind: "user",
+        id: nid(),
+        text:
+          "Собери информацию о проекте и запиши её в папку Project_Docs (создай её, если её нет).\n" +
+          "Файлы: 01_obzor.md (о чём проект и зачем), 02_stek.md (языки, фреймворки, библиотеки — как понял по файлам), " +
+          "03_karta.md (структура: ключевые папки и файлы, что в них), 04_zapusk.md (как собирать, запускать, тестировать — точные команды), " +
+          "05_zametki.md (остальное: особенности, чего не хватает).\n" +
+          "Пиши по-русски, коротко и по делу, без воды. Сначала изучи проект (list_dir, read_file), потом запиши файлы write_file. " +
+          "В ответе перечисли созданные файлы.",
+      },
+    ]);
     setStats(null);
     setMetrics(null);
+    turnBaseRef.current = emptyMetrics(effectiveBudget());
     setError(null);
     setRunning(true);
     setBuildingDocs(true);
@@ -243,14 +350,32 @@ export default function App() {
     if (!backend) return;
     // список сессий показываем, но саму сессию НЕ открываем: чат пустой до выбора
     setSessions(await backend.listSessions(id));
+    setSessArchives(await backend.listArchivedSessions(id).catch(() => []));
     refreshProject(id);
   }
 
-  /** клик по сессии открывает её историю; повторный клик по уже открытой — ничего не делает */
+  /** выход из чата к панели проекта: клик по закреплённому проекту или повторный клик по сессии.
+      Можно выйти и во время хода — он продолжится в фоне, его события не льются в другие чаты */
+  function exitSession() {
+    setSessionId(null);
+    loadedRef.current = null;
+    setBlocks([]);
+    setStats(null);
+    setMetrics(null);
+    setCtxReport(null);
+    setError(null);
+    refreshProject(wsId);
+  }
+
+  /** клик по сессии открывает её историю; повторный клик по открытой — выход к панели проекта */
   async function selectSession(id: string) {
     if (!backend || !wsId) return;
-    if (id === sessionId) return; // уже открыта: не перезагружаем и не моргаем пустым чатом
-    if (running && runSidRef.current === id) return; // активный ход не перезаписываем
+    if (id === sessionId) {
+      exitSession(); // уже открыта: второй клик — назад, к панели проекта
+      return;
+    }
+    // можно открыть и сессию с идущим ходом: подтягиваем записанную с диска часть,
+    // живые события продолжат (guard в applyEvent льёт их только в открытую сессию)
     loadedRef.current = id;
     setSessionId(id);
     setBlocks([]);
@@ -298,11 +423,40 @@ export default function App() {
   }, [backend, wsId, sessionId, running]);
 
   function applyEvent(e: MohEvent) {
+    // события относятся к ходу в ОДНОЙ сессии. Если сейчас открыта другая —
+    // не льём чужой ответ/метрики в открытый чат; статус гасим только на done
+    if (runSidRef.current && runSidRef.current !== openSidRef.current) {
+      if (e.type === "done") {
+        setRunning(false);
+        runSidRef.current = null;
+        if (e.error) setError(e.error);
+        const w = wsIdRef.current;
+        if (w && backend) backend.listSessions(w).then(setSessions);
+        if (docsRef.current) {
+          docsRef.current = false;
+          setBuildingDocs(false);
+          refreshProject(w);
+        }
+      }
+      return;
+    }
     setError(null);
     switch (e.type) {
       case "round":
-        setBlocks((b) => [...b, { kind: "round", id: nid(), meta: { round: e.round } }]);
+        setBlocks((b) => [
+          ...b,
+          { kind: "round", id: nid(), meta: { round: e.round, max: e.max, last: e.last } },
+        ]);
         break;
+      case "round_end": {
+        // живой учёт хода: плитки и строка метрик обновляются после каждого раунда,
+        // не дожидаясь конца хода
+        const s = e.stats;
+        setStats(s);
+        mergeTurn(s);
+        setBlocks((b) => upsertTurnBlock(b, s));
+        break;
+      }
       case "reasoning": {
         live.current.reasoningChars += e.text.length;
         live.current.phase = "reasoning";
@@ -379,64 +533,15 @@ export default function App() {
           copy[i] = { ...copy[i], text: line, meta: { done: true } };
           return copy;
         });
-        refreshReport(wsId, sessionId);
+        refreshReport(wsIdRef.current, openSidRef.current);
         break;
       }
       case "turn_end": {
         const s = e.stats;
         setStats(s);
-        setBlocks((b) => [
-          ...b,
-          {
-            kind: "turn",
-            id: nid(),
-            meta: {
-              total_ms: s.total_ms,
-              ttft_ms: s.ttft_ms,
-              tok_per_sec: s.provider_tok_per_sec > 0 ? s.provider_tok_per_sec : answerRate(s),
-              answer_tokens: s.completion_tokens - s.reasoning_tokens,
-              completion_tokens: s.completion_tokens,
-              prompt_tokens: s.prompt_tokens,
-              cached_tokens: s.cached_tokens ?? 0,
-              context_tokens: s.context_tokens ?? 0,
-              finish: s.finish ?? "",
-              rounds: s.rounds,
-              steps: s.tool_calls,
-              compacted: Boolean(s.compacted),
-            },
-          },
-        ]);
-        setMetrics((m) => {
-          const budget = settings?.context_budget_tokens ?? 0;
-          const base =
-            m ?? {
-              turns: 0,
-              steps: 0,
-              promptTokens: 0,
-              completionTokens: 0,
-              cachedTokens: 0,
-              llmMs: 0,
-              toolsMs: 0,
-              contextBudget: budget,
-              hasStats: true,
-              contextTokens: 0,
-              lastTurn: null,
-            };
-          return {
-            turns: base.turns + 1,
-            steps: base.steps + s.tool_calls,
-            promptTokens: base.promptTokens + s.prompt_tokens,
-            completionTokens: base.completionTokens + s.completion_tokens,
-            cachedTokens: base.cachedTokens + (s.cached_tokens ?? 0),
-            llmMs: base.llmMs + s.reasoning_ms + s.answer_ms,
-            toolsMs: base.toolsMs + s.tools_ms,
-            contextBudget: budget,
-            contextTokens: s.context_tokens ?? s.prompt_tokens,
-            hasStats: true,
-            lastTurn: s,
-          };
-        });
-        refreshReport(wsId, sessionId);
+        mergeTurn(s);
+        setBlocks((b) => upsertTurnBlock(b, s));
+        refreshReport(wsIdRef.current, openSidRef.current);
         break;
       }
       case "done": {
@@ -518,14 +623,25 @@ export default function App() {
     let sid = sessionId;
     if (!sid) {
       try {
-        const created = await backend.createSession(wsId, undefined, profileId ?? settings?.profile_id);
+        const created = await backend.createSession(
+          wsId,
+          undefined,
+          profileId ?? settings?.profile_id,
+          activeProviderId,
+          activeModelId,
+        );
         setSessions(await backend.listSessions(wsId));
         setSessionId(created.id);
         sid = created.id;
+        setMetrics(null);
+        turnBaseRef.current = emptyMetrics(effectiveBudget());
       } catch (err) {
         setError(String(err));
         return;
       }
+    } else {
+      // панель не обнуляем: база для живой сводки — метрики до этого хода
+      turnBaseRef.current = metrics ?? emptyMetrics(effectiveBudget());
     }
     setBlocks((b) => [
       ...b,
@@ -539,7 +655,6 @@ export default function App() {
     setRunning(true);
     runSidRef.current = sid;
     setStats(null);
-    setMetrics(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
     try {
       await backend.runTurn(wsId, sid, text, attachments);
@@ -557,20 +672,40 @@ export default function App() {
     return ms > 200 ? (tokens * 1000) / ms : 0;
   }, [running, blocks]);
 
-  // активная модель: уровень раздумий выбирается у каждой модели свой
+  // активная модель: уровень раздумий выбирается у каждой модели свой;
+  // если в сессии модель привязана — она важнее глобально активной
+  const currentSession = useMemo(() => sessions.find((s) => s.id === sessionId) ?? null, [sessions, sessionId]);
   const activeProviderId = useMemo(() => {
     if (!settings) return null;
+    if (currentSession?.provider) return currentSession.provider;
     return settings.providers.find((p) => p.id === settings.active_provider)?.id ?? settings.providers[0]?.id ?? null;
-  }, [settings]);
+  }, [settings, currentSession]);
   const activeModelId = useMemo(() => {
     if (!settings) return null;
+    if (currentSession?.model) return currentSession.model;
     const p = settings.providers.find((x) => x.id === activeProviderId);
     return settings.selected_model ?? p?.selected_model ?? p?.models[0]?.id ?? null;
-  }, [settings, activeProviderId]);
+  }, [settings, activeProviderId, currentSession]);
+  /** настройки для открытой сессии: показ (шапка/инспектор/бюджет) по её модели */
+  const viewSettings = useMemo<GuiSettings | null>(() => {
+    if (!settings) return null;
+    if (!currentSession) return settings;
+    return {
+      ...settings,
+      active_provider: activeProviderId ?? settings.active_provider,
+      selected_model: activeModelId ?? settings.selected_model,
+    };
+  }, [settings, currentSession, activeProviderId, activeModelId]);
 
   async function newSession() {
     if (!backend || !wsId) return;
-    const s = await backend.createSession(wsId, undefined, profileId ?? settings?.profile_id);
+    const s = await backend.createSession(
+      wsId,
+      undefined,
+      profileId ?? settings?.profile_id,
+      activeProviderId,
+      activeModelId,
+    );
     setSessions(await backend.listSessions(wsId));
     setSessionId(s.id);
     setBlocks([]);
@@ -632,11 +767,79 @@ export default function App() {
     }
   }
 
+  /** если удаляемая/архивируемая сессия открыта — выходим к панели проекта */
+  function closeIfOpen(id: string) {
+    if (sessionId !== id) return;
+    setSessionId(null);
+    loadedRef.current = null;
+    setBlocks([]);
+    setStats(null);
+    setMetrics(null);
+    setCtxReport(null);
+    refreshProject(wsId);
+  }
+
+  async function archiveSessionNow(id: string) {
+    if (!backend || !wsId) return;
+    try {
+      await backend.archiveSession(wsId, id);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    closeIfOpen(id);
+    setSessions(await backend.listSessions(wsId));
+    setSessArchives(await backend.listArchivedSessions(wsId).catch(() => []));
+  }
+
+  async function deleteSessionNow(id: string) {
+    if (!backend || !wsId) return;
+    try {
+      await backend.deleteSession(wsId, id);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    closeIfOpen(id);
+    setSessions(await backend.listSessions(wsId));
+    setSessArchives(await backend.listArchivedSessions(wsId).catch(() => []));
+  }
+
+  async function restoreSessionNow(id: string) {
+    if (!backend || !wsId) return;
+    try {
+      await backend.restoreSession(wsId, id);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    setSessions(await backend.listSessions(wsId));
+    setSessArchives(await backend.listArchivedSessions(wsId).catch(() => []));
+  }
+
   async function patchSettings(mut: (s: GuiSettings) => GuiSettings) {
     if (!backend || !settings) return;
     const next = mut(structuredClone(settings));
     setSettings(next);
     await backend.saveSettings(next);
+  }
+
+  /** выбор модели в шапке чата: привязать к ТЕКУЩЕЙ сессии, а не ко всем сразу */
+  async function bindSessionModel(providerId: string, modelId: string) {
+    if (!backend || !wsId || !sessionId) return;
+    try {
+      await backend.setSessionModel(wsId, sessionId, providerId, modelId);
+      setSessions(await backend.listSessions(wsId));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  /** открытие настроек: подтягиваем диск — `fetch_models` в ядре сам пишет
+      слитые модели в settings.json, App без этого остался бы со старым списком */
+  function openSettings() {
+    setShowSettings(true);
+    if (backend) backend.getSettings().then(setSettings).catch(() => {});
   }
 
   /** правая панель подгоняется под окно: не больше 30% ширины и не больше места,
@@ -654,7 +857,7 @@ export default function App() {
         activeId={wsId}
         sessions={sessions}
         activeSessionId={sessionId}
-        model={settings?.selected_model ?? "—"}
+        model={viewSettings?.selected_model ?? "—"}
         onSelect={selectWorkspace}
         onAdd={() => setShowProject(true)}
         onArchive={(id) => setConfirmArchive(workspaces.find((w) => w.id === id) ?? null)}
@@ -663,7 +866,12 @@ export default function App() {
         onSelectSession={selectSession}
         onNewSession={newSession}
         onBackToProjects={backToProjects}
-        onOpenSettings={() => setShowSettings(true)}
+        onExitSession={exitSession}
+        sessionArchives={sessArchives}
+        onArchiveSession={(id) => void archiveSessionNow(id)}
+        onDeleteSession={(id) => setConfirmDel(sessions.find((s) => s.id === id) ?? null)}
+        onRestoreSession={(id) => void restoreSessionNow(id)}
+        onOpenSettings={openSettings}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
       />
@@ -689,7 +897,7 @@ export default function App() {
         <Chat
           blocks={blocks}
         running={running}
-        settings={settings}
+        settings={viewSettings}
         error={error}
         workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
         sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
@@ -711,7 +919,7 @@ export default function App() {
         report={ctxReport}
         onReport={() => refreshReport(wsId, sessionId)}
         onCompact={() => void manualCompact()}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={openSettings}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
         onReasoningLevel={(level) =>
@@ -745,9 +953,7 @@ export default function App() {
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
         onPickProfile={(id) => void pickProfile(id)}
-          onPickModel={(providerId, modelId) =>
-            void patchSettings((s) => ({ ...s, active_provider: providerId, selected_model: modelId }))
-          }
+          onPickModel={(providerId, modelId) => void bindSessionModel(providerId, modelId)}
         />
       )}
       <div
@@ -762,7 +968,7 @@ export default function App() {
         running={running}
         liveRate={liveRate}
         blocks={blocks}
-        settings={settings}
+        settings={viewSettings}
         workspace={workspaces.find((w) => w.id === wsId) ?? null}
         session={sessions.find((s) => s.id === sessionId) ?? null}
         profiles={profiles}
@@ -791,6 +997,21 @@ export default function App() {
           onConfirm={async () => {
             await archiveWs(confirmArchive.id);
             setConfirmArchive(null);
+          }}
+        />
+      )}
+
+      {confirmDel && (
+        <ConfirmModal
+          title="Удалить сессию?"
+          body={`«${confirmDel.title}» (${confirmDel.messages} сообщ.) будет удалена безвозвратно. Медиа (голос, картинки) останутся в папке данных. Нужна пауза — лучше «в архив».`}
+          confirmLabel="Удалить"
+          busyLabel="удаляю…"
+          danger
+          onClose={() => setConfirmDel(null)}
+          onConfirm={async () => {
+            await deleteSessionNow(confirmDel.id);
+            setConfirmDel(null);
           }}
         />
       )}
