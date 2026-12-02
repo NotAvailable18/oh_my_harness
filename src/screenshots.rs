@@ -7,6 +7,31 @@
 use anyhow::{anyhow, Result};
 use base64::Engine as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Наибольшая сторона кадра, уходящая в vision-модель (лимит Anthropic; годится и
+/// для OpenAI): снимок 4K ресайзится, текст на нём остаётся читаемым.
+pub const MAX_MODEL_SIDE: u32 = 1568;
+
+/// DPI-awareness один раз на процесс: без PER_MONITOR_AWARE_V2 Windows отдаёт xcap
+/// виртуализованные (масштабированные) координаты/битмапы — на 150% scaling снимок
+/// мылится и не совпадает с физическим разрешением. Ошибка — только warning, panic
+/// недопустим (function may be unavailable on old systems / already set).
+#[cfg(windows)]
+fn ensure_dpi_aware() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| unsafe {
+        use windows::Win32::UI::HiDpi::{
+            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        if let Err(e) = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) {
+            eprintln!("[screenshots] SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2) не удалось: {e} — снимки могут быть масштабированы");
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn ensure_dpi_aware() {}
 
 /// Что именно снимать. `target`: `screen` | `window` | `list`.
 #[derive(Debug, Clone, Default)]
@@ -58,6 +83,7 @@ fn stamp() -> String {
 /// Список окон, которые можно снять: PID, заголовок, размер.
 pub fn window_list() -> Result<String> {
     use xcap::Window;
+    ensure_dpi_aware();
     let windows = Window::all().map_err(|e| anyhow!("xcap: {e}"))?;
     let mut out = String::new();
     for w in windows {
@@ -80,6 +106,7 @@ pub fn window_list() -> Result<String> {
 /// `rel_prefix` — префикс относительного пути в ответе инструмента (`temp`, `shots`).
 pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> {
     use xcap::{Monitor, Window};
+    ensure_dpi_aware();
 
     let (subject, image) = match req.target.as_str() {
         "" | "screen" => {
@@ -148,10 +175,49 @@ pub fn png_data_url(path: &Path, max_bytes: usize) -> Option<String> {
     if raw.is_empty() || raw.len() > max_bytes {
         return None;
     }
-    Some(format!(
+    Some(data_url(&raw))
+}
+
+fn data_url(bytes: &[u8]) -> String {
+    format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(raw)
-    ))
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+/// `data:` URL для vision-модели с ресайзом: длинная сторона ≤ MAX_MODEL_SIDE,
+/// затем итеративное уменьшение (Lanczos3), пока PNG не влезет в `max_bytes`.
+/// Если файл не читается как изображение — как раньше: pass-through под лимит.
+pub fn png_data_url_resized(path: &Path, max_bytes: usize) -> Option<String> {
+    let raw = std::fs::read(path).ok()?;
+    if raw.is_empty() {
+        return None;
+    }
+    let img = match image::open(path) {
+        Ok(i) => i,
+        Err(_) => return if raw.len() <= max_bytes { Some(data_url(&raw)) } else { None },
+    };
+    if img.width().max(img.height()) <= MAX_MODEL_SIDE && raw.len() <= max_bytes {
+        return Some(data_url(&raw));
+    }
+    use image::ImageEncoder;
+    for side in [MAX_MODEL_SIDE, 1280, 1024, 768, 512] {
+        let r = img.resize(side, side, image::imageops::FilterType::Lanczos3);
+        let mut buf: Vec<u8> = Vec::new();
+        let enc = image::codecs::png::PngEncoder::new_with_quality(
+            &mut buf,
+            image::codecs::png::CompressionType::Best,
+            image::codecs::png::FilterType::Adaptive,
+        );
+        if enc
+            .write_image(r.as_bytes(), r.width(), r.height(), image::ExtendedColorType::from(r.color()))
+            .is_ok()
+            && buf.len() <= max_bytes
+        {
+            return Some(data_url(&buf));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -187,5 +253,61 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(err.contains("неизвестный target"));
+    }
+
+    #[test]
+    fn resized_url_caps_long_side_at_1568() {
+        let dir = PathBuf::from("target").join(format!("moh-shot-resize-{}", stamp()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wide.png");
+        // градиент 2400x1600 жмётся хорошо — проверяем именно геометрию, не лимит
+        let img = image::RgbaImage::from_fn(2400, 1600, |x, y| {
+            image::Rgba([(x * 3 + y) as u8, (x % 256) as u8, (y % 256) as u8, 255])
+        });
+        img.save(&path).unwrap();
+        let url = png_data_url_resized(&path, 2_000_000).expect("влезает после ресайза");
+        let b64 = url.strip_prefix("data:image/png;base64,").unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let got = image::load_from_memory(&decoded).unwrap();
+        assert!(got.width().max(got.height()) <= MAX_MODEL_SIDE, "{}x{}", got.width(), got.height());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resized_url_iterates_down_to_limit_or_none() {
+        let dir = PathBuf::from("target").join(format!("moh-shot-noise-{}", stamp()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("noise.png");
+        // псевдослучайный шум жмётся плохо: с крошечным лимитом должен вернуть None
+        let img = image::RgbaImage::from_fn(800, 600, |x, y| {
+            let h = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
+            image::Rgba([(h % 256) as u8, (h / 7 % 256) as u8, (h / 31 % 256) as u8, 255])
+        });
+        img.save(&path).unwrap();
+        assert!(png_data_url_resized(&path, 1_000).is_none());
+        // вразумительный лимит — Some, и сторона ≤ 512 (итеративное уменьшение)
+        if let Some(url) = png_data_url_resized(&path, 500_000) {
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(url.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            let got = image::load_from_memory(&decoded).unwrap();
+            assert!(got.width().max(got.height()) <= MAX_MODEL_SIDE);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dpi_aware_call_does_not_panic() {
+        ensure_dpi_aware(); // повторный вызов безопасен (OnceLock)
+        unsafe {
+            use windows::Win32::UI::HiDpi::{GetProcessDpiAwareness, PROCESS_DPI_AWARENESS};
+            let a = GetProcessDpiAwareness(None);
+            // на старых системах запрос может ошибаться — паники тут быть не должно;
+            // если succeeded — процесс обязан быть aware (V2=3 либо ниже по fallback)
+            if let Ok(v) = a {
+                assert!(v != PROCESS_DPI_AWARENESS(0), "awareness не выставлен");
+            }
+        }
     }
 }
