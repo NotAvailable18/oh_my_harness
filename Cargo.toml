@@ -8,14 +8,12 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 futures-util = "0.3"
-# Проверено 2026-12-02: ring собирается на этой машине — 0.17.14 (последняя на
-# crates.io), без perl и nasm, cl.exe находится через vswhere (VS BuildTools 2022).
-# D8050 был не свойством ring, а длиной пути в debug-профиле: cl не может сохранить
-# командную строку в запись отладки (-Z7). Тот же ring собирается в release при том же
-# пути и в debug при коротком target dir (CARGO_TARGET_DIR=D:\tt). Бэкенд aws-lc-rs
-# 1.19.0 (cmake есть в PATH) упирается в тот же лимит. native-tls остаётся по
-# умолчанию, потому что он вообще не зовёт компилятор — build не зависит от длины пути.
-reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "native-tls"] }
+# Проверено 2026-12-02: ring 0.17.14 (последняя на crates.io) собирается на этой машине
+# без perl и nasm, cl.exe находится через vswhere. Прежний D8050 — длина командной строки
+# в debug-профиле, а не невозможность компиляции: cl не может сохранить её в запись
+# отладки (-Z7). Отключенный ниже debuginfo для ring убирает -Z7, поэтому rustls
+# возвращается без CARGO_TARGET_DIR и без переноса target/debug/.moh.
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "io-std"] }
@@ -29,3 +27,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # 3.2: SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2) в screenshots.rs +
 # GetProcessMemoryInfo в тесте лимита RSS (crate уже в графе через xcap).
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+
+# D8050 был не свойством ring, а длиной командной строки в debug-профиле: cl не может
+# сохранить её в запись отладки (-Z7). Debuginfo выключена только для ring — cc-rs
+# перестаёт передавать -Z7, и сборка проходит при том же длинном пути, без
+# CARGO_TARGET_DIR и без переноса target/debug/.moh.
+[profile.dev.package."ring"]
+debug = false
