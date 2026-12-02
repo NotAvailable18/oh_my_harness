@@ -436,9 +436,7 @@ select:focus {
   color: var(--text-3);
 }
 
-.card .meta span:last-child {
-  margin-left: auto;
-}
+/* модель в строке сессии — по левому краю, а не прижата к правому */
 
 .card .chev {
   margin-left: auto;
@@ -1162,17 +1160,47 @@ select:focus {
 }
 
 /* действия над сессией в сайдбаре: «в архив» и «удалить» — только при наведении */
+/* действия в строке сессии: точки всегда видны, остальное — выпадающее меню */
 .card .row-acts {
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 0.2rem;
   margin-left: auto;
   align-self: center;
+  position: relative;
 }
 
-.card:hover .row-acts,
-.card.active .row-acts {
+.row-menu {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
   display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 12rem;
+  padding: 0.25rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  z-index: 4;
+}
+
+.row-mi {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.row-mi:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.row-mi.del:hover {
+  color: var(--err);
 }
 
 .row-act {

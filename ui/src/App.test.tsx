@@ -124,9 +124,12 @@ describe("App mount", () => {
     const row = guiRow();
     if (!row) throw new Error("строка сессии не найдена");
 
-    // архив: ⤓ — сессия уходит из списка и появляется в разделе «Архив сессий»
-    const archBtn = row.querySelector(".row-act:not(.del)");
-    if (!archBtn) throw new Error("кнопка «в архив» не найдена");
+    // архив: точки → пункт меню, сессия уходит из списка в «Архив сессий»
+    const dots = row.querySelector(".row-act");
+    if (!dots) throw new Error("точки сессии не найдены");
+    fireEvent.click(dots);
+    const archBtn = [...document.querySelectorAll(".row-mi")].find((x) => /в архив/.test(x.textContent ?? ""));
+    if (!archBtn) throw new Error("пункт «в архив» в меню не найден");
     fireEvent.click(archBtn);
     await waitFor(() => expect(screen.getAllByText("Архив сессий").length).toBeGreaterThan(0), {
       timeout: 4000,
@@ -136,9 +139,12 @@ describe("App mount", () => {
     fireEvent.click(screen.getByText("Вернуть"));
     await waitFor(() => expect(guiRow()).toBeTruthy(), { timeout: 4000 });
 
-    // удаление: 🗑 — своё окно подтверждения, потом строка исчезает
-    const delBtn = guiRow()?.querySelector(".row-act.del");
-    if (!delBtn) throw new Error("кнопка «удалить» не найдена");
+    // удаление: точки → пункт «удалить сессию» — своё окно подтверждения, потом строка исчезает
+    const dots2 = guiRow()?.querySelector(".row-act");
+    if (!dots2) throw new Error("точки сессии не найдены");
+    fireEvent.click(dots2);
+    const delBtn = [...document.querySelectorAll(".row-mi")].find((x) => /удалить/.test(x.textContent ?? ""));
+    if (!delBtn) throw new Error("пункт «удалить» в меню не найден");
     fireEvent.click(delBtn);
     await waitFor(() => expect(screen.getAllByText("Удалить сессию?").length).toBeGreaterThan(0), {
       timeout: 4000,

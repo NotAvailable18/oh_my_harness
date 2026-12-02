@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
 import { shortTime } from "../lib/format";
 
@@ -52,6 +52,18 @@ interface Props {
 
 export default function Sidebar(p: Props) {
   const activeWs = p.workspaces.find((w) => w.id === p.activeId) ?? null;
+  const [menu, setMenu] = useState<string | null>(null);
+
+  // открытое меню закрывается кликом мимо него
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const t = setTimeout(() => document.addEventListener("click", close), 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("click", close);
+    };
+  }, [menu]);
 
   return (
     <aside className="side">
@@ -141,37 +153,51 @@ export default function Sidebar(p: Props) {
               <span className="body">
                 <span className="t">
                   {s.title}
-                  <i className="live" />
+                  {/* точка только на открытой сейчас сессии, а не на каждой строке */}
+                  {s.id === p.activeSessionId && <i className="live" title="открыта сейчас" />}
                 </span>
                 <span className="p">
                   {shortTime(s.updated_at)} · {s.messages} сообщ.
                 </span>
                 <span className="meta">
-                  <span>{p.fake ? "fake" : "живой"}</span>
                   <span title={rowTitle(s, p.model)}>{rowModel(s, p.model)}</span>
                 </span>
               </span>
               <span className="row-acts">
                 <span
                   className="row-act"
-                  title="в архив (вернуть можно там же)"
+                  title="действия с сессией"
                   onClick={(e) => {
                     e.stopPropagation();
-                    p.onArchiveSession(s.id);
+                    setMenu(menu === s.id ? null : s.id);
                   }}
                 >
-                  ⤓
+                  ⋯
                 </span>
-                <span
-                  className="row-act del"
-                  title="удалить сессию"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onDeleteSession(s.id);
-                  }}
-                >
-                  🗑
-                </span>
+                {menu === s.id && (
+                  <span className="row-menu">
+                    <span
+                      className="row-mi"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        p.onArchiveSession(s.id);
+                        setMenu(null);
+                      }}
+                    >
+                      в архив (вернуть можно там же)
+                    </span>
+                    <span
+                      className="row-mi del"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        p.onDeleteSession(s.id);
+                        setMenu(null);
+                      }}
+                    >
+                      удалить сессию
+                    </span>
+                  </span>
+                )}
               </span>
             </button>
           ))}

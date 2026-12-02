@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import Sidebar, { rowModel, rowTitle } from "./Sidebar";
 import type { SessionMeta, Workspace } from "../types";
 
@@ -75,5 +75,28 @@ describe("модель в строке сессии", () => {
     // строка с привязкой подписана, что модель именно её
     expect(document.querySelector('[title="модель привязана к этой сессии"]')?.textContent).toBe("vl-model");
     expect(document.querySelector('[title="глобальная модель: llama-global"]')?.textContent).toBe("llama-global");
+  });
+
+  it("строка: только модель (без ярлыка «живой»), точка на открытой сессии, меню по точкам", () => {
+    const { container } = render(<Sidebar {...props({ activeSessionId: "s1" })} />);
+    const rowOf = (title: string) =>
+      [...container.querySelectorAll(".card")].find((r) => r.textContent?.includes(title))!;
+    const open = rowOf("зрительная сессия");
+    const other = rowOf("текстовая сессия");
+
+    // точка только у открытой сейчас, а не на каждой строке
+    expect(open.querySelector(".live")).not.toBeNull();
+    expect(other.querySelector(".live")).toBeNull();
+
+    // в строке одна модель, по левому краю, без ярлыка живости
+    expect(open.querySelector(".meta span")?.textContent).toBe("vl-model");
+    expect(container.textContent).not.toContain("живой");
+
+    // меню открывается по точкам и содержит оба действия
+    fireEvent.click(other.querySelector(".row-act")!);
+    expect([...container.querySelectorAll(".row-mi")].map((x) => x.textContent)).toEqual([
+      "в архив (вернуть можно там же)",
+      "удалить сессию",
+    ]);
   });
 });
