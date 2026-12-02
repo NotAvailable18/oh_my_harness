@@ -1096,17 +1096,23 @@ select:focus {
 }
 
 /* меню одной плитки */
+/* разбивка — плавающее окно над строкой метрик, а не ещё одна строка вниз */
 .sb-pop {
-  margin-top: 0.4rem;
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
   width: min(30rem, 100%);
   padding: 0.55rem 0.8rem 0.65rem;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--hair-2);
   border-radius: var(--r-sm);
   background: var(--panel-3);
+  box-shadow: 0 14px 26px rgba(0, 0, 0, 0.32);
   font: 11px var(--mono);
   color: var(--text-2);
   display: grid;
   gap: 0.28rem;
+  z-index: 6;
 }
 
 .sb-pop-h {
@@ -1127,6 +1133,19 @@ select:focus {
   margin-left: auto;
   color: var(--text-3);
   font-size: 10px;
+}
+
+.sb-pop-h .sb-x {
+  margin-left: 0.45rem;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  font: 11px var(--mono);
+}
+
+.sb-pop-h .sb-x:hover {
+  color: var(--text);
 }
 
 .sb-row {

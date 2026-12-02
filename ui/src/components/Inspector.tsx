@@ -20,7 +20,10 @@ interface Props {
 type Tab = "session" | "metrics" | "tools";
 
 export default function Inspector(p: Props) {
-  const [tab, setTab] = useState<Tab>("session");
+  const [picked, setTab] = useState<Tab>("session");
+  // в новом диалоге метрик нет: вкладка появится, когда придут данные
+  const hasMetrics = Boolean(p.stats) || p.running;
+  const tab = hasMetrics ? picked : "session";
   const s = p.stats;
   const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
   const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
@@ -31,9 +34,11 @@ export default function Inspector(p: Props) {
         <button className={`pill ${tab === "session" ? "on" : ""}`} onClick={() => setTab("session")}>
           Сессия
         </button>
-        <button className={`pill ${tab === "metrics" ? "on" : ""}`} onClick={() => setTab("metrics")}>
-          Метрики
-        </button>
+        {hasMetrics && (
+          <button className={`pill ${tab === "metrics" ? "on" : ""}`} onClick={() => setTab("metrics")}>
+            Метрики
+          </button>
+        )}
         <button className={`pill ${tab === "tools" ? "on" : ""}`} onClick={() => setTab("tools")}>
           Инструменты
         </button>

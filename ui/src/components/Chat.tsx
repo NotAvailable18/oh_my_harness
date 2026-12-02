@@ -911,6 +911,8 @@ function StatBar({
     setOpen(next);
     if (next) onReport();
   };
+  // в новом диалоге метрик нет — строку не показываем, пока не придут данные
+  if (!m || m.turns === 0) return null;
   const budget = m?.contextBudget || report?.budget || 0;
   // откуда бюджет: окно модели (как в ядре) или настройка — если окно не известно
   const budgetSrc =
@@ -955,7 +957,8 @@ function StatBar({
         <div className="sb-pop">
           <div className="sb-pop-h">
             <b>Контекст запроса</b>
-            <span className="k">клик по плитке закрывает</span>
+            <span className="k">плавающее окно</span>
+            <button className="sb-x" onClick={() => setOpen(null)} title="закрыть">✕</button>
           </div>
           <div className="sb-row"><span>System prompt</span><b>~{fmtTok(report?.system ?? 0)}</b></div>
           <div className="sb-row"><span>Tool definitions</span><b>~{fmtTok(report?.tools ?? 0)}</b></div>
@@ -987,6 +990,7 @@ function StatBar({
           <div className="sb-pop-h">
             <b>Токены</b>
             <span className="k">{m?.estimated ? "оценка по тексту истории" : "за всю сессию"}</span>
+            <button className="sb-x" onClick={() => setOpen(null)} title="закрыть">✕</button>
           </div>
           <div className="sb-row"><span>Uncached input</span><b>{fmtTok(Math.max(0, (m?.promptTokens ?? 0) - (m?.cachedTokens ?? 0)))}</b></div>
           <div className="sb-row"><span>Cached input</span><b>{fmtTok(m?.cachedTokens ?? 0)}</b></div>
@@ -1003,6 +1007,7 @@ function StatBar({
           <div className="sb-pop-h">
             <b>Статистика сессии</b>
             <span className="k">{m?.hasStats ? "из метрик ходов" : "ходы по истории, токены — оценка"}</span>
+            <button className="sb-x" onClick={() => setOpen(null)} title="закрыть">✕</button>
           </div>
           <div className="sb-row"><span>Ходы</span><b>{m?.turns ?? 0}</b></div>
           <div className="sb-row"><span>Шаги (вызовы инструментов)</span><b>{m?.steps ?? 0}</b></div>
@@ -1020,6 +1025,7 @@ function StatBar({
           <div className="sb-pop-h">
             <b>Скорость</b>
             <span className="k">ход, сессия и флаги провайдера</span>
+            <button className="sb-x" onClick={() => setOpen(null)} title="закрыть">✕</button>
           </div>
           <div className="sb-row"><span>Последний ход</span><b>{fmtRate(rate)}</b></div>
           <div className="sb-row"><span>По всей сессии</span><b>{fmtRate(sessRate)}</b></div>

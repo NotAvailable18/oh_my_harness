@@ -227,6 +227,42 @@ describe("App mount", () => {
     expect(screen.queryAllByText("Tool definitions")).toHaveLength(0);
   }, 30000);
 
+  it("в новом диалоге метрики скрыты, пока данных нет; попап закрывается кнопкой", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByText("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+
+    // хода ещё не было: ни строки метрик, ни вкладки «Метрики»
+    expect(document.querySelectorAll(".statbar")).toHaveLength(0);
+    expect(screen.queryAllByText("Метрики")).toHaveLength(0);
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+    await waitFor(() => expect(screen.getAllByText(/остановка: EOS \/ stop/).length).toBeGreaterThan(0), {
+      timeout: 12000,
+    });
+
+    // данные пришли — строка и вкладка появились
+    await waitFor(() => expect(document.querySelectorAll(".statbar")).toHaveLength(1));
+    expect(screen.queryAllByText("Метрики").length).toBeGreaterThan(0);
+
+    // разбивка — плавающее окно над строкой, закрывается своей кнопкой
+    fireEvent.click(screen.getByTitle("занятый контекст — клик для разбивки"));
+    await waitFor(() => expect(document.querySelectorAll(".sb-pop")).toHaveLength(1), { timeout: 4000 });
+    const pop = document.querySelector(".sb-pop");
+    fireEvent.click(pop!.querySelector(".sb-x")!);
+    expect(document.querySelectorAll(".sb-pop")).toHaveLength(0);
+  }, 30000);
+
   it("живой счёт: токены и строка метрик обновляются до конца хода", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
