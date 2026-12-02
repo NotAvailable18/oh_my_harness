@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { ContentPreview, EditDiff, OutputView, stopText } from "./Chat";
+import { BlockView, ContentPreview, EditDiff, OutputView, stopText, toolIcon } from "./Chat";
+import type { Block } from "../types";
 
 describe("вывод инструмента в карточке", () => {
   it("короткий вывод показан целиком без кнопки", () => {
@@ -61,5 +62,37 @@ describe("причина остановки в метриках", () => {
     expect(stopText("stop", true, false)).toBe("лимит раундов");
     expect(stopText("length")).toBe("упёрся в max tokens");
     expect(stopText("stop")).toBe("EOS / stop");
+  });
+});
+
+describe("строка инструмента: значок в начале, галочка в конце", () => {
+  const block: Block = {
+    kind: "tool",
+    id: 1,
+    text: "вывод",
+    meta: {
+      name: "read_file",
+      arguments: "{\"path\":\"a.ts\"}",
+      done: true,
+      ok: true,
+      ms: 12,
+      output: "вывод",
+    },
+  };
+
+  it("порядок в summary: значок, текст, статус", () => {
+    const { container } = render(
+      <BlockView block={block} running={false} showReasoning readImage={null} wsPath={null} />,
+    );
+    const summary = container.querySelector("summary");
+    const parts = Array.from(summary?.querySelectorAll("*") ?? []).map((el) => el.getAttribute("class"));
+    expect(parts).toEqual(["ticon", "ti", "st ok"]);
+    expect(container.querySelector('.ticon[data-tool="read_file"]')).not.toBeNull();
+  });
+
+  it("неизвестный инструмент получает общий значок", () => {
+    expect(toolIcon("exec")).toBe("exec");
+    expect(toolIcon("screenshot")).toBe("screenshot");
+    expect(toolIcon("чего-то-нет")).toBe("other");
   });
 });

@@ -685,6 +685,46 @@ select:focus {
   content: "▾ ";
 }
 
+/* summary-строка: ▸, иконка инструмента, текст, и галочка в конце строки.
+   SVG работает как маска, поэтому красится цветом самой строки, а не чёрным. */
+.think summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ticon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  opacity: 0.85;
+}
+
+.think summary .ti {
+  flex: 1;
+  min-width: 0;
+}
+
+/* галочка переехала в конец строки */
+.think summary .st {
+  margin-left: auto;
+  flex: none;
+}
+
+.ticon[data-tool="read_file"] { mask-image: url("./assets/icons/read.svg"); -webkit-mask-image: url("./assets/icons/read.svg"); }
+.ticon[data-tool="write_file"], .ticon[data-tool="edit_file"], .ticon[data-tool="other"] { mask-image: url("./assets/icons/write.svg"); -webkit-mask-image: url("./assets/icons/write.svg"); }
+.ticon[data-tool="exec"] { mask-image: url("./assets/icons/terminal.svg"); -webkit-mask-image: url("./assets/icons/terminal.svg"); }
+.ticon[data-tool="list_dir"] { mask-image: url("./assets/icons/list.svg"); -webkit-mask-image: url("./assets/icons/list.svg"); }
+.ticon[data-tool="screenshot"] { mask-image: url("./assets/icons/pictures.svg"); -webkit-mask-image: url("./assets/icons/pictures.svg"); }
+.ticon[data-tool="think"] { mask-image: url("./assets/icons/think.svg"); -webkit-mask-image: url("./assets/icons/think.svg"); }
+
 .think summary .st.ok {
   color: var(--ok);
 }

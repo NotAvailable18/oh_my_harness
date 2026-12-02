@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, TurnStats, Workspace } from "../types";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
+import { describeCommand } from "../lib/cmd";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
@@ -575,7 +576,7 @@ export default function Chat(p: Props) {
   );
 }
 
-function BlockView({
+export function BlockView({
   block,
   running,
   showReasoning,
@@ -655,7 +656,8 @@ function BlockView({
     return (
       <details className="turn think" open={!closed || running}>
         <summary>
-          Размышления… {chars} симв.{ms ? ` · ${fmtMs(ms)}` : ""}
+          <span className="ticon" data-tool="think" />
+          <span className="ti">Размышления… {chars} симв.{ms ? ` · ${fmtMs(ms)}` : ""}</span>
         </summary>
         <div className="txt">{block.text}</div>
       </details>
@@ -674,10 +676,13 @@ function BlockView({
     return (
       <details className="turn think" open={!done || running}>
         <summary>
+          <span className="ticon" data-tool={toolIcon(name)} />
+          <span className="ti">
+            {t.title}
+            {done && ms !== undefined && ` · ${fmtMs(ms)}`}
+            {done && output && ` · ${fmtBytes(output.length)}`}
+          </span>
           <span className={`st ${done ? (ok ? "ok" : "err") : ""}`}>{done ? (ok ? "✓" : "✗") : "…"}</span>
-          {t.title}
-          {done && ms !== undefined && ` · ${fmtMs(ms)}`}
-          {done && output && ` · ${fmtBytes(output.length)}`}
         </summary>
         <div className="txt">
           {t.detail && <div className="tcard-sub">{t.detail}</div>}
@@ -700,6 +705,13 @@ function BlockView({
 /** Человекочитаемое имя вызова: «Чтение файла …» вместо read_file + сырой JSON.
     `path` — путь аргумента (для файловых инструментов), чтобы под заголовком
     показать полный абсолютный путь мелким шрифтом. */
+/** Значок инструмента в summary-строке: CSS красит SVG-маску цветом строки.
+   Неизвестный инструмент — общий значок, чтобы строка не разъезжалась. */
+export function toolIcon(name: string): string {
+  const known = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
+  return known.includes(name) ? name : "other";
+}
+
 function toolTitle(name: string, args: string): { title: string; detail: string; path: string } {
   let a: Record<string, unknown> = {};
   try {
@@ -725,9 +737,12 @@ function toolTitle(name: string, args: string): { title: string; detail: string;
       const p = str("path");
       return { title: p && p !== "." ? `Просмотр папки «${p}»` : "Просмотр папки проекта", detail: "", path: p };
     }
-    case "exec":
-      // в ядре exec — это PowerShell (pwsh -Command), а не «exec»
-      return { title: "PowerShell", detail: clip(oneLine(str("command")), 140), path: "" };
+    case "exec": {
+      const cmd = str("command");
+      // в ядре exec — это PowerShell (pwsh -Command), а не «exec». Заголовок — суть
+      // команды, чтобы было понятно без раскрытия; сама команда остаётся в деталях.
+      return { title: describeCommand(cmd), detail: clip(oneLine(cmd), 140), path: "" };
+    }
     case "screenshot":
       return { title: "Снимок экрана", detail: "", path: "" };
     default:
