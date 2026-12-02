@@ -8,10 +8,13 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 futures-util = "0.3"
-# OBSERVED on this machine: cl.exe 14.44.35207 fails with D8050 for every C compile
-# spawned from a Rust process tree (ring's cc-rs build script), so rustls→ring cannot
-# build here at all. Switched TLS to the Windows-native provider (schannel, pure Rust,
-# no C compiler) — documented in the PR description.
+# Проверено 2026-12-02: ring собирается на этой машине — 0.17.14 (последняя на
+# crates.io), без perl и nasm, cl.exe находится через vswhere (VS BuildTools 2022).
+# D8050 был не свойством ring, а длиной пути в debug-профиле: cl не может сохранить
+# командную строку в запись отладки (-Z7). Тот же ring собирается в release при том же
+# пути и в debug при коротком target dir (CARGO_TARGET_DIR=D:\tt). Бэкенд aws-lc-rs
+# 1.19.0 (cmake есть в PATH) упирается в тот же лимит. native-tls остаётся по
+# умолчанию, потому что он вообще не зовёт компилятор — build не зависит от длины пути.
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "native-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
