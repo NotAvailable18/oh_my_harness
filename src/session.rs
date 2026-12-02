@@ -248,6 +248,32 @@ pub fn turn_stats_line(stats: &crate::metrics::TurnStats) -> Value {
     v
 }
 
+/// Observability: одна JSONL-строка на вызов инструмента. Сервисная (её `type`
+/// excluded из запроса модели через `is_service`), args как есть (без секретной
+/// чистки), при ошибке — `ok:false` + краткий `error`.
+pub fn tool_call_line(
+    name: &str,
+    args: Value,
+    ok: bool,
+    duration_ms: u64,
+    truncated: bool,
+    error: Option<&str>,
+) -> Value {
+    let mut line = json!({
+        "type": "tool_call",
+        "ts": chrono::Utc::now().to_rfc3339(),
+        "name": name,
+        "args": args,
+        "ok": ok,
+        "duration_ms": duration_ms,
+        "truncated": truncated,
+    });
+    if let Some(e) = error {
+        line["error"] = json!(e);
+    }
+    line
+}
+
 /// Все записанные метрики ходов, в порядке появления (включая частичные).
 pub fn read_turn_stats(messages: &[Value]) -> Vec<Value> {
     messages
@@ -771,5 +797,35 @@ mod tests {
             json!({"type": "turn_stats", "rounds": 1}),
         ];
         assert_eq!(session_summary(&legacy, 8000, "m", "settings")["turns"], 2);
+    }
+
+    #[test]
+    fn tool_call_line_is_one_parseable_service_line() {
+        let line = tool_call_line("exec", json!({"command": "ls\n\"x\""}), true, 123, false, None);
+        let s = serde_json::to_string(&line).unwrap();
+        assert!(!s.contains('\n'), "одна строка JSONL");
+        let v: Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["type"], "tool_call");
+        assert_eq!(v["name"], "exec");
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["duration_ms"], 123);
+        assert_eq!(v["truncated"], false);
+        assert_eq!(v["args"]["command"], "ls\n\"x\"");
+        assert!(v["ts"].as_str().unwrap().contains('T'), "ts в RFC3339");
+        let err = tool_call_line("exec", json!({"command": "x"}), false, 5, false, Some("boom"));
+        assert_eq!(err["ok"], false);
+        assert_eq!(err["error"], "boom");
+
+        // сервисная строка: не попадает в запрос модели, таймлайн не падает
+        let msgs = vec![
+            meta_line("codex", None, None, None),
+            json!({"role": "user", "content": "вопрос"}),
+            line.clone(),
+            json!({"role": "assistant", "content": "ответ"}),
+        ];
+        let w = window_messages(&msgs, 10_000);
+        assert_eq!(w.len(), 2, "tool_call-строка не уходит модели");
+        let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
+        assert!(!blocks.iter().any(|b| b["kind"] == "tool_call"), "GUI-таймлайн игнорирует неизвестный тип");
     }
 }

@@ -207,39 +207,67 @@ pub async fn run_turn(
             let args: Value = serde_json::from_str(&call.arguments).unwrap_or(json!({}));
             let call_started = Instant::now();
             // профиль может запрещать инструменты: отказ вместо исполнения
-            let out = if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
-                format!(
-                    "ERROR: инструмент «{}» не разрешён профилем «{}»",
-                    call.name, cfg.profile_id
-                )
+            let outcome = if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
+                tools::ToolOutcome {
+                    text: format!(
+                        "ERROR: инструмент «{}» не разрешён профилем «{}»",
+                        call.name, cfg.profile_id
+                    ),
+                    truncated: false,
+                }
             } else {
-                match tools::execute_in(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args).await {
+                match tools::execute_in_out(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args).await {
                     Ok(v) => v,
-                    Err(e) => format!("ERROR: {e:#}"),
+                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
                 }
             };
+            let out = outcome.text;
+            let ok = !out.starts_with("ERROR:");
             let ms = elapsed_ms(call_started);
             stats.tools_ms += ms;
             stats.tool_calls += 1;
-            if out.starts_with("ERROR:") {
+            if !ok {
                 stats.tool_errors += 1;
             }
             sink(StreamEvent::ToolEnd {
                 name: &call.name,
-                ok: !out.starts_with("ERROR:"),
+                ok,
                 ms,
                 output: &out,
             });
+            // Observability: каждый вызов инструмента — служебной JSONL-строкой
+            // (модель её не увидит; GUI игнорирует неизвестный тип в таймлайне).
+            let err_brief = if ok {
+                None
+            } else {
+                Some(out.lines().next().unwrap_or("").chars().take(200).collect::<String>())
+            };
+            session.push(crate::session::tool_call_line(
+                &call.name,
+                args.clone(),
+                ok,
+                ms as u64,
+                outcome.truncated,
+                err_brief.as_deref(),
+            ))?;
             session.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
                 "content": out
             }))?;
             // Phase 3: на vision-моделях снимок уходит следующим сообщением как image_url.
-            if call.name == "screenshot" && cfg.vision && !out.starts_with("ERROR:") {
-                if let Some(rel) = out.split_whitespace().find(|t| t.starts_with("shots/")) {
-                    let path = cfg.workspace.join(rel.trim_end_matches(','));
-                    if let Some(url) = crate::screenshots::png_data_url(&path, 2_000_000) {
+            // Префиксы: CLI пишет в shots/, GUI — в temp/; в модель идёт ресайз ≤1568px.
+            if call.name == "screenshot" && cfg.vision && ok {
+                if let Some(rel) = out
+                    .split_whitespace()
+                    .find(|t| t.starts_with("shots/") || t.starts_with("temp/"))
+                {
+                    let rel = rel.trim_end_matches(',');
+                    let path = match rel.strip_prefix("temp/") {
+                        Some(rest) => cfg.temp_dir.join(rest),
+                        None => cfg.workspace.join(rel),
+                    };
+                    if let Some(url) = crate::screenshots::png_data_url_resized(&path, 2_000_000) {
                         session.push(json!({
                             "role": "user",
                             "content": [
