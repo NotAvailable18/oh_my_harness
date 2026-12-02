@@ -32,6 +32,7 @@ fn cfg(dir: &PathBuf, rounds: usize) -> Config {
         compact_trigger: harness::compact::DEFAULT_TRIGGER,
         max_tokens: None,
         max_tool_rounds: rounds,
+        loop_repeats: harness::loopguard::DEFAULT_LOOP_REPEATS,
         show_reasoning: true,
         pretty: false,
         enable_thinking: None,
@@ -115,7 +116,7 @@ async fn round_cap_ends_with_a_text_only_wrap_up() {
 async fn default_round_budget_is_enough_for_a_docs_build() {
     // раньше лимит 12 заканчивался на середине «собери информацию о проекте»
     assert!(harness::config::DEFAULT_MAX_ROUNDS >= 24);
-    assert!(harness::projectinfo::DOCS_ROUNDS >= harness::config::DEFAULT_MAX_ROUNDS);
+    assert!(harness::config::DEFAULT_MAX_ROUNDS >= harness::projectinfo::DOCS_ROUNDS);
     let dir = scratch("docs-rounds");
     let cfg = cfg(&dir, 12);
     // GUI не может дать меньше, чем просит сборка документации

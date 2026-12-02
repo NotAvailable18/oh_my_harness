@@ -8,6 +8,7 @@ pub mod compact;
 pub mod config;
 pub mod fake;
 pub mod llm;
+pub mod loopguard;
 pub mod metrics;
 pub mod mic;
 pub mod profiles;

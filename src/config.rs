@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 /// Сколько модельных раундов разрешено одному ходу по умолчанию.
 /// 12 было мало для «собери информацию о проекте»: чтение файлов + запись
 /// Project_Docs/ спокойно уходит в 15–20 раундов и ход обрывался на середине.
-pub const DEFAULT_MAX_ROUNDS: usize = 24;
+pub const DEFAULT_MAX_ROUNDS: usize = 999;
+
+/// Сколько повторов одного и того же вызова (или блока вызовов) считается циклом.
+/// Лимит раундов — потолок затрат; от топтания на месте защищает вот этот порог.
+pub const DEFAULT_LOOP_REPEATS: usize = crate::loopguard::DEFAULT_LOOP_REPEATS;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -27,6 +31,8 @@ pub struct Config {
     /// лимит генерации конкретной модели (из настроек провайдера)
     pub max_tokens: Option<usize>,
     pub max_tool_rounds: usize,
+    /// Сколько повторов одного вызова (или блока вызовов) — уже цикл.
+    pub loop_repeats: usize,
     /// REPL display defaults (toggled live with /reasoning and /pretty).
     pub show_reasoning: bool,
     pub pretty: bool,
@@ -63,6 +69,7 @@ struct FileConfig {
     compact_trigger_percent: Option<u32>,
     max_tokens: Option<usize>,
     max_tool_rounds: Option<usize>,
+    loop_repeats: Option<usize>,
     show_reasoning: Option<bool>,
     pretty: Option<bool>,
     enable_thinking: Option<bool>,
@@ -203,6 +210,7 @@ impl Config {
                 .unwrap_or(crate::compact::DEFAULT_TRIGGER),
             max_tokens: file_cfg.max_tokens,
             max_tool_rounds: file_cfg.max_tool_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
+            loop_repeats: file_cfg.loop_repeats.unwrap_or(DEFAULT_LOOP_REPEATS).max(2),
             show_reasoning: file_cfg.show_reasoning.unwrap_or(true),
             pretty: file_cfg.pretty.unwrap_or(true),
             enable_thinking: file_cfg.enable_thinking,

@@ -153,6 +153,9 @@ pub struct GuiSettings {
     #[serde(default = "default_compact_trigger")]
     pub compact_trigger_percent: u32,
     pub max_tool_rounds: usize,
+    /// Сколько повторов одного вызова (или блока вызовов) считается циклом.
+    #[serde(default = "default_loop_repeats")]
+    pub loop_repeats: usize,
     pub show_reasoning: bool,
     pub pretty: bool,
     pub reasoning_mode: Option<String>,
@@ -178,6 +181,10 @@ fn default_compact_trigger() -> u32 {
     (crate::compact::DEFAULT_TRIGGER * 100.0) as u32
 }
 
+fn default_loop_repeats() -> usize {
+    crate::config::DEFAULT_LOOP_REPEATS
+}
+
 impl Default for GuiSettings {
     fn default() -> Self {
         Self {
@@ -199,6 +206,7 @@ impl Default for GuiSettings {
             auto_compact: true,
             compact_trigger_percent: default_compact_trigger(),
             max_tool_rounds: crate::config::DEFAULT_MAX_ROUNDS,
+            loop_repeats: crate::config::DEFAULT_LOOP_REPEATS,
             show_reasoning: true,
             pretty: true,
             reasoning_mode: Some("on".into()),
@@ -468,6 +476,7 @@ impl GuiSettings {
             compact_trigger: (self.compact_trigger_percent.clamp(5, 95) as f64) / 100.0,
             max_tokens: model.and_then(|m| m.max_output),
             max_tool_rounds: self.max_tool_rounds,
+            loop_repeats: self.loop_repeats.max(2),
             show_reasoning: self.show_reasoning,
             pretty: self.pretty,
             enable_thinking: None,

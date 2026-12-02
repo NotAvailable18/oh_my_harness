@@ -32,6 +32,7 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         compact_trigger: harness::compact::DEFAULT_TRIGGER,
         max_tokens: None,
         max_tool_rounds: 2,
+        loop_repeats: harness::loopguard::DEFAULT_LOOP_REPEATS,
         show_reasoning: true,
         pretty: false,
         enable_thinking: None,

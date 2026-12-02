@@ -81,6 +81,7 @@ mod tests {
             compact_trigger: crate::compact::DEFAULT_TRIGGER,
             max_tokens: None,
             max_tool_rounds: 12,
+            loop_repeats: crate::loopguard::DEFAULT_LOOP_REPEATS,
             show_reasoning: true,
             pretty: true,
             enable_thinking: None,

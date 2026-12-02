@@ -34,6 +34,7 @@ async fn fake_turn_streams_everything() {
         compact_trigger: harness::compact::DEFAULT_TRIGGER,
         max_tokens: None,
         max_tool_rounds: 4,
+        loop_repeats: harness::loopguard::DEFAULT_LOOP_REPEATS,
         show_reasoning: true,
         pretty: false,
         enable_thinking: None,

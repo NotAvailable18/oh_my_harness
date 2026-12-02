@@ -132,6 +132,9 @@ pub async fn run_turn(
     let mut stats = TurnStats::default();
     stats.turn_id = turn_id;
     let cap = cfg.max_tool_rounds.max(1);
+    // Защита от топтания на месте: тот же вызов с тем же результат n раз подряд.
+    let mut guard = crate::loopguard::LoopGuard::new(cfg.loop_repeats);
+    let mut looped = false;
 
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
     let tool_schemas = tools::schemas_for(&cfg.allowed_tools);
@@ -242,6 +245,7 @@ pub async fn run_turn(
             } else {
                 Some(out.lines().next().unwrap_or("").chars().take(200).collect::<String>())
             };
+            let verdict = guard.see(&call.name, &args, &out);
             session.push(crate::session::tool_call_line(
                 &call.name,
                 args.clone(),
@@ -255,6 +259,33 @@ pub async fn run_turn(
                 "tool_call_id": call.id,
                 "content": out
             }))?;
+            match verdict {
+                crate::loopguard::Verdict::First => {}
+                crate::loopguard::Verdict::Repeat(n) => {
+                    // предупреждаем модель, а не обрываем ход: повтор тот же, значит
+                    // бесполезен — либо меняй аргументы, либо сворачивай
+                    let warn = format!(
+                        "Ты уже выполнял «{}» с теми же аргументами ({}-й раз) и получил тот же результат. Не повторяй: меняй аргументы или подводи итог.",
+                        call.name, n
+                    );
+                    session.push(json!({ "role": "user", "content": warn }))?;
+                    sink(StreamEvent::Notice(&format!(
+                        "повтор: {} — тот же вызов {}-й раз подряд (порог цикла {})",
+                        call.name,
+                        n,
+                        guard.loop_at()
+                    )));
+                }
+                crate::loopguard::Verdict::Loop => {
+                    looped = true;
+                    sink(StreamEvent::Notice(&format!(
+                        "остановка: цикл — «{}» повторяется {} раз подряд с тем же результатом",
+                        call.name,
+                        guard.loop_at()
+                    )));
+                    break;
+                }
+            }
             // Phase 3: на vision-моделях снимок уходит следующим сообщением как image_url.
             // Префиксы: CLI пишет в shots/, GUI — в temp/; в модель идёт ресайз ≤1568px.
             if call.name == "screenshot" && cfg.vision && ok {
@@ -285,16 +316,33 @@ pub async fn run_turn(
         stats.partial = true;
         session.push(crate::session::turn_stats_line(&stats))?;
         sink(StreamEvent::RoundEnd { round, stats: &stats });
+
+        if looped {
+            break;
+        }
     }
 
-    // Лимит раундов исчерпан на вызове инструмента: один финальный запрос без
-    // инструментов, иначе ход обрывается без итога — как раз то, что происходило
-    // на «собери информацию о проекте».
-    stats.capped = true;
-    sink(StreamEvent::Notice(&format!(
-        "остановка: лимит раундов ({cap}) — итоговый ответ без инструментов"
-    )));
-    let note = "Лимит раундов исчерпан, инструменты больше не выполняются. Подведи итог тем, что уже сделано.";
+    // Ход остановлен: цикл (топтание на месте) или потолок раундов. Один финальный
+    // запрос без инструментов, иначе ход обрывается без итога — как раз то, что
+    // происходило на «собери информацию о проекте».
+    let note = if looped {
+        stats.looped = true;
+        sink(StreamEvent::Notice(&format!(
+            "остановка: цикл — {} вызовов подряд дали тот же результат (порог {})",
+            guard.seen(),
+            guard.loop_at()
+        )));
+        format!(
+            "Ты повторяешь один и тот же вызов {} раз подряд и получаешь тот же результат. Инструменты больше не выполняются — подведи итог тем, что уже сделано.",
+            guard.loop_at()
+        )
+    } else {
+        stats.capped = true;
+        sink(StreamEvent::Notice(&format!(
+            "остановка: лимит раундов ({cap}) — итоговый ответ без инструментов"
+        )));
+        "Лимит раундов исчерпан, инструменты больше не выполняются. Подведи итог тем, что уже сделано.".to_string()
+    };
     let mut history = crate::session::context_messages(
         &session.messages,
         cfg.context_budget_tokens,
@@ -302,7 +350,7 @@ pub async fn run_turn(
     );
     history.push(json!({ "role": "user", "content": note }));
     sink(StreamEvent::RoundStart {
-        round: cap + 1,
+        round: stats.rounds + 1,
         max_rounds: cap,
         last: true,
     });

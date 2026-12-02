@@ -72,13 +72,23 @@ pub async fn chat_fake(
     let mut calls = Vec::new();
     let finish;
 
-    if round == 0 {
-        let parts = ["Пользователь ", "спрашивает в fake-режиме. ", "Проверю ", "README, ", "чтобы ответ был ", "не пустым."];
+    // Скрипт для проверки защиты от цикла: модель повторяет один и тот же вызов
+    // подряд, пока её не остановит guard.
+    let looping = history
+        .iter()
+        .any(|m| m.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("loop-guard")));
+
+    if round == 0 || looping {
+        let parts: [&str; 3] = if looping {
+            ["Тот же вызов ", "с тем же ", "результатом."]
+        } else {
+            ["Пользователь ", "спрашивает в fake-режиме. ", "Проверю "]
+        };
         drip(on_delta, LlmDelta::Reasoning, &parts).await;
         reasoning = parts.concat();
         // tool_calls arrive without a content delta
         calls.push(ToolCall {
-            id: "fake-call-1".into(),
+            id: format!("fake-call-{}", round + 1),
             name: "read_file".into(),
             arguments: "{\"path\":\"README.md\",\"limit\":6}".into(),
         });
