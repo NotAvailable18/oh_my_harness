@@ -88,4 +88,36 @@ describe("attachments: что принимает модель", () => {
     expect(acceptedBy(m, [img, voice, txt]).ok).toBe(true);
     settings.selected_model = null;
   });
+
+  it("модель сессии находится и в другом провайдере", () => {
+    const s = {
+      ...settings,
+      providers: [
+        settings.providers[0],
+        {
+          id: "cloud",
+          name: "Cloud",
+          base_url: "http://y/v1",
+          api_key: null,
+          api_key_env: null,
+          models: [{ id: "vl", context: 32768, images: true, audio: true }],
+          selected_model: "vl",
+          send_images: null,
+          protocol: "openai",
+        },
+      ],
+      active_provider: "local",
+      selected_model: "vl",
+    } as unknown as GuiSettings;
+    const m = activeModel(s) as ModelInfo;
+    expect(m?.id).toBe("vl");
+    expect(acceptedBy(m, [img]).ok).toBe(true);
+  });
+
+  it("сообщение честное: неизвестный флаг ≠ «модель не принимает»", () => {
+    const unknown = { id: "vl", context: 32768, images: null, audio: null } as ModelInfo;
+    expect(acceptedBy(unknown, [img]).ok).toBe(false);
+    expect(acceptedBy(unknown, [img]).why).toContain("не выставлен");
+    expect(acceptedBy(null, [img]).why).toContain("не найдена");
+  });
 });

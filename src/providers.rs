@@ -420,14 +420,18 @@ impl GuiSettings {
     }
 
     /// Модель, которая реально будет использована в этом тре.
+    /// Сессия могла быть привязана к модели из другого провайдера: тогда ищем её
+    /// по всем провайдерам, иначе флаги `images`/`audio` теряются и GUI с ядром
+    /// утверждают, что модель «не принимает» вложения, которые она принимает.
     pub fn active_model(&self) -> Option<&ModelInfo> {
-        let p = self.provider()?;
+        let p = self.provider();
         let id = self
             .selected_model
             .as_deref()
-            .or(p.selected_model.as_deref())
-            .or_else(|| p.models.first().map(|m| m.id.as_str()))?;
-        p.models.iter().find(|m| m.id == id)
+            .or(p.and_then(|x| x.selected_model.as_deref()))
+            .or_else(|| p.and_then(|x| x.models.first()).map(|m| m.id.as_str()))?;
+        p.and_then(|pr| pr.models.iter().find(|m| m.id == id))
+            .or_else(|| self.providers.iter().find_map(|pr| pr.models.iter().find(|m| m.id == id)))
     }
 
     /// Build the runtime Config for a workspace out of the active provider.
@@ -652,5 +656,46 @@ mod tests {
         assert_eq!(cfg.model, "scripted-1");
         assert!(cfg.fake);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn model_of_another_provider_still_keeps_its_flags() {
+        // сессия привязана к модели из другого провайдера, активный — первый:
+        // без поиска по всем провадерам active_model() даёт None, vision выключается
+        // и чат утверждает, что модель «не принимает» картинки
+        let mut vision_model = ModelInfo::new("vision-x");
+        vision_model.images = Some(true);
+        let mut s = GuiSettings::default();
+        s.providers = vec![
+            Provider {
+                id: "text".into(),
+                name: "Text".into(),
+                base_url: "http://x/v1".into(),
+                api_key: Some("k".into()),
+                api_key_env: None,
+                models: vec![ModelInfo::new("text-only")],
+                selected_model: Some("text-only".into()),
+                send_images: None,
+                protocol: "openai".into(),
+                kind: None,
+            },
+            Provider {
+                id: "vision".into(),
+                name: "Vision".into(),
+                base_url: "http://y/v1".into(),
+                api_key: Some("k".into()),
+                api_key_env: None,
+                models: vec![vision_model],
+                selected_model: Some("vision-x".into()),
+                send_images: None,
+                protocol: "openai".into(),
+                kind: None,
+            },
+        ];
+        s.active_provider = "text".into();
+        s.selected_model = Some("vision-x".into());
+        let m = s.active_model().expect("модель находится по всем провадерам");
+        assert_eq!(m.id, "vision-x");
+        assert_eq!(m.images, Some(true));
     }
 }

@@ -127,7 +127,7 @@ export default function Settings(p: Props) {
                 />
               </div>
               <div className="field">
-                <label>Раздумья по умолчанию</label>
+                <label>Размышления по умолчанию</label>
                 <select value={draft.reasoning_mode ?? ""} onChange={(e) => patch((s) => (s.reasoning_mode = e.target.value || null))}>
                   <option value="">не слать</option>
                   <option value="on">высокий (уровень «high» из таблицы модели)</option>
@@ -135,7 +135,7 @@ export default function Settings(p: Props) {
                 </select>
               </div>
               <p className="set-sub">
-                Это значение по умолчанию: у каждой модели уровень раздумий выбирается свой —
+                Это значение по умолчанию: у каждой модели уровень размышлений выбирается свой —
                 в чате (пикер «⚡ …») или в «Провайдеры» → раскрыть модель → «уровень по умолчанию».
                 Список уровней тоже у модели свой, туда можно вписать что угодно, например
                 <code> minimal </code> или <code>think-hard</code>.
@@ -236,7 +236,7 @@ export default function Settings(p: Props) {
                 </div>
               </div>
               <div className="field">
-                <label>Показывать раздумья</label>
+                <label>Показывать размышления</label>
                 <input type="checkbox" checked={draft.show_reasoning} onChange={(e) => patch((s) => (s.show_reasoning = e.target.checked))} />
               </div>
               <div className="field">

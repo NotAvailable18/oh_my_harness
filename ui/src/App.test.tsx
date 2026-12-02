@@ -268,7 +268,7 @@ describe("App mount", () => {
     expect(screen.getAllByText(/чат полный/).length).toBeGreaterThan(0);
   }, 30000);
 
-  it("пикер раздумий в чате берёт уровни из таблицы модели и пишет выбор в модель", async () => {
+  it("пикер размышлений в чате берёт уровни из таблицы модели и пишет выбор в модель", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
       timeout: 4000,
@@ -280,18 +280,18 @@ describe("App mount", () => {
     fireEvent.click(screen.getByText("начать чат"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBeGreaterThan(0), { timeout: 4000 });
 
-    const pill = screen.getByTitle(/Уровень раздумий этой модели/);
+    const pill = screen.getByTitle(/Уровень размышлений этой модели/);
     fireEvent.click(pill);
     // список уровней — из таблицы модели, плюс нормальный пункт «выключить»
     await waitFor(() => expect(screen.getAllByText("в API: medium").length).toBeGreaterThan(0), { timeout: 4000 });
-    expect(screen.getAllByText("выключить раздумья").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("выключить размышления").length).toBeGreaterThan(0);
     expect(screen.queryAllByText("в API: off")).toHaveLength(0);
 
     fireEvent.click(screen.getAllByText("low")[0]);
     await waitFor(() => expect(screen.getAllByText(/⚡ low/).length).toBeGreaterThan(0), { timeout: 4000 });
 
-    fireEvent.click(screen.getByTitle(/Уровень раздумий этой модели/));
-    fireEvent.click(screen.getAllByText("выключить раздумья")[0]);
+    fireEvent.click(screen.getByTitle(/Уровень размышлений этой модели/));
+    fireEvent.click(screen.getAllByText("выключить размышления")[0]);
     await waitFor(() => expect(screen.getAllByText(/⚡ выкл/).length).toBeGreaterThan(0), { timeout: 4000 });
   }, 30000);
 
@@ -407,7 +407,7 @@ describe("App mount", () => {
     await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });
 
     // вторая сессия осталась с дефолтной моделью — выбор не расползся
-    fireEvent.click(rowOf(/Парсер раздумий/)!);
+    fireEvent.click(rowOf(/Парсер размышлений/)!);
     await waitFor(() => expect(pill().textContent).toContain("qwen3.8-flash-next-gyro"), { timeout: 4000 });
 
     // возврат в первую — привязка сохранилась
@@ -436,7 +436,7 @@ describe("App mount", () => {
     });
 
     // прямо во время хода — переход к другой сессии: только её собственная история
-    const rowB = [...document.querySelectorAll(".card")].find((r) => /Парсер раздумий/.test(r.textContent ?? ""));
+    const rowB = [...document.querySelectorAll(".card")].find((r) => /Парсер размышлений/.test(r.textContent ?? ""));
     if (!rowB) throw new Error("строка сессии не найдена");
     fireEvent.click(rowB);
     await waitFor(() => expect(screen.getAllByText(/смотрю src/).length).toBeGreaterThan(0), {

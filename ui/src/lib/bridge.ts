@@ -264,7 +264,7 @@ export function mockBackend(): Backend {
   const sessions: Record<string, SessionMeta[]> = {
     "ws-demo1": [
       { id: "s-1001", path: ".moh/sessions/s-1001.jsonl", title: "Собрать GUI по UI_Plan", messages: 14, est_tokens: 3120, updated_at: "2026-11-29T05:58:00Z", profile: "codex" },
-      { id: "s-1002", path: ".moh/sessions/s-1002.jsonl", title: "Парсер раздумий", messages: 8, est_tokens: 1740, updated_at: "2026-11-29T05:35:00Z", profile: "codex" },
+      { id: "s-1002", path: ".moh/sessions/s-1002.jsonl", title: "Парсер размышлений", messages: 8, est_tokens: 1740, updated_at: "2026-11-29T05:35:00Z", profile: "codex" },
       { id: "s-1003", path: ".moh/sessions/s-1003.jsonl", title: "новая сессия", messages: 0, est_tokens: 0, updated_at: "2026-11-29T04:50:00Z", profile: "chat" },
     ],
     "ws-demo2": [
@@ -513,7 +513,7 @@ export function mockBackend(): Backend {
       return {
         path: w?.path ?? "D:\\AI\\Documents\\oh_my_harness",
         readme:
-          "# oh_my_harness\n\nРучной агент на Rust: цикл, раздумья по SSE, JSONL-сессии,\nинструменты (файлы, exec, скриншоты) и Tauri-GUI поверх того же ядра.\n\nЗапуск:\n\n```\nnpm run tauri dev\n```\n",
+          "# oh_my_harness\n\nРучной агент на Rust: цикл, размышления по SSE, JSONL-сессии,\nинструменты (файлы, exec, скриншоты) и Tauri-GUI поверх того же ядра.\n\nЗапуск:\n\n```\nnpm run tauri dev\n```\n",
         readme_name: "README.md",
         stack: ["Rust", "TypeScript", "React", "Vite", "Tauri", "Vitest"],
         tree: [
@@ -567,7 +567,7 @@ export function mockBackend(): Backend {
       emit({ type: "round_end", round: 2, stats: snap(2, 2, 5, 9400, 180, 5200, "tool_calls") });
       emit({ type: "round", round: 3, max: cap });
       projectDocs[workspaceId] = [
-        { name: "01_obzor.md", preview: "# Обзор\n\nЯдро агента на Rust: цикл, SSE-раздумья, JSONL-сессии." },
+        { name: "01_obzor.md", preview: "# Обзор\n\nЯдро агента на Rust: цикл, SSE-размышления, JSONL-сессии." },
         { name: "02_stek.md", preview: "# Стек\n\nRust, Tauri 2, React, Vite, Vitest." },
         { name: "03_karta.md", preview: "# Карта\n\nsrc/ — ядро, src-tauri/ — IPC-оболочка, ui/ — GUI." },
         { name: "04_zapusk.md", preview: "# Запуск\n\nnpm run tauri dev, cargo test, npx vitest run." },
@@ -713,7 +713,7 @@ export function mockBackend(): Backend {
       emit({ type: "reasoning_end", chars: 58, ms: 1600 });
       for (const part of [
         "В `src/` лежит ядро: агентный цикл, ",
-        "SSE-парсер раздумий и вызовов, ",
+        "SSE-парсер размышлений и вызовов, ",
         "JSONL-сессии с окном под бюджет, инструменты и рендер.\n\nGUI подключается к тому же ядру через IPC Tauri.",
       ]) {
         emit({ type: "delta", text: part });

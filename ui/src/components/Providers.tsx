@@ -345,7 +345,7 @@ export default function Providers(p: Props) {
             </div>
 
             <div className="field">
-              <label>Уровни раздумий</label>
+              <label>Уровни размышлений</label>
               <input
                 type="checkbox"
                 className="switch"
@@ -426,7 +426,7 @@ export default function Providers(p: Props) {
                           {lv.level}
                         </option>
                       ))}
-                    <option value="off">выключить раздумья</option>
+                    <option value="off">выключить размышления</option>
                   </select>
                 </div>
               </div>

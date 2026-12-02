@@ -74,22 +74,50 @@ export async function fromBlob(blob: Blob, name: string): Promise<Attachment> {
   };
 }
 
-/** Модель, которая реально используется в этом чате. */
+/**
+ * Модель, которая реально используется в этом чате.
+ * Привязка сессии (`active_provider` в `viewSettings`) первична, но модель могла быть
+ * выбрана из другого провайдера: ищем её по всем провайдерам, иначе `activeModel`
+ * возвращает null и чат утверждает, что модель «не принимает» то, что она принимает.
+ */
 export function activeModel(s: GuiSettings | null): ModelInfo | null {
   if (!s) return null;
-  const p = s.providers.find((x) => x.id === s.active_provider);
-  const id = s.selected_model ?? p?.selected_model ?? p?.models[0]?.id;
+  const active = s.providers.find((x) => x.id === s.active_provider) ?? null;
+  const id = s.selected_model ?? active?.selected_model ?? active?.models[0]?.id;
   if (!id) return null;
-  return p?.models.find((m) => m.id === id) ?? null;
+  const order = active ? [active, ...s.providers.filter((x) => x !== active)] : s.providers;
+  for (const pr of order) {
+    const m = pr.models.find((x) => x.id === id);
+    if (m) return m;
+  }
+  return null;
 }
 
 /** Можно ли отправить эти вложения выбранной модели. */
 export function acceptedBy(model: ModelInfo | null, atts: Attachment[]): { ok: boolean; why?: string } {
-  if (atts.some((a) => a.kind === "image") && model?.images !== true) {
-    return { ok: false, why: "модель не принимает изображения (включи галку «Изображения» у модели)" };
+  if (atts.some((a) => a.kind === "image")) {
+    if (model?.images !== true) {
+      return {
+        ok: false,
+        why: model
+          ? model.images === null
+            ? `модель ${model.id}: флаг «Изображения» не выставлен (галка у модели)`
+            : `модель ${model.id} не принимает изображения (включи галку «Изображения» у модели)`
+          : "модель не найдена в списке моделей — изображения не отправим",
+      };
+    }
   }
-  if (atts.some((a) => a.kind === "audio") && model?.audio !== true) {
-    return { ok: false, why: "модель не принимает аудио (включи галку «Аудио» у модели)" };
+  if (atts.some((a) => a.kind === "audio")) {
+    if (model?.audio !== true) {
+      return {
+        ok: false,
+        why: model
+          ? model.audio === null
+            ? `модель ${model.id}: флаг «Аудио» не выставлен (галка у модели)`
+            : `модель ${model.id} не принимает аудио (включи галку «Аудио» у модели)`
+          : "модель не найдена в списке моделей — аудио не отправим",
+      };
+    }
   }
   return { ok: true };
 }

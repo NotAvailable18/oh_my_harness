@@ -141,7 +141,7 @@ export default function ModelPicker(p: Props) {
                       <span className="ptl">
                         {row.model.images === true ? "изображения · " : row.model.images === false ? "только текст · " : ""}
                         {row.model.audio === true ? "аудио · " : ""}
-                        {row.model.reasoning_enabled ? "раздумья: " + (row.model.reasoning_levels ?? []).map((l) => l.level).join("/") : "без раздумий"}
+                        {row.model.reasoning_enabled ? "размышления: " + (row.model.reasoning_levels ?? []).map((l) => l.level).join("/") : "без размышлений"}
                       </span>
                     </span>
                   </button>

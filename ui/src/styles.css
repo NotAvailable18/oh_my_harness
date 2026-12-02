@@ -666,8 +666,33 @@ select:focus {
   cursor: pointer;
 }
 
-.think::before {
-  content: "⧉ ";
+.think summary {
+  font-size: 0.9rem;
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+}
+
+.think summary::-webkit-details-marker {
+  display: none;
+}
+
+/* один маркер для размышлений и тулкарточек: ▸ / ▾, без отдельной строки под иконку */
+.think summary::before {
+  content: "▸ ";
+  color: var(--accent);
+}
+
+.think[open] summary::before {
+  content: "▾ ";
+}
+
+.think summary .st.ok {
+  color: var(--ok);
+}
+
+.think summary .st.err {
+  color: var(--err);
 }
 
 .think .txt {
@@ -706,6 +731,9 @@ select:focus {
   font-size: 0.9rem;
 }
 
+/* тулкарточка больше не отдельная коробка: это тот же блок, что и размышления
+   (summary-строка + .txt с содержимым), поэтому отдельных правил для неё нет */
+
 .tcard .chip {
   padding: 0.15rem 0.55rem;
   border-radius: 999px;
@@ -722,7 +750,8 @@ select:focus {
   color: var(--err);
 }
 
-.tcard pre {
+.tcard pre,
+.think .txt pre {
   margin: 0;
   padding: 0.4rem 0.5rem;
   tab-size: 2;
@@ -953,7 +982,7 @@ select:focus {
   }
 }
 
-/* нижняя панель метрик: три отдельные плитки по центру, клик — своё меню */
+/* нижняя панель метрик: четыре отдельные плитки по центру, клик — своё меню */
 .statbar {
   width: 100%;
   margin: 0.55rem auto 0;
@@ -2085,7 +2114,7 @@ input.switch:checked::after {
   border-radius: var(--r-sm);
 }
 
-/* выбор уровня раздумий модели */
+/* выбор уровня размышлений модели */
 .lvl.pick {
   grid-template-columns: 9.5rem 1fr;
   border-top: 1px solid var(--hair);
@@ -2378,7 +2407,7 @@ input[type="color"] {
   width: min(24rem, 80vw);
 }
 
-/* уровень раздумий: список берётся из таблицы уровней модели.
+/* уровень размышлений: список берётся из таблицы уровней модели.
    композер внизу окна — меню раскрывается вверх, иначе его обрезает */
 .pickwrap.lvl .menu {
   top: auto;

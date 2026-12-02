@@ -80,7 +80,7 @@ export default function Inspector(p: Props) {
                     );
                   })()}
                 </dd>
-                <dt>Раздумья</dt>
+                <dt>Размышления</dt>
                 <dd>
                   {(() => {
                     const m = activeModel(p.settings);
@@ -124,7 +124,7 @@ export default function Inspector(p: Props) {
               </div>
               <div className="bars" style={{ marginTop: 10 }}>
                 <div className="brow">
-                  <span>раздумье</span>
+                  <span>размышление</span>
                   <div className="bar">
                     <i style={{ width: `${Math.round(((s?.reasoning_ms ?? 0) / total) * 100)}%` }} />
                   </div>
@@ -166,7 +166,7 @@ export default function Inspector(p: Props) {
                   <b>{s ? group(s.completion_tokens) : "—"}</b>
                 </div>
                 <div>
-                  <span className="k">раздумье, ток.</span>
+                  <span className="k">размышление, ток.</span>
                   <b>{s ? group(s.reasoning_tokens) : "—"}</b>
                 </div>
                 <div>

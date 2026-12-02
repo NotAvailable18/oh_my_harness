@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, TurnStats, Workspace } from "../types";
-import { fmtBytes, fmtMs, fmtTok, oneLine } from "../lib/format";
+import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
@@ -26,11 +26,11 @@ interface Props {
   onAbort: () => void;
   onOpenSettings: () => void;
   onTogglePanel: () => void;
-  /** общий уровень раздумий по умолчанию (для моделей без своего выбора) */
+  /** общий уровень размышлений по умолчанию (для моделей без своего выбора) */
   onReasoningMode: (mode: string | null) => void;
-  /** уровень раздумий активной модели: имя уровня, "off" или null («авто») */
+  /** уровень размышлений активной модели: имя уровня, "off" или null («авто») */
   onReasoningLevel: (level: string | null) => void;
-  /** раздумья у модели целиком: включить / выключить */
+  /** размышления у модели целиком: включить / выключить */
   onReasoningEnabled: (on: boolean) => void;
   onToggleShowReasoning: () => void;
   onPickWorkspace: (id: string | null) => void;
@@ -186,7 +186,7 @@ export default function Chat(p: Props) {
     sendNow(voice ? [voice.att] : []);
   }
 
-  async function addFiles(files: FileList | null) {
+  async function addFiles(files: FileList | File[] | null) {
     if (!files || !files.length) return;
     const added: Attachment[] = [];
     const skipped: string[] = [];
@@ -243,7 +243,7 @@ export default function Chat(p: Props) {
     }
   }
 
-  // уровень раздумий — у каждой модели свой, список берётся из её таблицы уровней
+  // уровень размышлений — у каждой модели свой, список берётся из её таблицы уровней
   const [lvlPick, setLvlPick] = useState(false);
   const levels = (model?.reasoning_levels ?? []).filter((l) => l.level !== "off");
   const sel = model?.reasoning_selected ?? null;
@@ -265,7 +265,7 @@ export default function Chat(p: Props) {
   const lvlNote = !model
     ? "выбери модель в пикере рядом"
     : !enabled
-      ? "у этой модели раздумья выключены целиком"
+      ? "у этой модели размышления выключены целиком"
       : sel
         ? "уровень выбран для этой модели"
         : fallback
@@ -342,10 +342,10 @@ export default function Chat(p: Props) {
           </div>
           <button
             className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
-            title="Показывать блок раздумий в чате (не влияет на то, что уходит модели)"
+            title="Показывать блок размышлений в чате (не влияет на то, что уходит модели)"
             onClick={p.onToggleShowReasoning}
           >
-            👁 раздумья
+            👁 размышления
           </button>
           <button className={`pill ${p.panelOpen ? "on" : ""}`} onClick={p.onTogglePanel}>
             ⧈ панель
@@ -446,6 +446,19 @@ export default function Chat(p: Props) {
             value={draft}
             placeholder="Написать сообщение… — Enter"
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const files = Array.from(e.clipboardData?.files ?? []);
+              // картинка из буфера приходит как item без files — берём её оттуда
+              const imgs = items
+                .filter((i) => i.kind === "file" && i.type.startsWith("image/"))
+                .map((i) => i.getAsFile())
+                .filter((f): f is File => !!f);
+              const targets = files.length ? files : imgs;
+              if (!targets.length) return;   // просто текст — обычная вставка
+              void addFiles(targets);
+              if (!e.clipboardData?.getData("text")) e.preventDefault();
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -460,7 +473,7 @@ export default function Chat(p: Props) {
             <div className="pickwrap lvl">
               <button
                 className={`pill ${sel === "off" ? "off" : ""}`}
-                title={`Уровень раздумий этой модели: ${lvlNote}. Список — из настроек модели (Настройки → Провайдеры)`}
+                title={`Уровень размышлений этой модели: ${lvlNote}. Список — из настроек модели (Настройки → Провайдеры)`}
                 onClick={() => setLvlPick((v) => !v)}
               >
                 ⚡ {lvlText} ⌄
@@ -504,8 +517,8 @@ export default function Chat(p: Props) {
                           setLvlPick(false);
                         }}
                       >
-                        <b>выключить раздумья</b>
-                        <span className="sub">модель отвечает без раздумий</span>
+                        <b>выключить размышления</b>
+                        <span className="sub">модель отвечает без размышлений</span>
                       </button>
                     </>
                   ) : (
@@ -515,7 +528,7 @@ export default function Chat(p: Props) {
                         setLvlPick(false);
                       }}
                     >
-                      <b>включить раздумья у этой модели</b>
+                      <b>включить размышления у этой модели</b>
                       <span className="sub">список уровней — в настройках провайдера</span>
                     </button>
                   )}
@@ -642,7 +655,7 @@ function BlockView({
     return (
       <details className="turn think" open={!closed || running}>
         <summary>
-          Думал… {chars} симв.{ms ? ` · ${fmtMs(ms)}` : ""}
+          Размышления… {chars} симв.{ms ? ` · ${fmtMs(ms)}` : ""}
         </summary>
         <div className="txt">{block.text}</div>
       </details>
@@ -657,32 +670,28 @@ function BlockView({
     const output = (block.meta?.output as string) ?? "";
     const shot = shotRel(output);
     const t = toolTitle(name, args);
+    // та же структура, что у блока размышлений: summary-строка + коробка содержимого
     return (
-      <div className="tcard">
-        <div className="r">
-          <span className={`chip ${done ? (ok ? "ok" : "err") : ""}`}>{done ? (ok ? "✓" : "✗") : "…"}</span>
-          <b>{t.title}</b>
-          {done && ms !== undefined && <span style={{ color: "var(--text-3)" }}>{fmtMs(ms)}</span>}
-          {done && output && <span style={{ color: "var(--text-3)" }}>{fmtBytes(output.length)}</span>}
+      <details className="turn think" open={!done || running}>
+        <summary>
+          <span className={`st ${done ? (ok ? "ok" : "err") : ""}`}>{done ? (ok ? "✓" : "✗") : "…"}</span>
+          {t.title}
+          {done && ms !== undefined && ` · ${fmtMs(ms)}`}
+          {done && output && ` · ${fmtBytes(output.length)}`}
+        </summary>
+        <div className="txt">
+          {t.detail && <div className="tcard-sub">{t.detail}</div>}
+          {t.path && (
+            <div className="tcard-path" title={absPath(wsPath, t.path)}>
+              {absPath(wsPath, t.path)}
+            </div>
+          )}
+          {name === "edit_file" && <EditDiff args={args} />}
+          {name === "write_file" && <ContentPreview args={args} />}
+          {shot && readImage && <ShotPreview readImage={readImage} rel={shot} />}
+          {output && <OutputView text={output} />}
         </div>
-        {t.detail && <div className="tcard-sub">{t.detail}</div>}
-        {t.path && (
-          <div className="tcard-path" title={absPath(wsPath, t.path)}>
-            {absPath(wsPath, t.path)}
-          </div>
-        )}
-        {name === "edit_file" && <EditDiff args={args} />}
-        {name === "write_file" && <ContentPreview args={args} />}
-        {shot && readImage && <ShotPreview readImage={readImage} rel={shot} />}
-        {output && (
-          <details className="toutput" open={name !== "screenshot" && name !== "write_file" && name !== "edit_file"}>
-            <summary>
-              вывод · {output.split("\n").length} строк · {fmtBytes(output.length)}
-            </summary>
-            <OutputView text={output} />
-          </details>
-        )}
-      </div>
+      </details>
     );
   }
   return <div className="turn answer">{block.text}</div>;
@@ -881,8 +890,8 @@ function StatBar({
   onReport: () => void;
   onCompact: () => void;
 }) {
-  const [open, setOpen] = useState<"ctx" | "tok" | "sess" | null>(null);
-  const toggle = (k: "ctx" | "tok" | "sess") => {
+  const [open, setOpen] = useState<"ctx" | "tok" | "sess" | "rate" | null>(null);
+  const toggle = (k: "ctx" | "tok" | "sess" | "rate") => {
     const next = open === k ? null : k;
     setOpen(next);
     if (next) onReport();
@@ -899,6 +908,7 @@ function StatBar({
     m && m.promptTokens > 0 ? Math.round((Math.min(m.cachedTokens, m.promptTokens) / m.promptTokens) * 100) : 0;
   const t = m?.lastTurn ?? null;
   const rate = t ? turnRate(t) : 0;
+  const sessRate = m && (m.llmMs ?? 0) > 0 ? ((m.completionTokens ?? 0) / (m.llmMs / 1000)) : 0;
   const total = (m?.promptTokens ?? 0) + (m?.completionTokens ?? 0);
   const sessLabel = !m || m.turns === 0 ? "ходов не было" : m.hasStats ? `${m.turns} ход. · ${m.steps} шагов` : `${m.turns} ход. · метрик нет`;
   return (
@@ -919,6 +929,10 @@ function StatBar({
         <button className={`sb-cell ${open === "sess" ? "on" : ""}`} onClick={() => toggle("sess")} title="статистика сессии — клик для подробностей">
           <span className="sb-l">сессия</span>
           <span className="sb-v">{sessLabel}</span>
+        </button>
+        <button className={`sb-cell ${open === "rate" ? "on" : ""}`} onClick={() => toggle("rate")} title="скорость генерации в токенах/сек — клик для подробностей">
+          <span className="sb-l">скорость</span>
+          <span className="sb-v">{fmtRate(rate)}</span>
         </button>
       </div>
 
@@ -984,6 +998,19 @@ function StatBar({
           <div className="sb-row"><span>Первый символ (TTFT)</span><b>{t ? fmtMs(Number(t.ttft_ms)) : "—"}</b></div>
           <div className="sb-row"><span>Раундов в последнем ходе</span><b>{t ? Number(t.rounds) : "—"}</b></div>
           <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "", Boolean(t?.capped))}</b></div>
+        </div>
+      )}
+      {open === "rate" && (
+        <div className="sb-pop">
+          <div className="sb-pop-h">
+            <b>Скорость</b>
+            <span className="k">ход, сессия и флаги провайдера</span>
+          </div>
+          <div className="sb-row"><span>Последний ход</span><b>{fmtRate(rate)}</b></div>
+          <div className="sb-row"><span>По всей сессии</span><b>{fmtRate(sessRate)}</b></div>
+          <div className="sb-div" />
+          <div className="sb-row"><span>Генерация (провайдер)</span><b>{fmtRate(t?.provider_tok_per_sec ?? 0)}</b></div>
+          <div className="sb-row"><span>Промпт (провайдер)</span><b>{fmtRate(t?.provider_prompt_tok_per_sec ?? 0)}</b></div>
         </div>
       )}
     </div>
