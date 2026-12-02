@@ -132,6 +132,8 @@ export interface GuiSettings {
   /** процент бюджета контекста, при котором начинается автосжатие */
   compact_trigger_percent: number;
   max_tool_rounds: number;
+  /** сколько повторов одного и того же вызова — цикл: ядро предупреждает и останавливает ход */
+  loop_repeats: number;
   show_reasoning: boolean;
   pretty: boolean;
   reasoning_mode: string | null;
@@ -165,6 +167,8 @@ export interface TurnStats {
   compacted?: boolean;
   /** ход оборвался на лимите раундов: итог писался без инструментов */
   capped?: boolean;
+  /** ход остановила защита от цикла: один и тот же вызов подряд */
+  looped?: boolean;
   /** номер хода в сессии */
   turn_id?: number;
   /** метрики написаны посреди хода (живая панель), ход ещё не закрыт */

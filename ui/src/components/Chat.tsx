@@ -613,7 +613,7 @@ function BlockView({
         {rate > 0 && <span>⚡ {rate.toFixed(2)} ток/с</span>}
         <span>▣ {tok} токенов</span>
         {Number(mm.context_tokens) > 0 && <span>контекст {fmtTok(Number(mm.context_tokens))}</span>}
-        <span>остановка: {stopText(String(mm.finish ?? ""), Boolean(mm.capped))}</span>
+        <span>остановка: {stopText(String(mm.finish ?? ""), Boolean(mm.capped), Boolean(mm.looped))}</span>
         {Boolean(mm.compacted) && <span className="sb-compact">контекст сжат</span>}
         {partial && <span className="sb-compact">счёт идёт…</span>}
       </div>
@@ -997,7 +997,7 @@ function StatBar({
           <div className="sb-row"><span>Последний ход</span><b>{t ? fmtMs(Number(t.total_ms)) : "—"}</b></div>
           <div className="sb-row"><span>Первый символ (TTFT)</span><b>{t ? fmtMs(Number(t.ttft_ms)) : "—"}</b></div>
           <div className="sb-row"><span>Раундов в последнем ходе</span><b>{t ? Number(t.rounds) : "—"}</b></div>
-          <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "", Boolean(t?.capped))}</b></div>
+          <div className="sb-row"><span>Причина остановки</span><b>{stopText(t?.finish ?? "", Boolean(t?.capped), Boolean(t?.looped))}</b></div>
         </div>
       )}
       {open === "rate" && (
@@ -1025,7 +1025,8 @@ function turnRate(t: TurnStats): number {
 }
 
 /** Причина остановки ответа по-русски (то же, что печатает ядро). */
-function stopText(finish: string, capped = false): string {
+export function stopText(finish: string, capped = false, looped = false): string {
+  if (looped) return "цикл: повторяющиеся вызовы";
   if (capped) return "лимит раундов";
   switch (finish) {
     case "":

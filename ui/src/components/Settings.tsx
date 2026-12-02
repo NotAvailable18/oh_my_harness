@@ -121,9 +121,21 @@ export default function Settings(p: Props) {
                 <input
                   type="number"
                   min={1}
-                  max={64}
+                  max={999}
                   value={draft.max_tool_rounds}
-                  onChange={(e) => patch((s) => (s.max_tool_rounds = Number(e.target.value) || 12))}
+                  title="потолок раундов на один ход — ограничение затрат, не защита от цикла"
+                  onChange={(e) => patch((s) => (s.max_tool_rounds = Number(e.target.value) || 999))}
+                />
+              </div>
+              <div className="field">
+                <label>Повторов одного вызова — это цикл</label>
+                <input
+                  type="number"
+                  min={2}
+                  max={12}
+                  value={draft.loop_repeats}
+                  title="за повтор до порога модель получает предупреждение; на пороге ход останавливается и пишется итог"
+                  onChange={(e) => patch((s) => (s.loop_repeats = Number(e.target.value) || 3))}
                 />
               </div>
               <div className="field">

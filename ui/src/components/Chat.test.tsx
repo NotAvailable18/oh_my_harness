@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { ContentPreview, EditDiff, OutputView } from "./Chat";
+import { ContentPreview, EditDiff, OutputView, stopText } from "./Chat";
 
 describe("вывод инструмента в карточке", () => {
   it("короткий вывод показан целиком без кнопки", () => {
@@ -52,5 +52,14 @@ describe("превью правки и записи в тулкарточке", 
     expect(container.textContent).not.toContain("строка 30");
     fireEvent.click(screen.getByText(/ещё 16 строк/));
     expect(container.textContent).toContain("строка 30");
+  });
+});
+
+describe("причина остановки в метриках", () => {
+  it("цикл показывается отдельно от лимита раундов", () => {
+    expect(stopText("tool_calls", false, true)).toBe("цикл: повторяющиеся вызовы");
+    expect(stopText("stop", true, false)).toBe("лимит раундов");
+    expect(stopText("length")).toBe("упёрся в max tokens");
+    expect(stopText("stop")).toBe("EOS / stop");
   });
 });

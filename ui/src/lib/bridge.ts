@@ -312,6 +312,7 @@ export function mockBackend(): Backend {
     auto_compact: true,
     compact_trigger_percent: 72,
     max_tool_rounds: 24,
+    loop_repeats: 3,
     show_reasoning: true,
     pretty: true,
     reasoning_mode: "on",
