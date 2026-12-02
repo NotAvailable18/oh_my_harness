@@ -864,6 +864,7 @@ export default function App() {
         activeId={wsId}
         sessions={sessions}
         activeSessionId={sessionId}
+        liveSessionId={running ? runSidRef.current : null}
         globalModel={globalModel}
         onSelect={selectWorkspace}
         onAdd={() => setShowProject(true)}

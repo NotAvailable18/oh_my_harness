@@ -28,6 +28,8 @@ interface Props {
   activeId: string | null;
   sessions: SessionMeta[];
   activeSessionId: string | null;
+  /** сессия, где прямо сейчас идёт ход: точка live только на ней, а не на открытой */
+  liveSessionId: string | null;
   /** глобальная модель: её показывают строки без своей привязки; модель открытого чата — не она */
   globalModel: string;
   onSelect: (id: string) => void;
@@ -154,8 +156,8 @@ export default function Sidebar(p: Props) {
               <span className="body">
                 <span className="t">
                   {s.title}
-                  {/* точка только на открытой сейчас сессии, а не на каждой строке */}
-                  {s.id === p.activeSessionId && <i className="live" title="открыта сейчас" />}
+                  {/* точка live — на сессии, где идёт ход; открытая строка и так подсвечена */}
+                  {s.id === p.liveSessionId && <i className="live" title="отвечает сейчас" />}
                 </span>
                 <span className="p">
                   {shortTime(s.updated_at)} · {s.messages} сообщ.

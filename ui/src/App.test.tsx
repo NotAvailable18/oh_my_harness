@@ -473,6 +473,12 @@ describe("App mount", () => {
       timeout: 4000,
     });
 
+    const liveRowText = () =>
+      [...document.querySelectorAll(".card")].find((r) => r.querySelector(".live"))?.textContent;
+    // точка live — на сессии, где прямо сейчас идёт ход
+    const runningRow = liveRowText();
+    expect(runningRow).toBeTruthy();
+
     // прямо во время хода — переход к другой сессии: только её собственная история
     const rowB = [...document.querySelectorAll(".card")].find((r) => /Парсер размышлений/.test(r.textContent ?? ""));
     if (!rowB) throw new Error("строка сессии не найдена");
@@ -480,6 +486,8 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText(/смотрю src/).length).toBeGreaterThan(0), {
       timeout: 6000,
     });
+    // точка не переезжает на открытую строку: ход идёт в другой сессии
+    expect(liveRowText()).toBe(runningRow);
     // выждать: события чужого хода (тексты, метрики) не должны появиться здесь
     await new Promise((r) => setTimeout(r, 900));
     expect(screen.queryAllByText(/секрет хода альфа/)).toHaveLength(0);

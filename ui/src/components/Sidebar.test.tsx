@@ -38,6 +38,7 @@ function props(overrides: Record<string, unknown> = {}) {
     activeId: "w1",
     sessions: [bound, plain],
     activeSessionId: null,
+    liveSessionId: null,
     globalModel: "llama-global",
     onSelect: noop,
     onAdd: noop,
@@ -77,23 +78,24 @@ describe("модель в строке сессии", () => {
     expect(document.querySelector('[title="глобальная модель: llama-global"]')?.textContent).toBe("llama-global");
   });
 
-  it("строка: только модель (без ярлыка «живой»), точка на открытой сессии, меню по точкам", () => {
-    const { container } = render(<Sidebar {...props({ activeSessionId: "s1" })} />);
+  it("строка: только модель (без ярлыка «живой»), точка live на отвечающей сессии, меню по точкам", () => {
+    // открыта «текстовая», но ход идёт в «зрительной» — точка остаётся на отвечающей
+    const { container } = render(<Sidebar {...props({ activeSessionId: "s2", liveSessionId: "s1" })} />);
     const rowOf = (title: string) =>
       [...container.querySelectorAll(".card")].find((r) => r.textContent?.includes(title))!;
-    const open = rowOf("зрительная сессия");
-    const other = rowOf("текстовая сессия");
+    const running = rowOf("зрительная сессия");
+    const open = rowOf("текстовая сессия");
 
-    // точка только у открытой сейчас, а не на каждой строке
-    expect(open.querySelector(".live")).not.toBeNull();
-    expect(other.querySelector(".live")).toBeNull();
+    expect(running.querySelector(".live")).not.toBeNull();
+    expect(open.querySelector(".live")).toBeNull();
 
     // в строке одна модель, по левому краю, без ярлыка живости
-    expect(open.querySelector(".meta span")?.textContent).toBe("vl-model");
+    expect(running.querySelector(".meta span")?.textContent).toBe("vl-model");
+    expect(open.querySelector(".meta span")?.textContent).toBe("llama-global");
     expect(container.textContent).not.toContain("живой");
 
     // меню открывается по точкам и содержит оба действия
-    fireEvent.click(other.querySelector(".row-act")!);
+    fireEvent.click(open.querySelector(".row-act")!);
     expect([...container.querySelectorAll(".row-mi")].map((x) => x.textContent)).toEqual(["В архив", "Удалить"]);
   });
 });
