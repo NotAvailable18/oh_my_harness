@@ -1177,11 +1177,13 @@ select:focus {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  min-width: 12rem;
+  min-width: 9rem;
   padding: 0.25rem;
   border: 1px solid var(--hair-2);
   border-radius: var(--r-sm);
-  background: var(--panel);
+  /* фон меню — матовое стекло, как у остальных выпадающих панелей */
+  background: var(--panel-3);
+  backdrop-filter: blur(0.75rem) saturate(120%);
   z-index: 4;
 }
 

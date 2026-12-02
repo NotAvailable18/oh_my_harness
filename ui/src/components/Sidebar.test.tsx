@@ -38,7 +38,7 @@ function props(overrides: Record<string, unknown> = {}) {
     activeId: "w1",
     sessions: [bound, plain],
     activeSessionId: null,
-    model: "llama-global",
+    globalModel: "llama-global",
     onSelect: noop,
     onAdd: noop,
     onArchive: noop,
@@ -94,9 +94,6 @@ describe("модель в строке сессии", () => {
 
     // меню открывается по точкам и содержит оба действия
     fireEvent.click(other.querySelector(".row-act")!);
-    expect([...container.querySelectorAll(".row-mi")].map((x) => x.textContent)).toEqual([
-      "в архив (вернуть можно там же)",
-      "удалить сессию",
-    ]);
+    expect([...container.querySelectorAll(".row-mi")].map((x) => x.textContent)).toEqual(["В архив", "Удалить"]);
   });
 });

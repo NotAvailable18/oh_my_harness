@@ -686,6 +686,13 @@ export default function App() {
     const p = settings.providers.find((x) => x.id === activeProviderId);
     return settings.selected_model ?? p?.selected_model ?? p?.models[0]?.id ?? null;
   }, [settings, activeProviderId, currentSession]);
+  /** глобальная модель для строк сессий: открытая сессия не должна перекрашивать чужие строки */
+  const globalModel = useMemo(() => {
+    if (!settings) return "—";
+    const p = settings.providers.find((x) => x.id === settings.active_provider);
+    return settings.selected_model ?? p?.selected_model ?? p?.models[0]?.id ?? "—";
+  }, [settings]);
+
   /** настройки для открытой сессии: показ (шапка/инспектор/бюджет) по её модели */
   const viewSettings = useMemo<GuiSettings | null>(() => {
     if (!settings) return null;
@@ -857,7 +864,7 @@ export default function App() {
         activeId={wsId}
         sessions={sessions}
         activeSessionId={sessionId}
-        model={viewSettings?.selected_model ?? "—"}
+        globalModel={globalModel}
         onSelect={selectWorkspace}
         onAdd={() => setShowProject(true)}
         onArchive={(id) => setConfirmArchive(workspaces.find((w) => w.id === id) ?? null)}

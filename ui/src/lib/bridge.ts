@@ -265,7 +265,7 @@ export function mockBackend(): Backend {
     "ws-demo1": [
       { id: "s-1001", path: ".moh/sessions/s-1001.jsonl", title: "Собрать GUI по UI_Plan", messages: 14, est_tokens: 3120, updated_at: "2026-11-29T05:58:00Z", profile: "codex" },
       { id: "s-1002", path: ".moh/sessions/s-1002.jsonl", title: "Парсер размышлений", messages: 8, est_tokens: 1740, updated_at: "2026-11-29T05:35:00Z", profile: "codex" },
-      { id: "s-1003", path: ".moh/sessions/s-1003.jsonl", title: "новая сессия", messages: 0, est_tokens: 0, updated_at: "2026-11-29T04:50:00Z", profile: "chat" },
+      { id: "s-1003", path: ".moh/sessions/s-1003.jsonl", title: "новая сессия", messages: 0, est_tokens: 0, updated_at: "2026-11-29T04:50:00Z", profile: "chat", model: "inking-2-mini-gsq-rco-iq3_s" },
     ],
     "ws-demo2": [
       { id: "s-2001", path: ".moh/sessions/s-2001.jsonl", title: "Тест API", messages: 4, est_tokens: 900, updated_at: "2026-11-28T20:00:00Z", profile: "ops" },

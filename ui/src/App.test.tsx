@@ -128,7 +128,7 @@ describe("App mount", () => {
     const dots = row.querySelector(".row-act");
     if (!dots) throw new Error("точки сессии не найдены");
     fireEvent.click(dots);
-    const archBtn = [...document.querySelectorAll(".row-mi")].find((x) => /в архив/.test(x.textContent ?? ""));
+    const archBtn = [...document.querySelectorAll(".row-mi")].find((x) => /архив/i.test(x.textContent ?? ""));
     if (!archBtn) throw new Error("пункт «в архив» в меню не найден");
     fireEvent.click(archBtn);
     await waitFor(() => expect(screen.getAllByText("Архив сессий").length).toBeGreaterThan(0), {
@@ -143,7 +143,7 @@ describe("App mount", () => {
     const dots2 = guiRow()?.querySelector(".row-act");
     if (!dots2) throw new Error("точки сессии не найдены");
     fireEvent.click(dots2);
-    const delBtn = [...document.querySelectorAll(".row-mi")].find((x) => /удалить/.test(x.textContent ?? ""));
+    const delBtn = [...document.querySelectorAll(".row-mi")].find((x) => /удалить/i.test(x.textContent ?? ""));
     if (!delBtn) throw new Error("пункт «удалить» в меню не найден");
     fireEvent.click(delBtn);
     await waitFor(() => expect(screen.getAllByText("Удалить сессию?").length).toBeGreaterThan(0), {
@@ -151,6 +151,38 @@ describe("App mount", () => {
     });
     fireEvent.click(screen.getByText("Удалить"));
     await waitFor(() => expect(guiRow()).toBeUndefined(), { timeout: 4000 });
+  }, 30000);
+
+  it("строки сессий: открытая сессия не перекрашивает модель чужих строк", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const rowOf = (title: string) =>
+      [...document.querySelectorAll(".card")].find((r) => r.textContent?.includes(title))!;
+    const modelText = (title: string) => rowOf(title).querySelector(".meta span")?.textContent;
+
+    // у «новая сессия» своя привязка, у «Парсер размышлений» — нет, значит глобальная
+    expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s");
+    expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m");
+
+    // переключение активной сессии меняет только точку «открыта сейчас», модель строки остаётся
+    fireEvent.click(rowOf("Парсер размышлений"));
+    await waitFor(() => expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m"), {
+      timeout: 4000,
+    });
+    expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s");
+
+    fireEvent.click(rowOf("новая сессия"));
+    await waitFor(() => expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s"), {
+      timeout: 4000,
+    });
+    expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m");
   }, 30000);
 
   it("после хода появляется строка метрик ответа и панель с разбивкой контекста", async () => {

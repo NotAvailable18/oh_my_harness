@@ -28,7 +28,8 @@ interface Props {
   activeId: string | null;
   sessions: SessionMeta[];
   activeSessionId: string | null;
-  model: string;
+  /** глобальная модель: её показывают строки без своей привязки; модель открытого чата — не она */
+  globalModel: string;
   onSelect: (id: string) => void;
   onAdd: () => void;
   /** ⋯ на карточке проекта: открыть наше окно подтверждения архивации */
@@ -160,7 +161,7 @@ export default function Sidebar(p: Props) {
                   {shortTime(s.updated_at)} · {s.messages} сообщ.
                 </span>
                 <span className="meta">
-                  <span title={rowTitle(s, p.model)}>{rowModel(s, p.model)}</span>
+                  <span title={rowTitle(s, p.globalModel)}>{rowModel(s, p.globalModel)}</span>
                 </span>
               </span>
               <span className="row-acts">
@@ -178,13 +179,14 @@ export default function Sidebar(p: Props) {
                   <span className="row-menu">
                     <span
                       className="row-mi"
+                      title="вернуть можно там же"
                       onClick={(e) => {
                         e.stopPropagation();
                         p.onArchiveSession(s.id);
                         setMenu(null);
                       }}
                     >
-                      в архив (вернуть можно там же)
+                      В архив
                     </span>
                     <span
                       className="row-mi del"
@@ -194,7 +196,7 @@ export default function Sidebar(p: Props) {
                         setMenu(null);
                       }}
                     >
-                      удалить сессию
+                      Удалить
                     </span>
                   </span>
                 )}
