@@ -13,6 +13,16 @@ function PathText({ path }: { path: string }) {
   return <span className="p">{out}</span>;
 }
 
+/** модель в строке сессии: своя привязка важнее глобальной — каждая сессия своя */
+export function rowModel(s: SessionMeta, globalModel: string): string {
+  return s.model || globalModel;
+}
+
+/** чем именно эта модель в строке: привязкой сессии или общей настройкой */
+export function rowTitle(s: SessionMeta, globalModel: string): string {
+  return s.model ? "модель привязана к этой сессии" : `глобальная модель: ${globalModel}`;
+}
+
 interface Props {
   workspaces: Workspace[];
   activeId: string | null;
@@ -138,7 +148,7 @@ export default function Sidebar(p: Props) {
                 </span>
                 <span className="meta">
                   <span>{p.fake ? "fake" : "живой"}</span>
-                  <span>{p.model}</span>
+                  <span title={rowTitle(s, p.model)}>{rowModel(s, p.model)}</span>
                 </span>
               </span>
               <span className="row-acts">
