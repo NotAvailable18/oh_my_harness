@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
+import { useEffect, useState } from "react";
+import type { Block, BrowserShot, BrowserTab, FileEntry, FileText, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
@@ -22,9 +22,13 @@ interface Props {
   readFileText?: ((rel: string) => Promise<FileText | null>) | null;
   /** картинка проекта как data: URL */
   readFileImage?: ((rel: string) => Promise<string | null>) | null;
+  /** браузер через CDP: вкладки, открытие url, снимок окна */
+  browserTabs?: (() => Promise<BrowserTab[]>) | null;
+  browserOpen?: ((url: string) => Promise<BrowserTab | null>) | null;
+  browserShot?: (() => Promise<BrowserShot | null>) | null;
 }
 
-type Tab = "session" | "metrics" | "tools" | "files";
+type Tab = "session" | "metrics" | "tools" | "files" | "browser";
 
 export default function Inspector(p: Props) {
   const [picked, setTab] = useState<Tab>("session");
@@ -32,6 +36,16 @@ export default function Inspector(p: Props) {
   const [fileText, setFileText] = useState<string | null>(null);
   const [fileImage, setFileImage] = useState<string | null>(null);
   const [fileTruncated, setFileTruncated] = useState(false);
+  const [btabs, setBtabs] = useState<BrowserTab[]>([]);
+  const [bshot, setBshot] = useState<BrowserShot | null>(null);
+  const [burl, setBurl] = useState("");
+  const [bbusy, setBbusy] = useState(false);
+
+  useEffect(() => {
+    if (picked !== "browser" || !p.browserTabs) return;
+    void p.browserTabs().then((t) => setBtabs(t)).catch(() => setBtabs([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, p.browserTabs]);
   // в новом диалоге метрик нет: вкладка появится, когда придут данные.
   // Это касается только «Метрик»: «Инструменты» должны открываться и без статистики,
   // иначе выбор вкладки молча возвращается к «Сессии».
@@ -40,6 +54,37 @@ export default function Inspector(p: Props) {
   const s = p.stats;
   const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
   const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
+
+  const [bnote, setBnote] = useState<string | null>(null);
+
+  async function openBrowserTab() {
+    if (!p.browserOpen || !burl.trim()) return;
+    setBbusy(true);
+    setBnote(null);
+    try {
+      const t = await p.browserOpen(burl.trim());
+      if (t) setBtabs((x) => [...x, t]);
+    } catch (e) {
+      setBnote(`CDP не ответил: ${(e as Error).message}`);
+    } finally {
+      setBbusy(false);
+    }
+  }
+
+  async function browserScreenshot() {
+    if (!p.browserShot) return;
+    setBbusy(true);
+    setBnote(null);
+    try {
+      const s = await p.browserShot();
+      setBshot(s);
+      if (!s) setBnote("окно браузера не найдено");
+    } catch (e) {
+      setBnote(`снимок не получился: ${(e as Error).message}`);
+    } finally {
+      setBbusy(false);
+    }
+  }
 
   async function showFile(f: FileEntry) {
     setOpenFile(f.rel);
@@ -76,6 +121,9 @@ export default function Inspector(p: Props) {
         </button>
         <button className={`pill ${tab === "files" ? "on" : ""}`} onClick={() => setTab("files")}>
           Файлы
+        </button>
+        <button className={`pill ${tab === "browser" ? "on" : ""}`} onClick={() => setTab("browser")}>
+          Браузер
         </button>
       </div>
 
@@ -304,6 +352,46 @@ export default function Inspector(p: Props) {
                 )}
               </div>
             )}
+          </div>
+        )}
+        {tab === "browser" && (
+          <div className="sec">
+            <h3>Браузер (CDP, порт 9222)</h3>
+            <div className="browserrow">
+              <input
+                type="text"
+                value={burl}
+                placeholder="https://…"
+                onChange={(e) => setBurl(e.target.value)}
+              />
+              <button className="btn" disabled={bbusy || !burl.trim() || !p.browserOpen} onClick={() => void openBrowserTab()}>
+                открыть
+              </button>
+              <button className="btn" disabled={bbusy || !p.browserShot} onClick={() => void browserScreenshot()}>
+                снимок
+              </button>
+            </div>
+            {bnote && <div className="warn-note">⚠ {bnote}</div>}
+            {bbusy && <div className="empty">ждёт ответ CDP…</div>}
+            <div className="filelist">
+              {btabs.length === 0 && (
+                <div className="empty">
+                  вкладок нет: браузер нужно запустить с --remote-debugging-port=9222
+                </div>
+              )}
+              {btabs.map((t) => (
+                <div key={t.id} className="frow" title={`${t.url} · id ${t.id}`}>
+                  <span>{t.ty === "page" ? "▸" : "·"}</span>
+                  <b>{t.title}</b>
+                  <em>{t.url}</em>
+                </div>
+              ))}
+            </div>
+            {bshot && <img className="thumb" src={bshot.data} alt={bshot.rel} />}
+            <p className="hint-inline">
+              Клик по кнопкам и ввод в поля через CDP в этой сборке не работают: нужен WebSocket-канал,
+              который мы не можем добавить офлайн. Доступны вкладки, открытие url и снимок окна.
+            </p>
           </div>
         )}
       </div>

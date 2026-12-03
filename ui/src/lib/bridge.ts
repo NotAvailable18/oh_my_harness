@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileText, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, BrowserShot, BrowserTab, ContextReport, DocFile, FileEntry, FileText, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
@@ -45,6 +45,11 @@ export interface Backend {
   projectFiles(workspaceId: string, limit?: number): Promise<FileEntry[]>;
   /** текстовый файл проекта для просмотра с подсветкой */
   readTextFile(workspaceId: string, rel: string): Promise<FileText | null>;
+  /** вкладки браузера через CDP (порт 9222) */
+  browserTabs(): Promise<BrowserTab[]>;
+  browserOpen(url: string): Promise<BrowserTab | null>;
+  /** снимок окна браузера как data: URL */
+  browserShot(workspaceId: string, title?: string): Promise<BrowserShot | null>;
   createSession(workspaceId: string, title?: string, profile?: string, providerId?: string | null, modelId?: string | null): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -120,6 +125,9 @@ async function tauriBridge(): Promise<Backend> {
     readImage: (workspaceId, rel) => invoke<string | null>("read_image", { workspaceId, rel }),
     projectFiles: (workspaceId, limit) => invoke<FileEntry[]>("project_files", { workspaceId, limit: limit ?? null }),
     readTextFile: (workspaceId, rel) => invoke<FileText | null>("read_text", { workspaceId, rel, max_chars: null }),
+    browserTabs: () => invoke<BrowserTab[]>("browser_tabs", { base: null }),
+    browserOpen: (url) => invoke<BrowserTab | null>("browser_open", { url, base: null }),
+    browserShot: (workspaceId, title) => invoke<BrowserShot | null>("browser_shot", { workspaceId, title: title ?? null }),
     createSession: (workspaceId, title, profile, providerId, modelId) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile, provider: providerId ?? null, model: modelId ?? null }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -813,6 +821,25 @@ export function mockBackend(): Backend {
       await sleep(40);
       if (!/^(src|ui|tests|Project_Docs)\//.test(rel) && !rel.endsWith(".md")) return null;
       return { rel, text: `fn main() {\n    // mock-файл ${rel}\n    let x = "text";\n}`, truncated: false, kind: "text" };
+    },
+    browserTabs: async () => {
+      await sleep(40);
+      return [
+        { id: "T1", title: "Страница теста", url: "https://example.com", ty: "page" },
+      ];
+    },
+    browserOpen: async (url) => {
+      await sleep(60);
+      return { id: `T${Math.floor(Math.random() * 1e4)}`, title: "mock-вкладка", url, ty: "page" };
+    },
+    browserShot: async (_workspaceId, _title) => {
+      await sleep(60);
+      return {
+        rel: "temp/browser_shot.png",
+        data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==",
+        width: 4,
+        height: 4,
+      };
     },
     micStart: async () => {
       micT0 = Date.now();

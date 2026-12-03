@@ -1027,6 +1027,9 @@ export default function App() {
         files={files}
         readFileText={backend && wsId ? (rel: string) => backend.readTextFile(wsId, rel) : null}
         readFileImage={backend && wsId ? (rel: string) => backend.readImage(wsId, rel) : null}
+        browserTabs={backend ? () => backend.browserTabs() : null}
+        browserOpen={backend ? (url: string) => backend.browserOpen(url) : null}
+        browserShot={backend && wsId ? () => backend.browserShot(wsId) : null}
       />
       {showSettings && settings && backend && (
         <Settings

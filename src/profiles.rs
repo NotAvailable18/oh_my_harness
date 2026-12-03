@@ -53,7 +53,7 @@ pub fn default_profiles() -> Vec<Profile> {
         builtin(
             "chat",
             "Отвечает и смотрит экран, но ничего не меняет в проекте",
-            vec!["read_file", "list_dir", "screenshot", "transcribe"],
+            vec!["read_file", "list_dir", "screenshot", "transcribe", "browser"],
             Some(
                 "Ты — собеседник. Отвечай по делу, без лишних рассуждений вслух.\n\
                  Проект не редактируй: читай файлы и снимай экран, если это нужно для ответа.\n\

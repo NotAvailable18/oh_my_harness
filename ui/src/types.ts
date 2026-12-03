@@ -122,6 +122,22 @@ export interface UiPrefs {
   bg: string;
 }
 
+/** вкладка браузера через CDP */
+export interface BrowserTab {
+  id: string;
+  title: string;
+  url: string;
+  ty: string;
+}
+
+/** снимок окна браузера */
+export interface BrowserShot {
+  rel: string;
+  data: string;
+  width: number;
+  height: number;
+}
+
 /** файл проекта для обзора в правой панели */
 export interface FileEntry {
   rel: string;

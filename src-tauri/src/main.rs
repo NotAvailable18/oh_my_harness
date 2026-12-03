@@ -141,6 +141,37 @@ fn read_text(
     Ok(json!({ "rel": rel, "text": text, "truncated": truncated, "kind": kind }))
 }
 
+/// Вкладки браузера через CDP (порт 9222).
+#[tauri::command]
+async fn browser_tabs(base: Option<String>) -> Result<Value, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    let tabs = harness::browser::tabs(&b).await.map_err(err)?;
+    Ok(json!(tabs))
+}
+
+#[tauri::command]
+async fn browser_open(url: String, base: Option<String>) -> Result<Value, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    let t = harness::browser::open(&b, &url).await.map_err(err)?;
+    Ok(json!(t))
+}
+
+/// Снимок окна браузера как data: URL для показа в панели.
+#[tauri::command]
+async fn browser_shot(state: State<'_, AppState>, title: Option<String>, workspace_id: String) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let dirs = project(&state, &ws);
+    let t = title.unwrap_or_else(|| "Chrome".to_string());
+    let shot = harness::browser::screenshot(&dirs.temp, "temp", &t).map_err(err)?;
+    let bytes = std::fs::read(&shot.path).map_err(err)?;
+    Ok(json!({
+        "rel": shot.rel,
+        "data": harness::browser::png_data_url(&bytes),
+        "width": shot.width,
+        "height": shot.height
+    }))
+}
+
 /// «Стоп» в GUI: поднимаем флаг — цикл и чтение SSE смотрят на него на каждом
 /// фрагменте, поэтому ход прекращается сразу, а не когда дочитается ответ.
 #[tauri::command]
@@ -736,6 +767,9 @@ fn main() {
             read_image,
             project_files,
             read_text,
+            browser_tabs,
+            browser_open,
+            browser_shot,
             create_session,
             get_settings,
             save_settings,

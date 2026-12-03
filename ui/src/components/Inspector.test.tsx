@@ -57,11 +57,12 @@ describe("Inspector", () => {
       "Сессия",
       "Инструменты",
       "Файлы",
+      "Браузер",
     ]);
 
     const withStats = render(<Inspector {...base} stats={stats} />);
     const pills = Array.from(withStats.container.querySelectorAll(".pill"));
-    expect(pills.map((x) => x.textContent)).toEqual(["Сессия", "Метрики", "Инструменты", "Файлы"]);
+    expect(pills.map((x) => x.textContent)).toEqual(["Сессия", "Метрики", "Инструменты", "Файлы", "Браузер"]);
     fireEvent.click(pills[1]!);
     expect(withStats.container.querySelector(".body")?.textContent).toContain("средняя скорость ответа");
   });

@@ -77,6 +77,18 @@ text_mode — e2e (с пунктуацией) или raw (без неё); по �
                 "path": {"type": "string"},
                 "text_mode": {"type": "string", "enum": ["e2e", "raw"]}
             }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
+            "name": "browser",
+            "description": "Браузер через CDP (порт 9222): action=tabs (список вкладок), open (url), \
+activate/close (id вкладки), shot (снимок окна браузера в temp). Клик и ввод по CDP-WebSocket \
+в этой сборке не реализованы — доступны только HTTP-команды.",
+            "parameters": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["tabs", "open", "activate", "close", "shot"]},
+                "url": {"type": "string"},
+                "id": {"type": "string"},
+                "title": {"type": "string"}
+            }, "required": ["action"]}
         }}
     ])
 }
@@ -507,6 +519,57 @@ pub async fn execute_in_out(
                 mode,
                 stt.root()
             )))
+        }
+        "browser" => {
+            let base = crate::browser::DEFAULT_CDP;
+            let action = arg_str(args, "action")?;
+            match action {
+                "tabs" => {
+                    let t = crate::browser::tabs(base).await?;
+                    if t.is_empty() {
+                        return Err(anyhow!("браузер не отвечает (нужен запуск с --remote-debugging-port=9222) или вкладок нет"));
+                    }
+                    Ok(ok_out(format!(
+                        "вкладки:\n{}",
+                        t.iter()
+                            .map(|x| format!("- {} · {} · id {}", x.title, x.url, x.id))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )))
+                }
+                "open" => {
+                    let url = arg_str(args, "url")?;
+                    let t = crate::browser::open(base, url).await?;
+                    Ok(ok_out(format!("открыта вкладка: {} · {} · id {}", t.title, t.url, t.id)))
+                }
+                "activate" => {
+                    let id = arg_str(args, "id")?;
+                    crate::browser::call(base, &format!("json/activate/{id}")).await?;
+                    Ok(ok_out(format!("вкладка показана: {id}")))
+                }
+                "close" => {
+                    let id = arg_str(args, "id")?;
+                    crate::browser::call(base, &format!("json/close/{id}")).await?;
+                    Ok(ok_out(format!("вкладка закрыта: {id}")))
+                }
+                "shot" => {
+                    let title = args
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Chrome");
+                    let shot = crate::browser::screenshot(out_dir, out_prefix, title)?;
+                    Ok(ok_out(format!(
+                        "Снимок окна «{}»: {} · {}×{} · {} КБ",
+                        title,
+                        shot.rel,
+                        shot.width,
+                        shot.height,
+                        shot.bytes / 1024
+                    )))
+                }
+                other => Err(anyhow!("browser: неизвестный action «{other}»")),
+            }
         }
         other => Err(anyhow!("unknown tool: {}", other)),
     }

@@ -3146,6 +3146,18 @@ input[type="color"] {
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.browserrow {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.browserrow input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* строка записанного голоса: удалить или отправить */
 .voice-row {
   display: flex;
