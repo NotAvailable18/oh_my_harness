@@ -16,7 +16,7 @@ futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "io-std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "io-std", "net"] }
 # Phase 3: снимки экрана/окон (Windows 8.1+, X11, macOS)
 xcap = "0.9"
 base64 = "0.22"
@@ -27,6 +27,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # 3.2: SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2) в screenshots.rs +
 # GetProcessMemoryInfo в тесте лимита RSS (crate уже в графе через xcap).
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+rmcp = { version = "3.12.1", features = ["client", "transport-child-process"] }
 
 # D8050 был не свойством ring, а длиной командной строки в debug-профиле: cl не может
 # сохранить её в запись отладки (-Z7). Debuginfo выключена только для ring — cc-rs

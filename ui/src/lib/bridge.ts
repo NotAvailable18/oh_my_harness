@@ -1,11 +1,14 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, BrowserShot, BrowserTab, ContextReport, DocFile, FileEntry, FileText, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
 /** блок таймлайна без id: id назначает App */
 export type TimelineBlock = Omit<Block, "id">;
+
+/** последний rect слота, который панель сообщила mock-окну (для тестов) */
+export const mockSlot: { current: SlotRect | null } = { current: null };
 
 export interface MicRecording {
   wav_b64: string;
@@ -48,8 +51,26 @@ export interface Backend {
   /** вкладки браузера через CDP (порт 9222) */
   browserTabs(): Promise<BrowserTab[]>;
   browserOpen(url: string): Promise<BrowserTab | null>;
+  /** что на странице: заголовок, текст и ссылки — это уже CDP-WebSocket */
+  browserRead(id: string): Promise<BrowserPage | null>;
+  browserNavigate(id: string, url: string): Promise<boolean>;
+  browserEval(id: string, expr: string): Promise<string>;
+  browserActivate(id: string): Promise<boolean>;
+  browserClose(id: string): Promise<boolean>;
   /** снимок окна браузера как data: URL */
   browserShot(workspaceId: string, title?: string): Promise<BrowserShot | null>;
+  /** настоящий webview (wry): отдельное окно с своим профилем, JS выполняется */
+  browserWinOpen(url: string): Promise<BrowserWin | null>;
+  browserWinNavigate(url: string): Promise<boolean>;
+  browserWinHistory(dir: "back" | "forward"): Promise<boolean>;
+  browserWinReload(): Promise<boolean>;
+  browserWinDevtools(): Promise<boolean>;
+  /** панель сообщает rect слота; dock=false — окно живёт своей жизнью */
+  browserWinSlot(slot: SlotRect, dock: boolean): Promise<boolean>;
+  browserWinInfo(): Promise<BrowserWin | null>;
+  browserWinClose(): Promise<boolean>;
+  /** console.* из webview-окна */
+  onConsole(cb: (e: ConsoleEntry) => void): () => void;
   createSession(workspaceId: string, title?: string, profile?: string, providerId?: string | null, modelId?: string | null): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -63,6 +84,12 @@ export interface Backend {
   setSessionModel(workspaceId: string, sessionId: string, providerId: string, modelId: string): Promise<boolean>;
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
+  /** MCP-серверы: реестр, добавление, удаление */
+  listMcp(): Promise<McpServer[]>;
+  saveMcp(server: McpServer): Promise<McpServer>;
+  deleteMcp(id: string): Promise<boolean>;
+  /** tools/list по-настоящему: ядро поднимает сервер и спрашивает его */
+  mcpTools(id: string): Promise<McpTool[]>;
   /** что занимает контекст (системный промпт / схемы тулов / история / конспект) */
   contextReport(workspaceId: string, sessionId: string): Promise<ContextReport | null>;
   /** сводка по сессии из записанных метрик ходов — для нижней панели */
@@ -84,6 +111,8 @@ export interface Backend {
   sttTranscribe(wavB64: string): Promise<SttTranscript>;
   /** «стоп» хода: ядро прекращает чтение потока на ближайшем фрагменте */
   stopTurn(): Promise<boolean>;
+  /** ответ на вопрос `ask_user`: выбранный вариант (или несколько) либо свой текст */
+  answerQuestion(id: string, answer: string): Promise<boolean>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** управление нативным окном (в mock — no-op) */
   win: {
@@ -127,7 +156,30 @@ async function tauriBridge(): Promise<Backend> {
     readTextFile: (workspaceId, rel) => invoke<FileText | null>("read_text", { workspaceId, rel, max_chars: null }),
     browserTabs: () => invoke<BrowserTab[]>("browser_tabs", { base: null }),
     browserOpen: (url) => invoke<BrowserTab | null>("browser_open", { url, base: null }),
+    browserRead: (id) => invoke<BrowserPage | null>("browser_read", { id, base: null }),
+    browserNavigate: (id, url) => invoke<boolean>("browser_navigate", { id, url, base: null }),
+    browserEval: (id, expr) => invoke<string>("browser_eval", { id, expr, base: null }),
+    browserActivate: (id) => invoke<boolean>("browser_activate", { id, base: null }),
+    browserClose: (id) => invoke<boolean>("browser_close", { id, base: null }),
     browserShot: (workspaceId, title) => invoke<BrowserShot | null>("browser_shot", { workspaceId, title: title ?? null }),
+    browserWinOpen: (url) => invoke<BrowserWin | null>("browser_win_open", { url }),
+    browserWinNavigate: (url) => invoke<boolean>("browser_win_navigate", { url }),
+    browserWinHistory: (dir) => invoke<boolean>("browser_win_history", { dir }),
+    browserWinReload: () => invoke<boolean>("browser_win_reload"),
+    browserWinDevtools: () => invoke<boolean>("browser_win_devtools"),
+    browserWinSlot: (slot, dock) => invoke<boolean>("browser_win_slot", { ...slot, dock }),
+    browserWinInfo: () => invoke<BrowserWin | null>("browser_win_info"),
+    browserWinClose: () => invoke<boolean>("browser_win_close"),
+    onConsole: (cb) => {
+      let disposed = false;
+      const promise = listen<ConsoleEntry>("moh://console", (e) => {
+        if (!disposed) cb(e.payload);
+      });
+      return () => {
+        disposed = true;
+        promise.then((un) => un());
+      };
+    },
     createSession: (workspaceId, title, profile, providerId, modelId) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile, provider: providerId ?? null, model: modelId ?? null }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -140,6 +192,10 @@ async function tauriBridge(): Promise<Backend> {
     setSessionModel: (workspaceId, sessionId, providerId, modelId) =>
       invoke<boolean>("set_session_model", { workspaceId, sessionId, providerId, modelId }),
     listTools: () => invoke<string[]>("list_tools"),
+    listMcp: () => invoke<McpServer[]>("list_mcp"),
+    saveMcp: (server) => invoke<McpServer>("save_mcp", { server }),
+    deleteMcp: (id) => invoke<boolean>("delete_mcp", { id }),
+    mcpTools: (id) => invoke<McpTool[]>("mcp_tools", { id }),
     contextReport: (workspaceId, sessionId) =>
       invoke<ContextReport | null>("context_report", { workspaceId, sessionId }),
     sessionStats: (workspaceId, sessionId) =>
@@ -157,6 +213,7 @@ async function tauriBridge(): Promise<Backend> {
     sttStatus: () => invoke<SttStatus | null>("stt_status"),
     sttTranscribe: (wavB64) => invoke<SttTranscript>("stt_transcribe", { wavB64 }),
     stopTurn: () => invoke<boolean>("stop_turn"),
+    answerQuestion: (id, answer) => invoke<boolean>("answer_question", { id, answer }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -199,6 +256,9 @@ const MOCK_TURN: TurnStats = {
 };
 
 const LEVELS = ["off", "low", "medium", "high"].map((l) => ({ level: l, api_value: l }));
+
+/** открытые вопросы mock-хода: id → функция, которая завершает ожидание */
+const pendingAnswers = new Map<string, (answer: string) => void>();
 
 function model(
   id: string,
@@ -250,7 +310,40 @@ export function mockBackend(): Backend {
   const sessionArchive: Record<string, SessionMeta[]> = {};
   // «собрать информацию о проекте» в mock: записанная Project_Docs появляется в панели
   const projectDocs: Record<string, DocFile[]> = {};
-  const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
+  const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot", "ask_user"];
+  /* MCP: mock-сервер не поднимается, но показывает, как выглядит реестр и что
+     в контекст попадают только серверы, включённые в профиль */
+  const MOCK_MCP: McpServer[] = [
+    {
+      id: "filesystem",
+      name: "Файлы",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      env: [],
+      tools: [
+        {
+          server: "filesystem",
+          name: "read_file",
+          description: "прочитать файл целиком",
+          schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        },
+        {
+          server: "filesystem",
+          name: "list_directory",
+          description: "список папок",
+          schema: { type: "object", properties: { path: { type: "string" } } },
+        },
+      ],
+    },
+    {
+      id: "memory",
+      name: "Память",
+      command: "node",
+      args: ["server.js"],
+      env: ["TOKEN=xxx"],
+      tools: [],
+    },
+  ];
   let profiles: Profile[] = [
     { id: "codex", name: "Кодер", description: "Полный доступ: читает, пишет, исполняет, снимает экран", prompt: null, tools: [], builtin: true },
     {
@@ -351,6 +444,51 @@ export function mockBackend(): Backend {
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
   };
+
+  const mockTabs: BrowserTab[] = [
+    { id: "T1", title: "Страница теста", url: "https://example.com", ty: "page" },
+  ];
+  /* webview-окно браузера: mock окно создать не может, но показывает, как панель
+     пристёгивает его к слоту и что приходит из console.* */
+  let mockWin: BrowserWin | null = null;
+  let mockWinUrl = "";
+  const consoleListeners = new Set<(e: ConsoleEntry) => void>();
+  let consoleDelivered = false;
+  const MOCK_CONSOLE: ConsoleEntry[] = [
+    { level: "info", text: "console: подключено (mock)", at: 1 },
+    { level: "warn", text: "mok: мока-предупреждение", at: 2 },
+  ];
+
+  function mockSrcdoc(url: string, html: string): string {
+    const base = `<base href="${url.replace(/"/g, "&quot;")}">`;
+    const i = html.indexOf("<head>");
+    if (i >= 0) return html.slice(0, i + 6) + base + html.slice(i + 6);
+    return `<!doctype html>${base}${html}`;
+  }
+
+  function mockPage(t: BrowserTab): BrowserPage {
+    const html =
+      `<html><head><title>${t.title}</title></head><body>` +
+      `<h1>${t.title}</h1>` +
+      `<p>Рендер разметки, полученной по CDP. Скрипты страницы здесь не выполняются, ` +
+      `но документ виден как есть — этого не хватало, когда панель показывала только список вкладок.</p>` +
+      `<a href="https://example.com/read">читательский вид</a></body></html>`;
+    return {
+      id: t.id,
+      title: t.title,
+      url: t.url,
+      text:
+        `Читательский вид вкладки «${t.title}».\n\n` +
+        "Ядро достаёт document.title, innerText и ссылки по CDP (Runtime.evaluate) — " +
+        "это то, чего не хватало, когда панель показывала только список вкладок.",
+      links: [
+        { text: "главная", href: "https://example.com" },
+        { text: "читательский вид", href: "https://example.com/read" },
+      ],
+      html,
+      srcdoc: mockSrcdoc(t.url, html),
+    };
+  }
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));
 
@@ -484,6 +622,26 @@ export function mockBackend(): Backend {
       return true;
     },
     listTools: async () => TOOLS,
+    listMcp: async () => MOCK_MCP,
+    saveMcp: async (server) => {
+      const i = MOCK_MCP.findIndex((x) => x.id === server.id);
+      if (i >= 0) MOCK_MCP[i] = server;
+      else MOCK_MCP.push(server);
+      return server;
+    },
+    deleteMcp: async (id) => {
+      const i = MOCK_MCP.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      MOCK_MCP.splice(i, 1);
+      return true;
+    },
+    mcpTools: async (id) => {
+      const s = MOCK_MCP.find((x) => x.id === id);
+      if (!s) throw new Error("сервер не найден");
+      await sleep(60);
+      if (s.tools.length === 0) throw new Error("mok: mock-сервер не поднимается — tools/list только в живом приложении");
+      return s.tools;
+    },
     contextReport: async (workspaceId, sessionId) => {
       await sleep(40);
       const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
@@ -704,6 +862,28 @@ export function mockBackend(): Backend {
         ms: 180,
         output: "agent.rs (4.6 KB)\nconfig.rs (3.9 KB)\nllm.rs (13.7 KB)\nrender.rs (13.2 KB)\nsession.rs (3.6 KB)\ntools.rs (8.4 KB)",
       });
+      // scripted questions: если просят — модель задаёт сразу два уточнения и ждёт ответов
+      if (/спроси|вопрос|ask/i.test(text)) {
+        const items = [
+          { id: "q1", question: "Какой вариант?", options: ["первый", "второй"], multi: true },
+          { id: "q2", question: "Что доработать?", options: ["карточку", "сайдбар"], multi: false },
+        ];
+        emit({
+          type: "tool_start",
+          name: "ask_user",
+          arguments: "{\"questions\":[{\"question\":\"Какой вариант?\",\"options\":[\"первый\",\"второй\"],\"multi\":true},{\"question\":\"Что доработать?\",\"options\":[\"карточку\",\"сайдбар\"]}]}",
+        });
+        emit({ type: "question", id: "a1", items });
+        const answers: Record<string, string> = {};
+        for (const it of items) {
+          answers[it.id] = await new Promise<string>((resolve) => pendingAnswers.set(it.id, resolve));
+        }
+        const out = items
+          .map((it, i) => (answers[it.id] ? `${i + 1}. ${it.question}\n   ответ: ${answers[it.id]}` : null))
+          .filter(Boolean)
+          .join("\n");
+        emit({ type: "tool_end", name: "ask_user", ok: true, ms: 1200, output: out });
+      }
       acc = { rounds: 1, prompt: 4200, completion: 110, reasoning: 96, cached: 3900, rms: 2400, ams: 0, tms: 180, calls: 1 };
       emit({ type: "round_end", round: 1, stats: live("tool_calls", 4200, 3200) });
       emit({ type: "round", round: 2, max: cap });
@@ -808,11 +988,15 @@ export function mockBackend(): Backend {
     },
     projectFiles: async (_workspaceId, limit) => {
       await sleep(40);
+      // порядок как в ядре: обход в глубину — папка, затем её содержимое
       const files: FileEntry[] = [
+        { rel: "src", size: 0, kind: "dir" },
         { rel: "src/agent.rs", size: 21000, kind: "text" },
         { rel: "src/stt.rs", size: 11000, kind: "text" },
+        { rel: "ui", size: 0, kind: "dir" },
+        { rel: "ui/src", size: 0, kind: "dir" },
         { rel: "ui/src/styles.css", size: 62000, kind: "text" },
-        { rel: "shots/demo.png", size: 40000, kind: "image" },
+        { rel: "README.md", size: 900, kind: "text" },
         { rel: "run.bat", size: 120, kind: "other" },
       ];
       return files.slice(0, limit ?? files.length);
@@ -824,13 +1008,38 @@ export function mockBackend(): Backend {
     },
     browserTabs: async () => {
       await sleep(40);
-      return [
-        { id: "T1", title: "Страница теста", url: "https://example.com", ty: "page" },
-      ];
+      return mockTabs.slice();
     },
     browserOpen: async (url) => {
       await sleep(60);
-      return { id: `T${Math.floor(Math.random() * 1e4)}`, title: "mock-вкладка", url, ty: "page" };
+      const t: BrowserTab = { id: `T${Math.floor(Math.random() * 1e4)}`, title: "mock-вкладка", url, ty: "page" };
+      mockTabs.push(t);
+      return t;
+    },
+    browserRead: async (id) => {
+      await sleep(60);
+      const t = mockTabs.find((x) => x.id === id);
+      return t ? mockPage(t) : null;
+    },
+    browserNavigate: async (id, url) => {
+      await sleep(60);
+      const t = mockTabs.find((x) => x.id === id);
+      if (!t) return false;
+      t.url = url;
+      t.title = `mock: ${url}`;
+      return true;
+    },
+    browserEval: async (id, expr) => {
+      await sleep(40);
+      if (!mockTabs.some((x) => x.id === id)) throw new Error("вкладка не найдена");
+      return expr;
+    },
+    browserActivate: async (id) => mockTabs.some((x) => x.id === id),
+    browserClose: async (id) => {
+      const i = mockTabs.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      mockTabs.splice(i, 1);
+      return true;
     },
     browserShot: async (_workspaceId, _title) => {
       await sleep(60);
@@ -839,6 +1048,52 @@ export function mockBackend(): Backend {
         data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==",
         width: 4,
         height: 4,
+      };
+    },
+    /* webview-окно браузера: mock окно создать не может — показывает, как панель
+       пристёгивает его к слоту и что приходит из console.* */
+    browserWinOpen: async (url) => {
+      await sleep(40);
+      mockWinUrl = url;
+      mockWin = {
+        label: "browser",
+        profile: "mock/browser-profile",
+        existed: mockWin !== null,
+        docked: mockSlot.current !== null,
+        url,
+      };
+      return mockWin;
+    },
+    browserWinNavigate: async (url) => {
+      if (!mockWin) return false;
+      mockWinUrl = url;
+      mockWin = { ...mockWin, url };
+      return true;
+    },
+    browserWinHistory: async (dir) => mockWin !== null && (dir === "back" || dir === "forward"),
+    browserWinReload: async () => mockWin !== null,
+    browserWinDevtools: async () => mockWin !== null,
+    browserWinSlot: async (slot, dock) => {
+      mockSlot.current = slot;
+      return dock && mockWin !== null;
+    },
+    browserWinInfo: async () => (mockWin ? { ...mockWin, url: mockWinUrl } : null),
+    browserWinClose: async () => {
+      if (!mockWin) return false;
+      mockWin = null;
+      mockWinUrl = "";
+      mockSlot.current = null;
+      return true;
+    },
+    onConsole: (cb) => {
+      consoleListeners.add(cb);
+      // mock-окно «пишет» в console один раз: иначе повторная подписка дублирует строки
+      if (!consoleDelivered) {
+        consoleDelivered = true;
+        for (const e of MOCK_CONSOLE) cb(e);
+      }
+      return () => {
+        consoleListeners.delete(cb);
       };
     },
     micStart: async () => {
@@ -867,6 +1122,13 @@ export function mockBackend(): Backend {
       };
     },
     stopTurn: async () => true,
+    answerQuestion: async (id, answer) => {
+      const resolve = pendingAnswers.get(id);
+      if (!resolve) return false;
+      pendingAnswers.delete(id);
+      resolve(answer);
+      return true;
+    },
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

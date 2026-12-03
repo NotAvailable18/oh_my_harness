@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { Block, BrowserShot, BrowserTab, FileEntry, FileText, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
@@ -16,54 +16,301 @@ interface Props {
   profiles: Profile[];
   /** панель свёрнута → ширина уезжает в 0 с анимацией */
   open: boolean;
-  /** файлы проекта для обзора */
+  /** файлы проекта для обзора (папки + файлы) */
   files?: FileEntry[] | null;
+  /** перечислить заново */
+  onRefresh?: (() => void) | null;
   /** чтение текстового файла проекта (для подсветки) */
   readFileText?: ((rel: string) => Promise<FileText | null>) | null;
   /** картинка проекта как data: URL */
   readFileImage?: ((rel: string) => Promise<string | null>) | null;
-  /** браузер через CDP: вкладки, открытие url, снимок окна */
+  /** браузер через CDP: вкладки, url, страница, переход */
   browserTabs?: (() => Promise<BrowserTab[]>) | null;
   browserOpen?: ((url: string) => Promise<BrowserTab | null>) | null;
+  browserRead?: ((id: string) => Promise<BrowserPage | null>) | null;
+  browserNavigate?: ((id: string, url: string) => Promise<boolean>) | null;
+  browserEval?: ((id: string, expr: string) => Promise<string>) | null;
+  browserActivate?: ((id: string) => Promise<boolean>) | null;
+  browserClose?: ((id: string) => Promise<boolean>) | null;
   browserShot?: (() => Promise<BrowserShot | null>) | null;
+  /** настоящее webview-окно (wry): свой профиль, JS на странице выполняется */
+  browserWinOpen?: ((url: string) => Promise<BrowserWin | null>) | null;
+  browserWinNavigate?: ((url: string) => Promise<boolean>) | null;
+  browserWinHistory?: ((dir: "back" | "forward") => Promise<boolean>) | null;
+  browserWinReload?: (() => Promise<boolean>) | null;
+  browserWinDevtools?: (() => Promise<boolean>) | null;
+  /** панель сообщает rect слота: окно приставляется к ней */
+  browserWinSlot?: ((slot: SlotRect, dock: boolean) => Promise<boolean>) | null;
+  browserWinInfo?: (() => Promise<BrowserWin | null>) | null;
+  browserWinClose?: (() => Promise<boolean>) | null;
+  /** console.* из этого окна */
+  onConsole?: ((cb: (e: ConsoleEntry) => void) => () => void) | null;
 }
 
-type Tab = "session" | "metrics" | "tools" | "files" | "browser";
+/** вкладка панели: как в DSH — несколько открытых, файл читается своей вкладкой */
+export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file";
+
+export interface PanelTab {
+  id: number;
+  kind: PanelKind;
+  title: string;
+  /** для вкладки файла — относительный путь */
+  rel?: string;
+  text?: string | null;
+  image?: string | null;
+  truncated?: boolean;
+  note?: string | null;
+}
+
+const LABEL: Record<PanelKind, string> = {
+  start: "Start",
+  session: "Сессия",
+  metrics: "Метрики",
+  tools: "Инструменты",
+  files: "Файлы",
+  browser: "Браузер",
+  file: "Файл",
+};
+
+/** чем панель может стать: список стартового экрана */
+const START_ROWS: { kind: PanelKind; glyph: string; label: string }[] = [
+  { kind: "files", glyph: "🗂", label: "Файлы проекта" },
+  { kind: "session", glyph: "◔", label: "Сессия" },
+  { kind: "metrics", glyph: "▤", label: "Метрики" },
+  { kind: "tools", glyph: "⚙", label: "Инструменты" },
+  { kind: "browser", glyph: "🌐", label: "Браузер" },
+];
+
+let tabSeq = 1;
+const nextTabId = () => tabSeq++;
+
+function baseName(rel: string): string {
+  return rel.split("/").pop() || rel;
+}
+
+function glyphFor(t: PanelTab): string {
+  if (t.kind === "start") return "🧭";
+  if (t.kind === "files") return "🗂";
+  if (t.kind === "browser") return "🌐";
+  if (t.kind === "session") return "◔";
+  if (t.kind === "metrics") return "▤";
+  if (t.kind === "tools") return "⚙";
+  const ext = (t.rel ?? "").split(".").pop() ?? "";
+  if (ext === "md") return "📘";
+  if (ext === "css") return "🎨";
+  if (ext === "json") return "🧩";
+  return "📄";
+}
 
 export default function Inspector(p: Props) {
-  const [picked, setTab] = useState<Tab>("session");
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const [fileText, setFileText] = useState<string | null>(null);
-  const [fileImage, setFileImage] = useState<string | null>(null);
-  const [fileTruncated, setFileTruncated] = useState(false);
+  const [tabs, setTabs] = useState<PanelTab[]>(() => [
+    { id: nextTabId(), kind: "files", title: "Файлы" },
+    { id: nextTabId(), kind: "session", title: "Сессия" },
+    { id: nextTabId(), kind: "browser", title: "Браузер" },
+  ]);
+  const [active, setActive] = useState<number>(0);
+
+  const [q, setQ] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
   const [btabs, setBtabs] = useState<BrowserTab[]>([]);
-  const [bshot, setBshot] = useState<BrowserShot | null>(null);
+  const [bactive, setBactive] = useState<string | null>(null);
+  const [bpage, setBpage] = useState<BrowserPage | null>(null);
   const [burl, setBurl] = useState("");
+  const [bshot, setBshot] = useState<BrowserShot | null>(null);
   const [bbusy, setBbusy] = useState(false);
-
-  useEffect(() => {
-    if (picked !== "browser" || !p.browserTabs) return;
-    void p.browserTabs().then((t) => setBtabs(t)).catch(() => setBtabs([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picked, p.browserTabs]);
-  // в новом диалоге метрик нет: вкладка появится, когда придут данные.
-  // Это касается только «Метрик»: «Инструменты» должны открываться и без статистики,
-  // иначе выбор вкладки молча возвращается к «Сессии».
-  const hasMetrics = Boolean(p.stats) || p.running;
-  const tab = picked === "metrics" && !hasMetrics ? "session" : picked;
-  const s = p.stats;
-  const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
-  const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
-
   const [bnote, setBnote] = useState<string | null>(null);
+  /** webview-окно браузера: открыто ли, пристегнуто ли, что пишет в console */
+  const [win, setWin] = useState<BrowserWin | null>(null);
+  const [dock, setDock] = useState(true);
+  const [consoleLines, setConsoleLines] = useState<ConsoleEntry[]>([]);
+  const slotRef = useRef<HTMLDivElement | null>(null);
 
-  async function openBrowserTab() {
-    if (!p.browserOpen || !burl.trim()) return;
+  // в новом диалоге метрик нет: вкладка «Метрики» доступна, когда придут данные
+  const hasMetrics = Boolean(p.stats) || p.running;
+  const activeTab = tabs.find((t) => t.id === active) ?? tabs[0];
+
+  // вкладки браузера подтягиваем, когда открыта вкладка «Браузер»
+  useEffect(() => {
+    if (activeTab?.kind !== "browser" || !p.browserTabs) return;
+    void p
+      .browserTabs()
+      .then((t) => {
+        setBtabs(t);
+        if (t.length && !bactive) void readFirst(t);
+      })
+      .catch(() => setBtabs([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab?.kind, p.browserTabs]);
+
+  // console.* из webview-окна: подписываемся, когда backend появился
+  useEffect(() => {
+    if (!p.onConsole) return;
+    const un = p.onConsole((e) => setConsoleLines((prev) => [...prev.slice(-199), e]));
+    return un;
+  }, [p.onConsole]);
+
+  // пристёгиваем окно к слоту: rect меряем в CSS px, dpr берём с экрана
+  useEffect(() => {
+    if (!win || !dock || !p.browserWinSlot) return;
+    const el = slotRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    void p
+      .browserWinSlot({ x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }, true)
+      .catch(() => null);
+  }, [win, dock, p.browserWinSlot]);
+
+  function patch(id: number, changes: Partial<PanelTab>) {
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
+  }
+
+  /** открыть вкладку: уже открыта — просто показать; иначе добавить */
+  function openTab(kind: PanelKind) {
+    const existing = tabs.find((t) => t.kind === kind && kind !== "file");
+    if (existing) {
+      setActive(existing.id);
+      return;
+    }
+    const tab: PanelTab = { id: nextTabId(), kind, title: LABEL[kind] };
+    setTabs((prev) => [...prev, tab]);
+    setActive(tab.id);
+  }
+
+  /** файл читается своей вкладкой, как в DSH */
+  function openFile(f: FileEntry) {
+    const existing = tabs.find((t) => t.kind === "file" && t.rel === f.rel);
+    if (existing) {
+      setActive(existing.id);
+      return;
+    }
+    const tab: PanelTab = { id: nextTabId(), kind: "file", title: baseName(f.rel), rel: f.rel };
+    setTabs((prev) => [...prev, tab]);
+    setActive(tab.id);
+    void loadInto(tab, f.kind);
+  }
+
+  async function loadInto(tab: PanelTab, kind: string) {
+    if (!tab.rel) return;
+    if (kind === "image") {
+      const url = await p.readFileImage?.(tab.rel).catch(() => null);
+      patch(tab.id, { image: url, note: url ? null : "картинка не читается" });
+      return;
+    }
+    const t = await p.readFileText?.(tab.rel).catch(() => null);
+    if (!t) {
+      patch(tab.id, { note: "файл не читается (нет чтения или он не текстовый)" });
+      return;
+    }
+    patch(tab.id, { text: t.text, truncated: t.truncated });
+  }
+
+  /** закрыть вкладку: последнюю тоже можно, панель тогда показывает Start */
+  function closeTab(id: number) {
+    setTabs((prev) => {
+      const i = prev.findIndex((t) => t.id === id);
+      if (i < 0) return prev;
+      const next = prev.filter((t) => t.id !== id);
+      if (activeTab?.id === id) setActive(next.length ? next[Math.max(0, i - 1)].id : 0);
+      return next;
+    });
+  }
+
+  /* ── дерево файлов ── */
+
+  function rowMatches(f: FileEntry): boolean {
+    if (kindFilter !== "all" && f.kind !== kindFilter) return false;
+    if (!q.trim()) return true;
+    const needle = q.trim().toLowerCase();
+    return f.rel.toLowerCase().includes(needle);
+  }
+
+  /* плоский список от ядра превращаем в настоящее дерево: каждый файл висит на своей
+     папке, независимо от того, в каком порядке пришли строки */
+  const KIND_RANK: Record<string, number> = { dir: 0, text: 1, image: 2, other: 3 };
+
+  function parentOf(rel: string): string {
+    return rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+  }
+
+  function buildTree(list: FileEntry[]): Map<string, FileEntry[]> {
+    const present = new Set(list.map((e) => e.rel));
+    // если промежуточная папка не попала в список, цепляем к ближайшей присутствующей
+    const anchor = (rel: string): string => {
+      let parent = parentOf(rel);
+      while (parent && !present.has(parent)) parent = parentOf(parent);
+      return parent;
+    };
+    const byParent = new Map<string, FileEntry[]>();
+    for (const e of list) {
+      const key = anchor(e.rel);
+      const bucket = byParent.get(key);
+      if (bucket) bucket.push(e);
+      else byParent.set(key, [e]);
+    }
+    for (const bucket of byParent.values()) {
+      bucket.sort((a, b) => (KIND_RANK[a.kind] ?? 4) - (KIND_RANK[b.kind] ?? 4) || a.rel.localeCompare(b.rel));
+    }
+    return byParent;
+  }
+
+  function subtreeHasMatch(tree: Map<string, FileEntry[]>, f: FileEntry): boolean {
+    if (rowMatches(f)) return true;
+    return (tree.get(f.rel) ?? []).some((c) => subtreeHasMatch(tree, c));
+  }
+
+  function treeRows(tree: Map<string, FileEntry[]>, parent: string, depth: number): ReactNode[] {
+    const out: ReactNode[] = [];
+    const searching = q.trim() !== "";
+    for (const f of tree.get(parent) ?? []) {
+      if (!subtreeHasMatch(tree, f)) continue;
+      out.push(
+        <button
+          key={f.rel}
+          className={`frow trow ${f.kind === "dir" ? "dir" : ""} ${openRel.has(f.rel) ? "on" : ""}`}
+          style={{ paddingLeft: `${0.4 + depth * 0.6}rem` }}
+          onClick={() => (f.kind === "dir" ? toggleDir(f.rel) : openFile(f))}
+          title={f.kind === "dir" ? "свернуть/развернуть" : `${f.rel} · ${fmtBytes(f.size)} · ${f.kind}`}
+        >
+          <span>{f.kind === "dir" ? (collapsed.has(f.rel) && !searching ? "▸" : "▾") : f.kind === "image" ? "🖼" : f.kind === "text" ? "📄" : "·"}</span>
+          <b>{baseName(f.rel)}</b>
+          <em>{f.kind === "dir" ? "" : fmtBytes(f.size)}</em>
+        </button>,
+      );
+      if (f.kind === "dir" && (searching || !collapsed.has(f.rel))) {
+        out.push(...treeRows(tree, f.rel, depth + 1));
+      }
+    }
+    return out;
+  }
+
+  function toggleDir(rel: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(rel)) next.delete(rel);
+      else next.add(rel);
+      return next;
+    });
+  }
+
+  /* ── браузер ── */
+
+  async function readFirst(list: BrowserTab[]) {
+    const page = list.find((t) => t.ty === "page") ?? list[0];
+    setBactive(page.id);
+    await readPage(page.id);
+  }
+
+  async function readPage(id: string) {
+    if (!p.browserRead) return;
     setBbusy(true);
     setBnote(null);
     try {
-      const t = await p.browserOpen(burl.trim());
-      if (t) setBtabs((x) => [...x, t]);
+      const page = await p.browserRead(id);
+      setBpage(page);
+      if (page) setBurl(page.url);
+      if (!page) setBnote("страница не читается: CDP ничего не вернул");
     } catch (e) {
       setBnote(`CDP не ответил: ${(e as Error).message}`);
     } finally {
@@ -71,7 +318,96 @@ export default function Inspector(p: Props) {
     }
   }
 
-  async function browserScreenshot() {
+  async function selectBrowserTab(t: BrowserTab) {
+    setBactive(t.id);
+    if (p.browserActivate) await p.browserActivate(t.id).catch(() => null);
+    await readPage(t.id);
+  }
+
+  async function go(url: string) {
+    if (!url.trim()) return;
+    setBbusy(true);
+    setBnote(null);
+    try {
+      if (win && p.browserWinNavigate) {
+        await p.browserWinNavigate(url.trim());
+        setWin((w) => (w ? { ...w, url: url.trim() } : w));
+        return;
+      }
+      if (bactive && p.browserNavigate) {
+        await p.browserNavigate(bactive, url.trim());
+        await readPage(bactive);
+      } else if (p.browserOpen) {
+        const t = await p.browserOpen(url.trim());
+        if (t) {
+          setBtabs((x) => [...x, t]);
+          setBactive(t.id);
+          await readPage(t.id);
+        }
+      }
+    } catch (e) {
+      setBnote(`переход не получился: ${(e as Error).message}`);
+    } finally {
+      setBbusy(false);
+    }
+  }
+
+  async function nav(expr: string) {
+    setBbusy(true);
+    setBnote(null);
+    try {
+      if (win) {
+        // история и перезагрузка webview-окна, не CDP-вкладки
+        if (expr === "history.back()" && p.browserWinHistory) await p.browserWinHistory("back");
+        else if (expr === "history.forward()" && p.browserWinHistory) await p.browserWinHistory("forward");
+        else if (expr === "location.reload()" && p.browserWinReload) await p.browserWinReload();
+        const info = await p.browserWinInfo?.().catch(() => null);
+        if (info?.url) setBurl(info.url);
+        return;
+      }
+      if (!bactive || !p.browserEval) return;
+      await p.browserEval(bactive, expr);
+      await readPage(bactive);
+    } catch (e) {
+      setBnote(`CDP не ответил: ${(e as Error).message}`);
+    } finally {
+      setBbusy(false);
+    }
+  }
+
+  /* ── webview-окно браузера (wry): JS выполняется, профиль отдельный ── */
+
+  function toggleDock(next: boolean) {
+    setDock(next);
+    if (!win || !p.browserWinSlot) return;
+    const r = slotRef.current?.getBoundingClientRect();
+    if (!r) return;
+    void p
+      .browserWinSlot({ x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }, next)
+      .catch(() => null);
+  }
+
+  async function openWin() {
+    if (!p.browserWinOpen) return;
+    try {
+      const w = await p.browserWinOpen(burl.trim() || "https://example.com");
+      if (w) setWin(w);
+      else setBnote("окно не открылось");
+    } catch (e) {
+      setBnote(`окно не открылось: ${(e as Error).message}`);
+    }
+  }
+
+  async function closeWin() {
+    if (!p.browserWinClose) return;
+    try {
+      if (await p.browserWinClose()) setWin(null);
+    } catch (e) {
+      setBnote(`окно не закрылось: ${(e as Error).message}`);
+    }
+  }
+
+  async function screenshot() {
     if (!p.browserShot) return;
     setBbusy(true);
     setBnote(null);
@@ -86,49 +422,62 @@ export default function Inspector(p: Props) {
     }
   }
 
-  async function showFile(f: FileEntry) {
-    setOpenFile(f.rel);
-    setFileText(null);
-    setFileImage(null);
-    setFileTruncated(false);
-    if (f.kind === "image") {
-      const url = await p.readFileImage?.(f.rel).catch(() => null);
-      setFileImage(url ?? null);
-      return;
-    }
-    const t = await p.readFileText?.(f.rel).catch(() => null);
-    if (!t) {
-      setFileText("файл не читается (нет чтения или он не текстовый)");
-      return;
-    }
-    setFileText(t.text);
-    setFileTruncated(t.truncated);
-  }
+  const s = p.stats;
+  const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
+  const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
+  const entries = p.files ?? [];
+  const openRel = new Set(tabs.filter((t) => t.kind === "file").map((t) => t.rel));
+  const tree = buildTree(entries);
+  const rows = activeTab?.kind === "files" ? treeRows(tree, "", 0) : [];
 
   return (
     <aside className={p.open ? "insp" : "insp closed"} aria-hidden={!p.open}>
-      <div className="tabs">
-        <button className={`pill ${tab === "session" ? "on" : ""}`} onClick={() => setTab("session")}>
-          Сессия
-        </button>
-        {hasMetrics && (
-          <button className={`pill ${tab === "metrics" ? "on" : ""}`} onClick={() => setTab("metrics")}>
-            Метрики
-          </button>
-        )}
-        <button className={`pill ${tab === "tools" ? "on" : ""}`} onClick={() => setTab("tools")}>
-          Инструменты
-        </button>
-        <button className={`pill ${tab === "files" ? "on" : ""}`} onClick={() => setTab("files")}>
-          Файлы
-        </button>
-        <button className={`pill ${tab === "browser" ? "on" : ""}`} onClick={() => setTab("browser")}>
-          Браузер
+      <div className="tabstrip">
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            className={`tab ${t.id === activeTab?.id ? "on" : ""}`}
+            title={t.rel ?? t.title}
+            onClick={() => setActive(t.id)}
+          >
+            <span className="tg">{glyphFor(t)}</span>
+            <b className="tt">{t.title}</b>
+            <button
+              className="tx"
+              title="закрыть вкладку"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTab(t.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <button className="tab add" title="новая вкладка" onClick={() => openTab("start")}>
+          +
         </button>
       </div>
 
       <div className="body">
-        {tab === "session" && (
+        {(tabs.length === 0 || activeTab?.kind === "start") && (
+          <div className="start">
+            <div className="startglyph">🧭</div>
+            <div className="startlist">
+              {START_ROWS.filter((r) => r.kind !== "metrics" || hasMetrics).map((r) => (
+                <button key={r.kind} className="startrow" onClick={() => openTab(r.kind)}>
+                  <span className="sicon">{r.glyph}</span>
+                  <b>{r.label}</b>
+                </button>
+              ))}
+            </div>
+            <p className="hint-inline">
+              Start — это вкладка: «+» в полосе открывает её, выбор строки открывает саму вкладку.
+              Терминала и diff-вью в этой панели нет.
+            </p>
+          </div>
+        )}
+        {activeTab?.kind === "session" && (
           <>
             <div className="sec">
               <h3>Контекст</h3>
@@ -203,7 +552,7 @@ export default function Inspector(p: Props) {
           </>
         )}
 
-        {tab === "metrics" && (
+        {activeTab?.kind === "metrics" && (
           <>
             <div className="sec">
               <div className="speed">
@@ -279,7 +628,7 @@ export default function Inspector(p: Props) {
           </>
         )}
 
-        {tab === "tools" && (
+        {activeTab?.kind === "tools" && (
           <div className="sec">
             <h3>Вызовы</h3>
             {p.blocks.filter((b) => b.kind === "tool").length === 0 && (
@@ -305,92 +654,187 @@ export default function Inspector(p: Props) {
             </dl>
           </div>
         )}
-        {tab === "files" && (
-          <div className="sec">
-            <h3>Обзор файлов</h3>
-            <div className="mini">
-              <div>
-                <span className="k">файлов</span>
-                <b>{p.files?.length ?? 0}</b>
-              </div>
-              <div>
-                <span className="k">текстовых</span>
-                <b>{(p.files ?? []).filter((f) => f.kind === "text").length}</b>
-              </div>
-              <div>
-                <span className="k">картинок</span>
-                <b>{(p.files ?? []).filter((f) => f.kind === "image").length}</b>
-              </div>
-            </div>
-            <div className="filelist">
-              {(p.files ?? []).length === 0 && <div className="empty">файлов нет — выбери проект</div>}
-              {(p.files ?? []).map((f) => (
-                <button
-                  key={f.rel}
-                  className={`frow ${openFile === f.rel ? "on" : ""}`}
-                  onClick={() => void showFile(f)}
-                  title={`${f.rel} · ${fmtBytes(f.size)} · ${f.kind}`}
-                >
-                  <span>{f.kind === "image" ? "🖼" : f.kind === "text" ? "📄" : "·"}</span>
-                  <b>{f.rel}</b>
-                  <em>{fmtBytes(f.size)}</em>
+
+        {activeTab?.kind === "files" && (
+          <>
+            <div className="sec phead">
+              <div className="prow">
+                <b title={p.workspace?.path ?? ""}>{p.workspace?.path ?? "проект не выбран"}</b>
+                <button className="ghost" title="перечислить заново" onClick={() => p.onRefresh?.()}>
+                  ⟳
                 </button>
-              ))}
-            </div>
-            {openFile && (
-              <div className="fileview">
-                <h3>
-                  {openFile}
-                  {fileTruncated ? " · показано начало" : ""}
-                </h3>
-                {fileImage && <img className="thumb" src={fileImage} alt={openFile} />}
-                {fileText !== null && !tooBig(fileText) && (
-                  <pre className="code" dangerouslySetInnerHTML={{ __html: highlight(fileText) }} />
-                )}
-                {fileText !== null && tooBig(fileText) && (
-                  <pre className="code">{fileText.slice(0, 4000)}</pre>
-                )}
               </div>
+              <input className="tsearch" value={q} placeholder="поиск по имени" onChange={(e) => setQ(e.target.value)} />
+              <div className="chips">
+                {[
+                  ["all", "все"],
+                  ["dir", "папки"],
+                  ["text", "текст"],
+                  ["image", "картинки"],
+                  ["other", "прочее"],
+                ].map(([k, label]) => (
+                  <button key={k} className={`chip ${kindFilter === k ? "on" : ""}`} onClick={() => setKindFilter(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mini">
+                <div>
+                  <span className="k">показано</span>
+                  <b>{rows.length}</b>
+                </div>
+                <div>
+                  <span className="k">папок</span>
+                  <b>{entries.filter((f) => f.kind === "dir").length}</b>
+                </div>
+                <div>
+                  <span className="k">текстовых</span>
+                  <b>{entries.filter((f) => f.kind === "text").length}</b>
+                </div>
+              </div>
+            </div>
+            <div className="filelist tree">
+              {rows.length === 0 && <div className="empty">файлов нет — выбери проект</div>}
+              {rows}
+            </div>
+          </>
+        )}
+
+        {activeTab?.kind === "file" && (
+          <div className="sec fileview">
+            <h3>
+              {activeTab.rel}
+              {activeTab.truncated ? " · показано начало" : ""}
+            </h3>
+            {activeTab.note && <div className="warn-note">⚠ {activeTab.note}</div>}
+            {activeTab.image && <img className="thumb" src={activeTab.image} alt={activeTab.rel} />}
+            {activeTab.text != null && !tooBig(activeTab.text) && (
+              <pre className="code" dangerouslySetInnerHTML={{ __html: highlight(activeTab.text) }} />
             )}
+            {activeTab.text != null && tooBig(activeTab.text) && <pre className="code">{activeTab.text.slice(0, 4000)}</pre>}
           </div>
         )}
-        {tab === "browser" && (
-          <div className="sec">
-            <h3>Браузер (CDP, порт 9222)</h3>
-            <div className="browserrow">
+
+        {activeTab?.kind === "browser" && (
+          <div className="browserpanel">
+            <div className="browsernav">
+              <button className="ghost" title="назад" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("history.back()")}>
+                ←
+              </button>
+              <button className="ghost" title="вперёд" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("history.forward()")}>
+                →
+              </button>
+              <button className="ghost" title="перезагрузить" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("location.reload()")}>
+                ⟳
+              </button>
               <input
                 type="text"
                 value={burl}
-                placeholder="https://…"
+                placeholder="адрес HTTP(S)"
                 onChange={(e) => setBurl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void go(burl);
+                }}
               />
-              <button className="btn" disabled={bbusy || !burl.trim() || !p.browserOpen} onClick={() => void openBrowserTab()}>
-                открыть
+              <button className="btn" disabled={bbusy || !burl.trim()} onClick={() => void go(burl)}>
+                ➤
               </button>
-              <button className="btn" disabled={bbusy || !p.browserShot} onClick={() => void browserScreenshot()}>
+              <button className="ghost" title="снимок окна браузера" disabled={bbusy || !p.browserShot} onClick={() => void screenshot()}>
                 снимок
               </button>
             </div>
+            {p.browserWinOpen && (
+              <div className="winrow">
+                <button className="ghost" title="рендерить страницу в webview-окне: там выполняется JS" onClick={() => void openWin()}>
+                  в окне
+                </button>
+                <button className="ghost" title="DevTools этого окна (F12)" onClick={() => void p.browserWinDevtools?.().catch(() => null)}>
+                  F12
+                </button>
+                <label className="docklab" title="пришпионовать окно к слоту панели">
+                  <input type="checkbox" checked={dock} onChange={(e) => toggleDock(e.target.checked)} />
+                  пристегнуть
+                </label>
+                {win && (
+                  <button className="ghost" title="закрыть webview-окно" onClick={() => void closeWin()}>
+                    закрыть окно
+                  </button>
+                )}
+                {win && <span className="hint-inline">{win.profile}</span>}
+              </div>
+            )}
             {bnote && <div className="warn-note">⚠ {bnote}</div>}
             {bbusy && <div className="empty">ждёт ответ CDP…</div>}
-            <div className="filelist">
+            <div className="filelist btabs">
               {btabs.length === 0 && (
                 <div className="empty">
                   вкладок нет: браузер нужно запустить с --remote-debugging-port=9222
                 </div>
               )}
               {btabs.map((t) => (
-                <div key={t.id} className="frow" title={`${t.url} · id ${t.id}`}>
+                <button
+                  key={t.id}
+                  className={`frow ${t.id === bactive ? "on" : ""}`}
+                  title={`${t.url} · id ${t.id}`}
+                  onClick={() => void selectBrowserTab(t)}
+                >
                   <span>{t.ty === "page" ? "▸" : "·"}</span>
                   <b>{t.title}</b>
                   <em>{t.url}</em>
-                </div>
+                </button>
               ))}
             </div>
-            {bshot && <img className="thumb" src={bshot.data} alt={bshot.rel} />}
+            {win && dock ? (
+              <div className="pageview">
+                <div className="purl">{win.url || burl || "—"} · webview-окно</div>
+                <div className="slot" ref={slotRef}>
+                  <span className="hint-inline">
+                    страница рендерится в webview-окне, пристёгнутом к этому месту: там выполняется её JS.
+                  </span>
+                </div>
+              </div>
+            ) : bpage ? (
+              <div className="pageview">
+                <div className="purl">{bpage.title || "(без заголовка)"} · {bpage.url}</div>
+                {bpage.srcdoc ? (
+                  <iframe
+                    className="pageframe"
+                    title={bpage.title || "страница"}
+                    srcDoc={bpage.srcdoc}
+                    sandbox="allow-same-origin"
+                  />
+                ) : (
+                  <div className="ptext">{bpage.text || "страница пустая"}</div>
+                )}
+                {bpage.links.length > 0 && (
+                  <div className="plinks">
+                    {bpage.links.map((l, i) => (
+                      <button key={i} className="plink" title={l.href} onClick={() => void go(l.href)}>
+                        {l.text || l.href}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+            {bshot && !bpage?.srcdoc && <img className="thumb" src={bshot.data} alt={bshot.rel} />}
+            {consoleLines.length > 0 && (
+              <div className="sec console">
+                <h3>console webview-окна</h3>
+                {consoleLines.map((l, i) => (
+                  <div key={i} className={`cline ${l.level}`}>
+                    <span>{l.level}</span>
+                    <b>{l.text}</b>
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="hint-inline">
-              Клик по кнопкам и ввод в поля через CDP в этой сборке не работают: нужен WebSocket-канал,
-              который мы не можем добавить офлайн. Доступны вкладки, открытие url и снимок окна.
+              «в окне» — настоящий webview (wry) с отдельным профилем `exe/browser-profile`: страница
+              рендерится и выполняет свои скрипты, F12 открывает DevTools этого окна. Без окна панель
+              показывает разметку, полученную по CDP, без выполнения скриптов: это превью документа,
+              а не вкладка браузера. История, переход и перезагрузка идут в окно, если оно открыто,
+              иначе — по CDP-WebSocket в реальную вкладку.
             </p>
           </div>
         )}

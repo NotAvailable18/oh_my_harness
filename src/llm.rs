@@ -360,7 +360,7 @@ async fn http_stream(
         "stream": true,
     });
     if send_tools {
-        body["tools"] = json!(tools::schemas_for(&cfg.allowed_tools));
+        body["tools"] = json!(crate::mcp::merged(&tools::schemas_for(&cfg.allowed_tools), &cfg.mcp_servers));
         body["tool_choice"] = json!("auto");
     }
     // Optional thinking knobs: only sent when configured, so strict servers stay happy.

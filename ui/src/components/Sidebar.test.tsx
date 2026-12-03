@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
 import Sidebar, { rowModel, rowTitle } from "./Sidebar";
-import type { SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
 
 const ws: Workspace = {
   id: "w1",
@@ -115,5 +115,55 @@ describe("индикатор внизу: stt", () => {
     const s2 = [...c2.querySelectorAll(".dots span")][3];
     expect(s2.querySelector("i")?.className).toBe("warn");
     expect(s2.getAttribute("title")).toBe("STT: connection refused");
+  });
+});
+
+describe("заголовок списка проектов", () => {
+  const archived: ArchivedWorkspace = {
+    id: "a1",
+    name: "TG_bots",
+    path: "P:\\tg",
+    archive_dir: "P:\\tg\\moh",
+    archived_at: "2026-11-29T06:00:00Z",
+    sessions: 1,
+  };
+
+  it("кнопка добавления проекта — в правой части строки заголовка, отдельного ряда нет", () => {
+    let clicked = 0;
+    const { container } = render(
+      <Sidebar {...props({ activeId: null, archives: [archived], onAdd: () => (clicked += 1) })} />
+    );
+    const head = container.querySelector(".side-label.side-head")!;
+    expect(head.textContent).toContain("Проекты");
+    const add = head.querySelector("button")!;
+    expect(add.getAttribute("title")).toBe("Добавить проект");
+    expect(add.querySelector(".sico.add")).not.toBeNull();
+    fireEvent.click(add);
+    expect(clicked).toBe(1);
+
+    // прежний ряд «Добавить проект» исчез: текст кнопки — только svg
+    expect([...container.querySelectorAll(".nav-row")].some((r) => r.textContent?.includes("Добавить проект"))).toBe(false);
+  });
+
+  it("Проекты и Архив — в одном контейнере, значит отступ один", () => {
+    const { container } = render(<Sidebar {...props({ activeId: null, archives: [archived] })} />);
+    const labels = [...container.querySelectorAll(".side-label")];
+    expect(labels.map((l) => l.textContent?.trim())).toEqual(["Проекты", "Архив"]);
+    expect(labels.every((l) => l.parentElement?.className === "sessions")).toBe(true);
+  });
+
+  it("шапка «Сессии» — кнопка создания сессии иконкой, отдельного ряда с текстом нет", () => {
+    let clicked = 0;
+    const { container } = render(<Sidebar {...props({ onNewSession: () => (clicked += 1) })} />);
+    const head = container.querySelector(".side-label.side-head")!;
+    expect(head.textContent).toContain("Сессии");
+    const add = head.querySelector("button")!;
+    expect(add.getAttribute("title")).toBe("Создать сессию");
+    expect(add.querySelector(".sico.session")).not.toBeNull();
+    fireEvent.click(add);
+    expect(clicked).toBe(1);
+    expect(
+      [...container.querySelectorAll(".nav-row")].some((r) => r.textContent?.includes("Создать сессию"))
+    ).toBe(false);
   });
 });

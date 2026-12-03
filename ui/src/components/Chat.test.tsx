@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { BlockView, ContentPreview, EditDiff, OutputView, stopText, toolIcon } from "./Chat";
+import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, stopText, toolIcon } from "./Chat";
 import type { Block } from "../types";
 
 describe("вывод инструмента в карточке", () => {
@@ -94,5 +94,111 @@ describe("строка инструмента: значок в начале, г�
     expect(toolIcon("exec")).toBe("exec");
     expect(toolIcon("screenshot")).toBe("screenshot");
     expect(toolIcon("чего-то-нет")).toBe("other");
+  });
+});
+
+describe("карточка вопроса (ask_user)", () => {
+  const card = (meta: Record<string, unknown>): Block => ({ kind: "question", id: 1, meta });
+  const item = (id: string, question: string, options: string[], multi = false) => ({ id, question, options, multi });
+
+  it("единичный выбор: вариант плюс всегда последний «свой» — и ответ", () => {
+    const sent: Record<string, string>[] = [];
+    const { container } = render(
+      <QuestionCard
+        block={card({ id: "a1", items: [item("q1", "Какой вариант?", ["первый", "второй"])], answers: {} })}
+        onAnswer={(_id, a) => sent.push(a)}
+      />,
+    );
+    // два варианта + «свой вариант»
+    expect(container.querySelectorAll('input[type="radio"]').length).toBe(3);
+    const send = container.querySelector("button") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("второй"));
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(sent[0]).toEqual({ q1: "второй" });
+  });
+
+  it("мультивыбор: несколько вариантов и свой текст вместе", () => {
+    const sent: Record<string, string>[] = [];
+    const { container } = render(
+      <QuestionCard
+        block={card({ id: "a2", items: [item("q2", "Что включить?", ["а", "б"], true)], answers: {} })}
+        onAnswer={(_id, a) => sent.push(a)}
+      />,
+    );
+    expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(3);
+    fireEvent.click(screen.getByLabelText("а"));
+    fireEvent.change(screen.getByPlaceholderText("свой вариант"), { target: { value: "в" } });
+    fireEvent.click(container.querySelector("button") as HTMLButtonElement);
+    expect(sent[0]).toEqual({ q2: "а, в" });
+  });
+
+  it("несколько вопросов сразу: ответ по каждому своим полем", () => {
+    const sent: Record<string, string>[] = [];
+    const { container } = render(
+      <QuestionCard
+        block={card({
+          id: "a3",
+          items: [item("q3", "Что доработать?", ["карточку", "сайдбар"], true), item("q4", "Сроки?", [])],
+          answers: {},
+        })}
+        onAnswer={(_id, a) => sent.push(a)}
+      />,
+    );
+    expect(container.querySelectorAll(".qgroup").length).toBe(2);
+    fireEvent.click(screen.getByLabelText("карточку"));
+    fireEvent.change(screen.getByPlaceholderText("твой ответ"), { target: { value: "завтра" } });
+    const send = container.querySelector("button") as HTMLButtonElement;
+    expect(container.querySelector(".qhint")?.textContent).toBe("2 из 2");
+    fireEvent.click(send);
+    expect(sent[0]).toEqual({ q3: "карточку", q4: "завтра" });
+  });
+
+  it("пропущенный вопрос закрывается пустым ответом, чтобы ход не висел", () => {
+    const sent: Record<string, string>[] = [];
+    const { container } = render(
+      <QuestionCard
+        block={card({ id: "a4", items: [item("q5", "A?", ["x"]), item("q6", "B?", ["y"])], answers: {} })}
+        onAnswer={(_id, a) => sent.push(a)}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("x"));
+    expect(container.querySelector(".qhint")?.textContent).toBe("1 из 2");
+    fireEvent.click(container.querySelector("button") as HTMLButtonElement);
+    expect(sent[0]).toEqual({ q5: "x", q6: "" });
+  });
+
+  it("клик по полю «свой вариант» не отмечает выбор и не пишет плейсхолдер в поле", () => {
+    const { container } = render(
+      <QuestionCard block={card({ id: "a5", items: [item("q7", "v", ["a"])], answers: {} })} onAnswer={() => {}} />,
+    );
+    const field = container.querySelector(".qopt.custom .qinput") as HTMLInputElement;
+    const box = container.querySelector(".qopt.custom input[type=\"radio\"]") as HTMLInputElement;
+    fireEvent.click(field);
+    expect(field.value).toBe("");
+    expect(box.checked).toBe(false);
+    fireEvent.change(field, { target: { value: "мой текст" } });
+    expect(field.value).toBe("мой текст");
+    expect(box.checked).toBe(true);
+  });
+
+  it("отвеченные вопросы показывают ответы и не дают ответить дважды", () => {
+    const { container } = render(
+      <QuestionCard
+        block={card({
+          id: "a6",
+          items: [item("q8", "v", ["a"]), item("q9", "w", ["b"])],
+          answers: { q8: "a", q9: "" },
+        })}
+        onAnswer={() => {
+          throw new Error("повторный ответ не нужен");
+        }}
+      />,
+    );
+    const answers = [...container.querySelectorAll(".qans")];
+    expect(answers[0]?.textContent).toContain("a");
+    expect(answers[1]?.textContent).toContain("пропущено");
+    expect(container.querySelector("button")).toBeNull();
   });
 });

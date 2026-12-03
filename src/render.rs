@@ -180,6 +180,10 @@ impl Renderer {
                 out.push_str(&self.close_line());
                 out.push_str(&self.paint(&format!("⚠ {s}\n"), YELLOW));
             }
+            StreamEvent::Question { .. } => {
+                // в REPL сам вопрос и варианты печатает ask::await_answer — там же читается stdin
+                out.push_str(&self.close_line());
+            }
             StreamEvent::CompactStart { messages } => {
                 out.push_str(&self.close_line());
                 out.push_str(&self.paint(&format!("› сжимаю контекст: {} сообщений…\n", messages), CYAN));

@@ -48,6 +48,9 @@ fn cfg(dir: &PathBuf, rounds: usize, repeats: usize) -> Config {
         profile_id: "codex".into(),
         profile_prompt: None,
         allowed_tools: Vec::new(),
+        mcp_servers: Vec::new(),
+        ask: harness::ask::AskRegistry::new(),
+        responder: harness::ask::Responder::Event,
     }
 }
 

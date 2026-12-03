@@ -43,7 +43,27 @@ export interface Profile {
   prompt: string | null;
   /** пустой массив — все инструменты */
   tools: string[];
+  /** MCP-серверы, включённые в этот профиль; пусто — MCP не занимает контекст */
+  mcp?: string[];
   builtin: boolean;
+}
+
+/** Инструмент MCP-сервера: имя, описание и JSON-схема параметров. */
+export interface McpTool {
+  server: string;
+  name: string;
+  description: string;
+  schema: unknown;
+}
+
+/** MCP-сервер: команда запуска + инструменты последнего tools/list. */
+export interface McpServer {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env: string[];
+  tools: McpTool[];
 }
 
 export interface ReasoningLevel {
@@ -138,11 +158,57 @@ export interface BrowserShot {
   height: number;
 }
 
-/** файл проекта для обзора в правой панели */
-export interface FileEntry {
+/** снимок страницы по CDP: заголовок, текст и ссылки */
+export interface BrowserLink {
+  text: string;
+  href: string;
+}
+
+export interface BrowserPage {
+  id: string;
+  title: string;
+  url: string;
+  text: string;
+  links: BrowserLink[];
+  /** разметка страницы: панель рендерит её в iframe без JS */
+  html: string;
+  /** html + base href — готовое содержимое iframe */
+  srcdoc: string;
+}
+
+/** webview-окно браузера (wry): label, отдельный профиль, пристегнуто ли к панели */
+export interface BrowserWin {
+  label: string;
+  /** папка профиля: `<exe>/browser-profile` */
+  profile: string;
+  /** что сейчас открыто в окне */
+  url?: string;
+  title?: string;
+  /** окно уже было открыто */
+  existed?: boolean;
+  docked?: boolean;
+}
+
+/** строка console.* из webview-окна */
+export interface ConsoleEntry {
+  level: string;
+  text: string;
+  at: number;
+}
+
+/** слот панели в CSS px + dpr: куда приставить webview-окно */
+export interface SlotRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  dpr: number;
+}
+
+/** файл проекта для обзора в правой панели */export interface FileEntry {
   rel: string;
   size: number;
-  /** text | image | other */
+  /** dir | text | image | other */
   kind: string;
 }
 
@@ -288,6 +354,9 @@ export type MohEvent =
   | { type: "tool_start"; name: string; arguments: string }
   | { type: "tool_end"; name: string; ok: boolean; ms: number; output: string }
   | { type: "notice"; text: string }
+  /** вопрос (или несколько сразу) от инструмента `ask_user`: id вызова и вопросы,
+   * по которым приходит ответ; «свой вариант» добавляет интерфейс */
+  | { type: "question"; id: string; items: QuestionItem[] }
   | { type: "compact_start"; messages: number }
   | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number }
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
@@ -305,8 +374,17 @@ export interface ToolCallView {
   output?: string;
 }
 
+/** Один вопрос `ask_user` с вариантами; answered — текст ответа, когда он пришёл. */
+export interface QuestionItem {
+  id: string;
+  question: string;
+  options: string[];
+  multi: boolean;
+  answered?: string;
+}
+
 export interface Block {
-  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn" | "compact";
+  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn" | "compact" | "question";
   id: number;
   text?: string;
   meta?: Record<string, unknown>;

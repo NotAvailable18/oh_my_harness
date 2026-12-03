@@ -11,9 +11,9 @@ interface Props {
   onSaved: (s: GuiSettings) => void;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "stt" | "ui";
+type Tab = "providers" | "profiles" | "tokens" | "stt" | "ui" | "mcp";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", ui: "Интерфейс" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", ui: "Интерфейс", mcp: "MCP-серверы" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 export default function Settings(p: Props) {
@@ -96,6 +96,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "ui" ? "on" : ""} onClick={() => setTab("ui")}>
             ◐ Интерфейс
+          </button>
+          <button className={tab === "mcp" ? "on" : ""} onClick={() => setTab("mcp")}>
+            ⧉ MCP
           </button>
         </nav>
 
@@ -341,9 +344,11 @@ export default function Settings(p: Props) {
             </>
           )}
 
+          {tab === "mcp" && <Mcp backend={p.backend} busy={busy} setBusy={setBusy} />}
+
           {message && <div className="warn-note" style={{ marginTop: 10 }}>⚠ {message}</div>}
 
-          {tab !== "providers" && tab !== "profiles" && (
+          {tab !== "providers" && tab !== "profiles" && tab !== "mcp" && (
             <div className="set-actions">
               <button className="btn primary" disabled={busy} onClick={save}>
                 Сохранить
@@ -360,4 +365,5 @@ export default function Settings(p: Props) {
 }
 
 import Providers from "./Providers";
+import Mcp from "./Mcp";
 import Profiles from "./Profiles";

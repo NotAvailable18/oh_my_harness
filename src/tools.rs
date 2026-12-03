@@ -81,14 +81,37 @@ text_mode — e2e (с пунктуацией) или raw (без неё); по �
         {"type": "function", "function": {
             "name": "browser",
             "description": "Браузер через CDP (порт 9222): action=tabs (список вкладок), open (url), \
-activate/close (id вкладки), shot (снимок окна браузера в temp). Клик и ввод по CDP-WebSocket \
-в этой сборке не реализованы — доступны только HTTP-команды.",
+activate/close (id вкладки), read (текст страницы и ссылки), navigate (перейти по url во вкладке), \
+click (по CSS-selector), type (текст в фокусное поле), shot (снимок окна браузера в temp). \
+Команды страницы идут по CDP-WebSocket, который клиент собирает сам, без сторонних crates.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["tabs", "open", "activate", "close", "shot"]},
+                "action": {"type": "string", "enum": ["tabs", "open", "activate", "close", "read", "navigate", "click", "type", "shot"]},
                 "url": {"type": "string"},
                 "id": {"type": "string"},
+                "selector": {"type": "string"},
+                "text": {"type": "string"},
                 "title": {"type": "string"}
             }, "required": ["action"]}
+        }},
+        {"type": "function", "function": {
+            "name": "ask_user",
+            "description": "Спросить пользователя и ждать его ответа. Один вопрос: question (+ options, multi). \
+Несколько сразу: questions — массив {question, options, multi}, до 6 штук; так лучше задать 2-3 уточнения \
+одним вызовом, чем цепочку по одному. options — 2-6 коротких варианта; «свой вариант» интерфейс всегда \
+добавляет последним пунктом сам, его в options не пиши. multi=true — можно выбрать несколько, иначе ровно \
+один. Без options — пользователь просто пишет свой текст в поле. Ответ — строка: выбранные варианты через \
+запятую или свой текст; для нескольких вопросов ответы собираются списком по номерам. Спрашивай, когда для \
+решения не хватает данных (уточнение, выбор варианта, согласие), а не для галочки.",
+            "parameters": {"type": "object", "properties": {
+                "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "multi": {"type": "boolean"},
+                "questions": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {
+                    "question": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "string"}},
+                    "multi": {"type": "boolean"}
+                }, "required": ["question"]}}
+            }}
         }}
     ])
 }
@@ -552,6 +575,48 @@ pub async fn execute_in_out(
                     crate::browser::call(base, &format!("json/close/{id}")).await?;
                     Ok(ok_out(format!("вкладка закрыта: {id}")))
                 }
+                "read" => {
+                    let id = arg_str(args, "id")?;
+                    let page = crate::browser::read_page(base, id).await?;
+                    let links = if page.links.is_empty() {
+                        "ссылок нет".to_string()
+                    } else {
+                        page.links
+                            .iter()
+                            .map(|l| format!("- {} · {}", l.text, l.href))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    Ok(ok_out(format!(
+                        "страница «{}» · {}\n{}\n\nссылки:\n{}",
+                        page.title, page.url, page.text, links
+                    )))
+                }
+                "navigate" => {
+                    let id = arg_str(args, "id")?;
+                    let url = arg_str(args, "url")?;
+                    crate::browser::navigate(base, id, url).await?;
+                    Ok(ok_out(format!("перешли к {url} (вкладка {id})")))
+                }
+                "click" => {
+                    let id = arg_str(args, "id")?;
+                    let sel = arg_str(args, "selector")?;
+                    let quoted = serde_json::to_string(sel)?;
+                    let expr = format!(
+                        "(el => el ? (el.click(), 'клик') : 'не найдено')(document.querySelector({quoted}))"
+                    );
+                    let out = crate::browser::eval_string(base, id, &expr).await?;
+                    Ok(ok_out(format!("browser click «{sel}» · {id}: {out}")))
+                }
+                "type" => {
+                    let id = arg_str(args, "id")?;
+                    let text = arg_str(args, "text")?;
+                    crate::browser::rpc(base, id, "Input.insertText", json!({"text": text})).await?;
+                    Ok(ok_out(format!(
+                        "browser type · {id}: {} симв. в фокусное поле",
+                        text.chars().count()
+                    )))
+                }
                 "shot" => {
                     let title = args
                         .get("title")
@@ -790,6 +855,7 @@ mod tests {
         let all = all_names();
         assert!(all.contains(&"screenshot".to_string()));
         assert!(all.contains(&"exec".to_string()));
+        assert!(all.contains(&"ask_user".to_string()), "спросить пользователя — инструмент ядра");
         assert!(is_allowed(&[], "write_file"));
         assert!(!is_allowed(&["read_file".to_string()], "write_file"));
         let filtered = schemas_for(&["read_file".to_string(), "exec".to_string()]);

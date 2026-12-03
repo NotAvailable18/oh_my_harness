@@ -194,7 +194,7 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText("Создать сессию"));
+    fireEvent.click(screen.getByTitle("Создать сессию"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
@@ -236,12 +236,14 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText("Создать сессию"));
+    fireEvent.click(screen.getByTitle("Создать сессию"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
 
-    // хода ещё не было: ни строки метрик, ни вкладки «Метрики»
+    // хода ещё не было: ни строки метрик, ни строки «Метрики» на Start
     expect(document.querySelectorAll(".statbar")).toHaveLength(0);
-    expect(screen.queryAllByText("Метрики")).toHaveLength(0);
+    const add = document.querySelector(".tab.add")!;
+    fireEvent.click(add);
+    expect(Array.from(document.querySelectorAll(".startrow")).some((x) => x.textContent?.includes("Метрики"))).toBe(false);
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },
@@ -251,9 +253,14 @@ describe("App mount", () => {
       timeout: 12000,
     });
 
-    // данные пришли — строка и вкладка появились
+    // данные пришли — строка и возможность открыть «Метрики» появились
     await waitFor(() => expect(document.querySelectorAll(".statbar")).toHaveLength(1));
-    expect(screen.queryAllByText("Метрики").length).toBeGreaterThan(0);
+    fireEvent.click(add);
+    const rows = Array.from(document.querySelectorAll(".startrow"));
+    const metricRow = rows.find((x) => x.textContent?.includes("Метрики"));
+    expect(metricRow).toBeTruthy();
+    fireEvent.click(metricRow!);
+    expect(screen.queryAllByText("средняя скорость ответа").length).toBeGreaterThan(0);
 
     // разбивка — плавающее окно над строкой, закрывается своей кнопкой
     fireEvent.click(screen.getByTitle("занятый контекст — клик для разбивки"));
@@ -272,7 +279,7 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText("Создать сессию"));
+    fireEvent.click(screen.getByTitle("Создать сессию"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
@@ -303,7 +310,7 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText("Создать сессию"));
+    fireEvent.click(screen.getByTitle("Создать сессию"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
@@ -374,9 +381,10 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
       timeout: 4000,
     });
-    fireEvent.click(screen.getByText("⧈ панель"));
+    // кнопка — только svg-иконка, доступна по title
+    fireEvent.click(screen.getByTitle("панель"));
     await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
-    fireEvent.click(screen.getByText("⧈ панель"));
+    fireEvent.click(screen.getByTitle("панель"));
     await waitFor(() => expect(document.querySelectorAll(".insp.closed").length).toBe(1));
 
     const card = screen.getAllByText("oh_my_harness")[0].closest("button");
@@ -498,7 +506,7 @@ describe("App mount", () => {
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText("Создать сессию"));
+    fireEvent.click(screen.getByTitle("Создать сессию"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
@@ -536,4 +544,68 @@ describe("App mount", () => {
       timeout: 4000,
     });
   }, 30000);
+
+  it("иконка в шапке «Сессии» — только черновик: сессия появляется после первого сообщения", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const rows = () => document.querySelectorAll(".sessions .card").length;
+    const before = rows();
+    fireEvent.click(screen.getByTitle("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1), { timeout: 4000 });
+
+    // черновик: список не изменился, шапка чата — «Новый чат»
+    expect(rows()).toBe(before);
+    expect(screen.getByText("Новый чат")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "первое сообщение" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    // первое сообщение создаёт сессию — она появляется в списке и закрепляется в шапке
+    await waitFor(() => expect(rows()).toBe(before + 1), { timeout: 12000 });
+    await waitFor(() => expect(screen.queryByText("Новый чат")).toBeNull(), { timeout: 12000 });
+  }, 30000);
+
+  it("два вопроса сразу: карточка ждёт ответов, оба выбора уходят в ядро", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const proj = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!proj) throw new Error("карточка проекта не найдена");
+    fireEvent.click(proj);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0), { timeout: 4000 });
+
+    fireEvent.click(screen.getByTitle("Создать сессию"));
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "спроси вариант" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    await waitFor(() => expect(document.querySelector(".qcard")).toBeTruthy(), { timeout: 15000 });
+    const card = document.querySelector(".qcard") as HTMLElement;
+    // mock спрашивает сразу два уточнения: в каждом — варианты модели и всегда
+    // последний «свой вариант» (переключатель и поле) — итого восемь полей
+    expect(card.querySelectorAll(".qgroup").length).toBe(2);
+    expect(card.querySelectorAll("input").length).toBe(8);
+    const send = card.querySelector("button") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText("второй"));
+    fireEvent.click(screen.getByLabelText("карточку"));
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+
+    await waitFor(() => expect(card.querySelectorAll(".qans").length).toBe(2), { timeout: 15000 });
+    expect(card.textContent).toContain("второй");
+    expect(card.textContent).toContain("карточку");
+  }, 40000);
 });

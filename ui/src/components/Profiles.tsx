@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { Profile } from "../types";
+import type { McpServer, Profile } from "../types";
 
 interface Props {
   backend: Backend;
@@ -17,6 +17,7 @@ const ID_RE = /^[a-z][a-z0-9_-]*$/;
 export default function Profiles(p: Props) {
   const [list, setList] = useState<Profile[]>([]);
   const [tools, setTools] = useState<string[]>([]);
+  const [servers, setServers] = useState<McpServer[]>([]);
   const [view, setView] = useState<"list" | "edit">("list");
   const [form, setForm] = useState<Profile | null>(null);
   const [isNew, setIsNew] = useState(false);
@@ -25,12 +26,13 @@ export default function Profiles(p: Props) {
   useEffect(() => {
     p.backend.listProfiles().then(setList).catch((e) => setMessage(String(e)));
     p.backend.listTools().then(setTools).catch(() => setTools([]));
+    p.backend.listMcp().then(setServers).catch(() => setServers([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function startNew() {
     setIsNew(true);
-    setForm({ id: "", name: "", description: "", prompt: "", tools: [], builtin: false });
+    setForm({ id: "", name: "", description: "", prompt: "", tools: [], mcp: [], builtin: false });
     setView("edit");
   }
 
@@ -56,6 +58,7 @@ export default function Profiles(p: Props) {
         ...form,
         prompt: form.prompt?.trim() ? form.prompt : null,
         tools: form.tools.filter(Boolean),
+        mcp: (form.mcp ?? []).filter(Boolean),
       });
       setList(await p.backend.listProfiles());
       setView("list");
@@ -157,6 +160,44 @@ export default function Profiles(p: Props) {
               : `Разрешено ${form.tools.length} из ${tools.length}: ${form.tools.join(", ")}. Остальные модель не увидит, а вызов вернёт ошибку.`}
           </p>
         </div>
+        <div className="field">
+          <label>
+            MCP-серверы
+            <button className="link" onClick={() => setForm({ ...form, mcp: [] })} title="Пустой список — MCP не попадает в контекст">
+              ничего
+            </button>
+          </label>
+          {servers.length === 0 ? (
+            <p className="set-sub">Серверов нет — добавь их во вкладке MCP.</p>
+          ) : (
+            <div className="checks tools">
+              {servers.map((s) => (
+                <label className="chk" key={s.id}>
+                  <input
+                    type="checkbox"
+                    checked={(form.mcp ?? []).includes(s.id)}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        mcp: e.target.checked
+                          ? [...(form.mcp ?? []), s.id]
+                          : (form.mcp ?? []).filter((x) => x !== s.id),
+                      })
+                    }
+                  />
+                  <code>{s.id}</code>
+                  <span className="mcp-count">{s.tools.length}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <p className="set-sub">
+            {(form.mcp ?? []).length === 0
+              ? "MCP выключен: схемы серверов не попадают в запрос модели и не тратят контекст."
+              : `Включено ${(form.mcp ?? []).length} из ${servers.length}: ${(form.mcp ?? []).join(", ")} — ` +
+                `${(form.mcp ?? []).reduce((n, id) => n + (servers.find((s) => s.id === id)?.tools.length ?? 0), 0)} схем инструментов пойдут в контекст этого профиля.`}
+          </p>
+        </div>
         <div className="row-actions">
           <button className="btn primary" disabled={p.busy} onClick={commit}>
             Сохранить профиль
@@ -204,6 +245,8 @@ export default function Profiles(p: Props) {
             {pr.builtin && <span className="chip">встроенный</span>}
             <p className="pf-desc">{pr.description}</p>
             <p className="pf-tools">{pr.tools.length ? pr.tools.join(" · ") : "все инструменты"}</p>
+            <p className="pf-tools mcp-line">
+              {(pr.mcp ?? []).length ? `MCP: ${pr.mcp!.join(" · ")}` : "MCP: выключен"}</p>
             {pr.prompt && <pre className="pf-prev">{pr.prompt.slice(0, 180)}{pr.prompt.length > 180 ? "…" : ""}</pre>}
           </div>
           <div className="pf-acts">

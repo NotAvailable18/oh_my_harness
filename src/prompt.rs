@@ -20,7 +20,12 @@ pub fn build_system_prompt(cfg: &Config) -> String {
         .unwrap_or_else(|_| "(no harness.md yet — ask the user for the task)".into());
 
     let allowed = tools::allowed_names(&cfg.allowed_tools);
-    let tools_line = format!("Allowed tools: {}.", allowed.join(", "));
+    let note = crate::mcp::prompt_note(&cfg.mcp_servers);
+    let tools_line = if note.is_empty() {
+        format!("Allowed tools: {}.", allowed.join(", "))
+    } else {
+        format!("Allowed tools: {}.\n{note}", allowed.join(", "))
+    };
 
     let body = match cfg.profile_prompt.as_deref() {
         Some(custom) => format!(
@@ -41,6 +46,9 @@ pub fn build_system_prompt(cfg: &Config) -> String {
             grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
             next round so you can look at it; otherwise cite the path.\n\
              - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
+             - Если для решения не хватает данных — спроси (`ask_user`): 2-6 коротких вариантов, \
+             «свой вариант» интерфейс добавляет последним сам; без вариантов — открытый вопрос. \
+             Один вопрос на решение, не цепочка уточнений.\n\
              - End each task with a 2-3 line summary of what changed.",
         ),
     };
@@ -95,6 +103,9 @@ mod tests {
             profile_id: "chat".into(),
             profile_prompt: prompt.map(str::to_string),
             allowed_tools: tools.iter().map(|t| t.to_string()).collect(),
+            mcp_servers: Vec::new(),
+            ask: crate::ask::AskRegistry::new(),
+            responder: crate::ask::Responder::Event,
         }
     }
 
@@ -112,6 +123,7 @@ mod tests {
         let p = build_system_prompt(&cfg(None, vec![]));
         assert!(p.contains("Rules:"));
         assert!(p.contains("screenshot"));
+        assert!(p.contains("ask_user"), "модель должна знать, что может спросить");
         assert!(p.contains("write_file"));
     }
 }

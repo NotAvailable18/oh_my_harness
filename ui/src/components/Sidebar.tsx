@@ -101,9 +101,19 @@ export default function Sidebar(p: Props) {
         </div>
       )}
 
-      <div className="side-label">{activeWs ? "Сессии" : "Проекты"}</div>
-
       <div className="sessions">
+        <div className="side-label side-head">
+          <span>{activeWs ? "Сессии" : "Проекты"}</span>
+          <button
+            className="side-add"
+            onClick={activeWs ? p.onNewSession : p.onAdd}
+            title={activeWs ? "Создать сессию" : "Добавить проект"}
+            aria-label={activeWs ? "Создать сессию" : "Добавить проект"}
+          >
+            <span className={`sico ${activeWs ? "session" : "add"}`} aria-hidden="true" />
+          </button>
+        </div>
+
         {!activeWs &&
           p.workspaces.map((w) => (
             <button key={w.id} className="card" onClick={() => p.onSelect(w.id)}>
@@ -124,13 +134,6 @@ export default function Sidebar(p: Props) {
               </button>
             </button>
           ))}
-
-        {!activeWs && (
-          <button className="nav-row" onClick={p.onAdd}>
-            <span className="ico">＋</span>
-            <span>Добавить проект</span>
-          </button>
-        )}
 
         {!activeWs && p.archives.length > 0 && (
           <>
@@ -225,12 +228,6 @@ export default function Sidebar(p: Props) {
           </>
         )}
 
-        {activeWs && (
-          <button className="nav-row" onClick={p.onNewSession}>
-            <span className="ico">＋</span>
-            <span>Создать сессию</span>
-          </button>
-        )}
       </div>
 
       <div className="side-foot">

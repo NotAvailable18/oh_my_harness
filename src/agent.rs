@@ -33,6 +33,12 @@ pub enum StreamEvent<'a> {
         output: &'a str,
     },
     Notice(&'a str),
+    /// Вопрос (или несколько сразу) пользователю (`ask_user`): id вызова и вопросы с их
+    /// id — по ним приходит ответ. «Свой вариант» добавляет интерфейс, не модель.
+    Question {
+        id: &'a str,
+        items: &'a [crate::ask::Question],
+    },
     /// Ядро начало сжимать контекст (служебный запрос к модели-конспектору).
     CompactStart { messages: usize },
     /// Сжатие готово: сколько сообщений свернуто и сколько токенов освобождено.
@@ -154,7 +160,7 @@ pub async fn run_turn(
     let mut looped = false;
 
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
-    let tool_schemas = tools::schemas_for(&cfg.allowed_tools);
+    let tool_schemas = crate::mcp::merged(&tools::schemas_for(&cfg.allowed_tools), &cfg.mcp_servers);
     let existing = crate::session::read_summary(&session.messages);
     if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages) {
         let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
@@ -241,13 +247,44 @@ pub async fn run_turn(
             let args: Value = serde_json::from_str(&call.arguments).unwrap_or(json!({}));
             let call_started = Instant::now();
             // профиль может запрещать инструменты: отказ вместо исполнения
-            let outcome = if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
+            let outcome = if crate::mcp::split_tool(&call.name).is_some() {
+                // MCP-инструмент: сервер берётся из включённых в профиль
+                match crate::mcp::call_by_name(&cfg.mcp_servers, &call.name, &args).await {
+                    Ok(text) => tools::ToolOutcome { text, truncated: false },
+                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                }
+            } else if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
                 tools::ToolOutcome {
                     text: format!(
                         "ERROR: инструмент «{}» не разрешён профилем «{}»",
                         call.name, cfg.profile_id
                     ),
                     truncated: false,
+                }
+            } else if call.name == "ask_user" {
+                // вопрос (или несколько сразу): GUI (или REPL) отвечает, цикл ждёт
+                match crate::ask::parse_questions(&args) {
+                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                    Ok(parsed) => {
+                        let mut items: Vec<crate::ask::Question> = parsed;
+                        let mut rxs = Vec::with_capacity(items.len());
+                        for q in items.iter_mut() {
+                            let (qid, rx) = cfg.ask.register();
+                            q.id = qid;
+                            rxs.push(rx);
+                        }
+                        sink(StreamEvent::Question {
+                            id: &call.id,
+                            items: &items,
+                        });
+                        match crate::ask::await_answers(cfg, &items, &mut rxs).await {
+                            Ok(answers) => tools::ToolOutcome {
+                                text: crate::ask::compose(&items, &answers),
+                                truncated: false,
+                            },
+                            Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                        }
+                    }
                 }
             } else {
                 match tools::execute_in_out(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args, &cfg.stt).await {

@@ -78,19 +78,34 @@ pub async fn chat_fake(
         .iter()
         .any(|m| m.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("loop-guard")));
 
+    // скрипт для `ask_user`: модель задаёт вопрос и ждёт ответ (тест отвечает сам)
+    let asking = history
+        .iter()
+        .any(|m| m.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("ask-user")));
+
     if round == 0 || looping {
         let parts: [&str; 3] = if looping {
             ["Тот же вызов ", "с тем же ", "результатом."]
+        } else if asking {
+            ["Не хватает данных, ", "спрошу сразу ", "два уточнения."]
         } else {
             ["Пользователь ", "спрашивает в fake-режиме. ", "Проверю "]
         };
         drip(on_delta, LlmDelta::Reasoning, &parts).await;
         reasoning = parts.concat();
         // tool_calls arrive without a content delta
+        let (name, args) = if asking {
+            (
+                "ask_user",
+                "{\"questions\":[{\"question\":\"Какой вариант?\",\"options\":[\"первый\",\"второй\"],\"multi\":true},{\"question\":\"Что доработать?\",\"options\":[\"карточку\",\"сайдбар\"]}]}",
+            )
+        } else {
+            ("read_file", "{\"path\":\"README.md\",\"limit\":6}")
+        };
         calls.push(ToolCall {
             id: format!("fake-call-{}", round + 1),
-            name: "read_file".into(),
-            arguments: "{\"path\":\"README.md\",\"limit\":6}".into(),
+            name: name.into(),
+            arguments: args.into(),
         });
         finish = "tool_calls";
     } else {

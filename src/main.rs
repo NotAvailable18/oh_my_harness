@@ -106,6 +106,8 @@ async fn main() -> Result<()> {
         config::discover_root(&cwd, std::env::current_exe().ok().as_deref())
     });
     let mut cfg = config::Config::load(root.clone(), session_override)?;
+    // REPL спрашивает пользователя через stdin (GUI — командой answer_question)
+    cfg.responder = harness::ask::Responder::Stdin;
     // профили/настройки GUI живут рядом с exe (`<exe>/.moh/gui`), старое место — `<root>/gui`
     let data = config::data_root(std::env::current_exe().ok().as_deref());
     config::migrate_gui(&root, &data);
@@ -113,6 +115,8 @@ async fn main() -> Result<()> {
     if let Some(p) = harness::profiles::find(&profiles, Some(&cfg.profile_id)) {
         cfg.profile_prompt = p.prompt.clone();
         cfg.allowed_tools = p.tools.clone();
+        let servers = harness::mcp::load_servers(&config::gui_dir(&root, &data)).unwrap_or_default();
+        cfg.mcp_servers = harness::mcp::enabled_servers(&servers, &p.mcp);
     }
     let mut session = session::Session::load(cfg.session_path.clone())?;
 

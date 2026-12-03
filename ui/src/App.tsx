@@ -117,6 +117,8 @@ export default function App() {
   const [wsId, setWsId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  /** черновик: кнопка «создать сессию» ничего не создаёт — сессия появится только при первом сообщении */
+  const [draft, setDraft] = useState(false);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
@@ -238,16 +240,18 @@ export default function App() {
       setFiles(null);
       return;
     }
-    let cancelled = false;
-    backend
-      .projectFiles(wsId)
-      .then((f) => !cancelled && setFiles(f))
-      .catch(() => !cancelled && setFiles(null));
-    return () => {
-      cancelled = true;
-    };
+    refreshFiles(wsId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, wsId]);
+
+  /** перечислить заново: кнопка ⟳ в дереве файлов */
+  function refreshFiles(w: string | null) {
+    if (!backend || !w) {
+      setFiles(null);
+      return;
+    }
+    backend.projectFiles(w).then(setFiles).catch(() => setFiles(null));
+  }
 
   useEffect(() => {
     if (!backend) return;
@@ -287,6 +291,7 @@ export default function App() {
     setWsId(null);
     setSessions([]);
     setSessionId(null);
+    setDraft(false);
     setBlocks([]);
     setStats(null);
     setMetrics(null);
@@ -379,6 +384,7 @@ export default function App() {
   async function selectWorkspace(id: string) {
     setWsId(id);
     setSessionId(null);
+    setDraft(false);
     loadedRef.current = null;
     setBlocks([]);
     setStats(null);
@@ -396,6 +402,7 @@ export default function App() {
       Можно выйти и во время хода — он продолжится в фоне, его события не льются в другие чаты */
   function exitSession() {
     setSessionId(null);
+    setDraft(false);
     loadedRef.current = null;
     setBlocks([]);
     setStats(null);
@@ -416,6 +423,7 @@ export default function App() {
     // живые события продолжат (guard в applyEvent льёт их только в открытую сессию)
     loadedRef.current = id;
     setSessionId(id);
+    setDraft(false);
     setBlocks([]);
     setStats(null);
     setMetrics(null);
@@ -459,6 +467,22 @@ export default function App() {
       alive = false;
     };
   }, [backend, wsId, sessionId, running]);
+
+  async function answerQuestion(askId: string, answers: Record<string, string>) {
+    if (!backend) return;
+    const done: Record<string, string> = {};
+    // отвечаем по каждому вопросу, включая пустые: пропущенный вопрос тоже должен закрыться,
+    // иначе ход висит и ждёт то, что пользователь уже не будет отвечать
+    for (const [qid, answer] of Object.entries(answers)) {
+      if (await backend.answerQuestion(qid, answer)) done[qid] = answer;
+    }
+    if (!Object.keys(done).length) return; // вопросы уже закрыты (ход остановлен или отвечен)
+    setBlocks((b) =>
+      b.map((bl) =>
+        bl.kind === "question" && bl.meta?.id === askId ? { ...bl, meta: { ...bl.meta, answers: done } } : bl,
+      ),
+    );
+  }
 
   function applyEvent(e: MohEvent) {
     // события относятся к ходу в ОДНОЙ сессии. Если сейчас открыта другая —
@@ -554,6 +578,16 @@ export default function App() {
         break;
       case "notice":
         setBlocks((b) => [...b, { kind: "notice", id: nid(), text: e.text }]);
+        break;
+      case "question":
+        setBlocks((b) => [
+          ...b,
+          {
+            kind: "question",
+            id: nid(),
+            meta: { id: e.id, items: e.items, answers: {} },
+          },
+        ]);
         break;
       case "compact_start":
         setBlocks((b) => [
@@ -670,6 +704,7 @@ export default function App() {
           activeProviderId,
           activeModelId,
         );
+        setDraft(false);
         setSessions(await backend.listSessions(wsId));
         setSessionId(created.id);
         sid = created.id;
@@ -744,20 +779,17 @@ export default function App() {
     };
   }, [settings, currentSession, activeProviderId, activeModelId]);
 
-  async function newSession() {
-    if (!backend || !wsId) return;
-    const s = await backend.createSession(
-      wsId,
-      undefined,
-      profileId ?? settings?.profile_id,
-      activeProviderId,
-      activeModelId,
-    );
-    setSessions(await backend.listSessions(wsId));
-    setSessionId(s.id);
+  /** кнопка в шапке «Сессии»: открывает пустой черновик. Сессия создаётся только когда
+      пользователь реально пишет первое сообщение — иначе её нет ни на диске, ни в списке */
+  function newSession() {
+    if (!wsId) return;
+    setDraft(true);
+    setSessionId(null);
+    loadedRef.current = null;
     setBlocks([]);
     setStats(null);
     setMetrics(null);
+    setError(null);
   }
 
   /** смена профиля: допустима, пока в чате нет сообщений */
@@ -818,6 +850,7 @@ export default function App() {
   function closeIfOpen(id: string) {
     if (sessionId !== id) return;
     setSessionId(null);
+    setDraft(false);
     loadedRef.current = null;
     setBlocks([]);
     setStats(null);
@@ -930,7 +963,7 @@ export default function App() {
         title="тяни: сайдбар шире — чат уже, и наоборот"
         onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
-      {wsId && !sessionId ? (
+      {wsId && !sessionId && !draft ? (
         <ProjectPanel
           workspace={workspaces.find((w) => w.id === wsId) ?? null}
           settings={settings}
@@ -970,6 +1003,7 @@ export default function App() {
         report={ctxReport}
         onReport={() => refreshReport(wsId, sessionId)}
         onCompact={() => void manualCompact()}
+        onAnswer={(id, answer) => void answerQuestion(id, answer)}
         onOpenSettings={openSettings}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}
@@ -1025,11 +1059,26 @@ export default function App() {
         profiles={profiles}
         open={panelOpen}
         files={files}
+        onRefresh={() => refreshFiles(wsId)}
         readFileText={backend && wsId ? (rel: string) => backend.readTextFile(wsId, rel) : null}
         readFileImage={backend && wsId ? (rel: string) => backend.readImage(wsId, rel) : null}
         browserTabs={backend ? () => backend.browserTabs() : null}
         browserOpen={backend ? (url: string) => backend.browserOpen(url) : null}
+        browserRead={backend ? (id: string) => backend.browserRead(id) : null}
+        browserNavigate={backend ? (id: string, url: string) => backend.browserNavigate(id, url) : null}
+        browserEval={backend ? (id: string, expr: string) => backend.browserEval(id, expr) : null}
+        browserActivate={backend ? (id: string) => backend.browserActivate(id) : null}
+        browserClose={backend ? (id: string) => backend.browserClose(id) : null}
         browserShot={backend && wsId ? () => backend.browserShot(wsId) : null}
+        browserWinOpen={backend ? (url: string) => backend.browserWinOpen(url) : null}
+        browserWinNavigate={backend ? (url: string) => backend.browserWinNavigate(url) : null}
+        browserWinHistory={backend ? (dir: "back" | "forward") => backend.browserWinHistory(dir) : null}
+        browserWinReload={backend ? () => backend.browserWinReload() : null}
+        browserWinDevtools={backend ? () => backend.browserWinDevtools() : null}
+        browserWinSlot={backend ? (slot, dock) => backend.browserWinSlot(slot, dock) : null}
+        browserWinInfo={backend ? () => backend.browserWinInfo() : null}
+        browserWinClose={backend ? () => backend.browserWinClose() : null}
+        onConsole={backend ? backend.onConsole : null}
       />
       {showSettings && settings && backend && (
         <Settings

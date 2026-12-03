@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, GuiSettings, Profile, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
 import { insertsTranscript } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
@@ -53,6 +53,8 @@ interface Props {
   onReport: () => void;
   /** ручное сжатие контекста (кнопка в меню и `/compact`) */
   onCompact: () => void;
+  /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
+  onAnswer?: (id: string, answers: Record<string, string>) => void;
 }
 
 const HINTS = [
@@ -377,8 +379,12 @@ export default function Chat(p: Props) {
           >
             👁 размышления
           </button>
-          <button className={`pill ${p.panelOpen ? "on" : ""}`} onClick={p.onTogglePanel}>
-            ⧈ панель
+          <button
+            className={`pill iconpill ${p.panelOpen ? "on" : ""}`}
+            title="панель"
+            onClick={p.onTogglePanel}
+          >
+            <span className="picon" aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -408,6 +414,7 @@ export default function Chat(p: Props) {
                 showReasoning={p.settings?.show_reasoning ?? true}
                 readImage={p.readImage}
                 wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
+                onAnswer={p.onAnswer}
               />
             ))}
             {p.error && <div className="warn-note">⚠ {p.error}</div>}
@@ -614,12 +621,151 @@ export default function Chat(p: Props) {
   );
 }
 
+/** Карточка вопроса (`ask_user`): один вопрос или несколько сразу. Варианты даёт модель,
+ * и всегда последний пункт — свой вариант (его добавляет интерфейс, не модель). Без вариантов —
+ * просто поле для ответа. Один выбор или несколько (`multi`). Поле «свой вариант» не внутри
+ * label: клик по полю ничего не отмечает, плейсхолдер остаётся плейсхолдером. */
+export function QuestionCard({
+  block,
+  onAnswer,
+}: {
+  block: Block;
+  onAnswer?: (id: string, answers: Record<string, string>) => void;
+}) {
+  const meta = (block.meta ?? {}) as Record<string, unknown>;
+  const askId = String(meta.id ?? "");
+  const items = Array.isArray(meta.items) ? (meta.items as QuestionItem[]) : [];
+  const recorded = (meta.answers ?? {}) as Record<string, string>;
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [custom, setCustom] = useState<Record<string, string>>({});
+
+  const answers: Record<string, string> = {};
+  for (const it of items) {
+    const parts = [...(picked[it.id] ?? [])];
+    const own = (custom[it.id] ?? "").trim();
+    if (own) parts.push(own);
+    answers[it.id] = parts.join(", ");
+  }
+  const filled = Object.values(answers).filter((a) => a).length;
+
+  const pick = (it: QuestionItem, o: string) => {
+    setPicked((p) => {
+      const cur = p[it.id] ?? [];
+      return {
+        ...p,
+        [it.id]: it.multi
+          ? cur.includes(o)
+            ? cur.filter((x) => x !== o)
+            : [...cur, o]
+          : [o],
+      };
+    });
+  };
+
+  // «свой вариант» становится выбором только когда появился текст — пустой выбор ничего не даёт
+  const writeCustom = (it: QuestionItem, value: string) => {
+    setCustom((c) => ({ ...c, [it.id]: value }));
+    if (value.trim() && !it.multi) setPicked((p) => ({ ...p, [it.id]: [] }));
+  };
+
+  const number = (n: number) => (items.length > 1 ? `${n + 1}. ` : "");
+
+  if (Object.keys(recorded).length) {
+    return (
+      <div className="qcard answered">
+        {items.map((it, n) => (
+          <div className="qgroup" key={it.id}>
+            <div className="qhead">
+              <span className="qicon" aria-hidden />
+              <span>
+                {number(n)}
+                {it.question}
+              </span>
+            </div>
+            <div className="qans">
+              <span>ответ</span>
+              <b>{recorded[it.id] || "пропущено"}</b>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="qcard">
+      {items.map((it, n) => (
+        <div className="qgroup" key={it.id}>
+          <div className="qhead">
+            <span className="qicon" aria-hidden />
+            <span>
+              {number(n)}
+              {it.question}
+            </span>
+          </div>
+          {it.options.length > 0 ? (
+            <div className="qopts">
+              {it.options.map((o, i) => (
+                <label key={o} className="qopt">
+                  <input
+                    type={it.multi ? "checkbox" : "radio"}
+                    name={`q-${it.id}`}
+                    aria-label={o}
+                    checked={(picked[it.id] ?? []).includes(o)}
+                    onChange={() => pick(it, o)}
+                  />
+                  <span className="qnum">{i + 1}</span>
+                  <span>{o}</span>
+                </label>
+              ))}
+              <div className="qopt custom">
+                <input
+                  type={it.multi ? "checkbox" : "radio"}
+                  name={`q-${it.id}`}
+                  aria-label="свой вариант"
+                  checked={Boolean((custom[it.id] ?? "").trim())}
+                  onChange={() => setCustom((c) => ({ ...c, [it.id]: "" }))}
+                />
+                <span className="qnum">{it.options.length + 1}</span>
+                <input
+                  className="qinput"
+                  value={custom[it.id] ?? ""}
+                  onChange={(e) => writeCustom(it, e.target.value)}
+                  placeholder="свой вариант"
+                  aria-label="свой вариант"
+                />
+              </div>
+            </div>
+          ) : (
+            <input
+              className="qinput"
+              value={custom[it.id] ?? ""}
+              onChange={(e) => writeCustom(it, e.target.value)}
+              placeholder="твой ответ"
+              aria-label="твой ответ"
+            />
+          )}
+        </div>
+      ))}
+      <div className="qfoot">
+        <button className="btn primary" disabled={!filled || !onAnswer} onClick={() => onAnswer?.(askId, answers)}>
+          ответить
+        </button>
+        <span className="qhint">
+          {items.length > 1 ? `${filled} из ${items.length}` : filled ? "готово" : "можно несколько"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function BlockView({
   block,
   running,
   showReasoning,
   readImage,
   wsPath,
+  onAnswer,
 }: {
   block: Block;
   running: boolean;
@@ -627,6 +773,7 @@ export function BlockView({
   readImage: ((rel: string) => Promise<string | null>) | null;
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
+  onAnswer?: (id: string, answers: Record<string, string>) => void;
 }) {
   if (block.kind === "round") {
     const n = Number(block.meta?.round ?? 0);
@@ -685,6 +832,9 @@ export function BlockView({
   }
   if (block.kind === "notice") {
     return <div className="warn-note">⚠ {block.text}</div>;
+  }
+  if (block.kind === "question") {
+    return <QuestionCard block={block} onAnswer={onAnswer} />;
   }
   if (block.kind === "reasoning") {
     const closed = Boolean(block.meta?.closed);
@@ -746,7 +896,7 @@ export function BlockView({
 /** Значок инструмента в summary-строке: CSS красит SVG-маску цветом строки.
    Неизвестный инструмент — общий значок, чтобы строка не разъезжалась. */
 export function toolIcon(name: string): string {
-  const known = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot"];
+  const known = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot", "ask_user"];
   return known.includes(name) ? name : "other";
 }
 
@@ -783,6 +933,8 @@ function toolTitle(name: string, args: string): { title: string; detail: string;
     }
     case "screenshot":
       return { title: "Снимок экрана", detail: "", path: "" };
+    case "ask_user":
+      return { title: "Вопрос пользователю", detail: clip(oneLine(str("question")), 120), path: "" };
     default:
       return { title: name, detail: clip(oneLine(args), 120), path: "" };
   }

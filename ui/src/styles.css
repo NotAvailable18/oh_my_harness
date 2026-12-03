@@ -306,10 +306,60 @@ select:focus {
 }
 
 .side-label {
-  padding: 0.7rem var(--pad) 0.3rem;
+  /* тот же отступ, что у карточек списка: заголовки не разъезжаются */
+  padding: 0.7rem calc(var(--pad) * 0.55) 0.3rem;
   font-size: 0.8rem;
   letter-spacing: 0.04em;
   color: var(--text-3);
+}
+
+/* заголовок списка с кнопкой в правой части строки */
+.side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.side-add {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text-3);
+}
+
+.side-add:hover {
+  color: var(--accent);
+}
+
+/* svg-иконка как маска: цвет следует за цветом текста */
+.sico {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  opacity: 0.85;
+}
+
+.sico.add {
+  width: 1rem;
+  height: 1rem;
+  -webkit-mask-image: url("./assets/icons/folder-add.svg");
+  mask-image: url("./assets/icons/folder-add.svg");
+}
+
+.sico.session {
+  -webkit-mask-image: url("./assets/icons/folder-lock.svg");
+  mask-image: url("./assets/icons/folder-lock.svg");
 }
 
 /* закреплённый над списком проект */
@@ -724,6 +774,27 @@ select:focus {
 .ticon[data-tool="list_dir"] { mask-image: url("./assets/icons/list.svg"); -webkit-mask-image: url("./assets/icons/list.svg"); }
 .ticon[data-tool="screenshot"] { mask-image: url("./assets/icons/pictures.svg"); -webkit-mask-image: url("./assets/icons/pictures.svg"); }
 .ticon[data-tool="think"] { mask-image: url("./assets/icons/think.svg"); -webkit-mask-image: url("./assets/icons/think.svg"); }
+.ticon[data-tool="ask_user"] { mask-image: url("./assets/icons/question.svg"); -webkit-mask-image: url("./assets/icons/question.svg"); }
+
+/* кнопка панели: только svg-иконка, цвет следует за цветом текста pill */
+.pill.iconpill {
+  padding: 0 0.55rem;
+}
+
+.picon {
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  -webkit-mask-image: url("./assets/icons/drawer.svg");
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url("./assets/icons/drawer.svg");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  opacity: 0.85;
+}
 
 .think summary .st.ok {
   color: var(--ok);
@@ -1382,6 +1453,7 @@ select:focus {
 
 /* содержимое держит ширину, чтобы при сворачивании текст не перетекал */
 .insp .tabs,
+.insp .tabstrip,
 .insp .body {
   width: var(--inspector);
 }
@@ -2123,6 +2195,7 @@ select.tiny {
 
 .checks {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.9rem;
 }
 
@@ -2322,8 +2395,18 @@ input[type="color"] {
 }
 
 .field label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: baseline;
   color: var(--text-2);
   font-size: 0.85rem;
+}
+
+/* подпись-сводка внутри .field: читается в колонке контента, а не в узкой колонке label */
+.field > .set-sub {
+  grid-column: 2;
+  margin: 0.2rem 0 0;
 }
 
 .field input[type="text"],
@@ -2797,6 +2880,112 @@ input[type="color"] {
   font: 10.5px var(--mono);
 }
 
+.mcp-line {
+  color: var(--accent);
+}
+
+/* карточка MCP-сервера: текст слева, действия справа; без фантомной колонки .pf-row */
+.mcp-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--panel-2);
+  margin-bottom: 0.5rem;
+}
+
+.mcp-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-head {
+  display: flex;
+  gap: 0.45rem;
+  align-items: baseline;
+}
+
+.mcp-head b {
+  font-size: 0.85rem;
+}
+
+.mcp-cmd,
+.mcp-env,
+.mcp-empty {
+  margin: 0.3rem 0 0;
+  font: 11px/1.5 var(--mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.mcp-env,
+.mcp-empty {
+  color: var(--text-3);
+}
+
+.mcp-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mcp-form {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+}
+
+.mcp-form label {
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.mcp-form input[type="text"] {
+  background-color: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: 0.4rem 0.6rem;
+  font: 0.85rem var(--mono);
+}
+
+.mcp-form .grid2 button {
+  align-self: center;
+}
+
+/* список инструментов: имя по своей ширине, описание переносится целиком */
+.mcp-tools {
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.mcp-tools li {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: baseline;
+  font: 10.5px/1.45 var(--mono);
+  color: var(--text-2);
+}
+
+.mcp-tools li code {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.mcp-count {
+  font: 10px var(--mono);
+  color: var(--text-3);
+  border: 1px solid var(--hair);
+  border-radius: 99px;
+  padding: 0 0.35rem;
+}
+
 .pf-prev {
   margin-top: 0.4rem;
   white-space: pre-wrap;
@@ -3082,13 +3271,27 @@ input[type="color"] {
   opacity: 1;
 }
 
-/* обзор файлов в правой панели */
+/* обзор файлов в правой панели: список заполняет высоту вкладки */
 .filelist {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 40vh;
+  min-height: 0;
   overflow: auto;
+}
+
+/* дерево файлов — на всю высоту; список CDP-вкладок — компактный */
+.filelist.tree {
+  flex: 1;
+  padding: 0.4rem;
+  border-radius: var(--r);
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+}
+
+.filelist.btabs {
+  flex: none;
+  max-height: 7rem;
 }
 
 .frow {
@@ -3129,8 +3332,35 @@ input[type="color"] {
   color: var(--text-3);
 }
 
+/* содержимое вкладки заполняет высоту панели */
+.insp .body > .start,
+.insp .body > .filelist,
+.insp .body > .fileview,
+.insp .body > .browserpanel {
+  flex: 1;
+  min-height: 0;
+}
+
+.fileview {
+  display: flex;
+  flex-direction: column;
+}
+
 .fileview h3 {
-  margin-top: 0.6rem;
+  margin-top: 0;
+}
+
+/* предпросмотр текста: перенос по словам, чтобы строки не вылезали за панель */
+.code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  font: 0.8rem/1.6 var(--mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: auto;
 }
 
 /* подсветка: комментарий, строка, ключевое слово, число, имя типа */
@@ -3146,16 +3376,354 @@ input[type="color"] {
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.browserrow {
+.browserrow,
+.browsernav {
   display: flex;
   gap: 0.4rem;
   align-items: center;
   margin-bottom: 0.5rem;
+  flex-wrap: wrap;
 }
 
-.browserrow input {
+.browserrow input,
+.browsernav input {
   flex: 1;
   min-width: 0;
+}
+
+/* ─── панель вкладками (как в DSH): полоса вкладок + дерево ─── */
+.tabstrip {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.75rem var(--pad) 0.5rem;
+  flex-wrap: wrap;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 1.7rem;
+  max-width: 14rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: 0.8rem var(--mono);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.tab.on {
+  color: var(--text);
+  background: rgba(139, 92, 246, 0.14);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.tab .tt {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab .tx {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: 0.9rem var(--mono);
+  padding: 0 0.2rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tab .tx:hover {
+  color: #fca5a5;
+}
+
+.tab.add {
+  font-size: 1rem;
+  padding: 0 0.6rem;
+}
+
+/* Start: чем панель может стать (вкладка, которую открывает «+») */
+.start {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.startglyph {
+  font-size: 1.3rem;
+  color: var(--text-3);
+  margin: 0.3rem 0 0.4rem;
+}
+
+.startlist {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.startrow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--panel-2);
+  color: var(--text);
+  font: 0.85rem var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.startrow:hover {
+  border-color: rgba(139, 92, 246, 0.4);
+}
+
+.startrow .sicon {
+  flex: none;
+  color: var(--text-2);
+}
+
+/* шапка вкладки «Файлы»: путь, поиск, фильтр по типу */
+.phead {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.phead .prow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.phead .prow b {
+  flex: 1;
+  min-width: 0;
+  font: 0.8rem var(--mono);
+  font-weight: 500;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* счётчики в шапке файлов: компактно, в одну строку */
+.phead .mini {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.phead .mini div {
+  padding: 0.25rem 0.4rem;
+}
+
+.tsearch {
+  width: 100%;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.chips .chip {
+  font: 0.72rem var(--ui);
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+
+.chips .chip.on {
+  color: var(--text);
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+/* дерево: отступ по глубине, папки до файлов */
+.trow {
+  font: 0.8rem var(--mono);
+}
+
+.trow.dir,
+.trow.dir b {
+  color: var(--text-2);
+}
+
+.ghost {
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+  padding: 0.25rem 0.5rem;
+  font: 0.8rem var(--mono);
+  cursor: pointer;
+}
+
+.ghost:hover {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.ghost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* вкладка «Браузер»: навигация, список CDP-вкладок и рендер страницы */
+.browserpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.pageview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-radius: var(--r);
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  padding: 0.65rem 0.8rem;
+}
+
+.pageview h3 {
+  margin-top: 0;
+}
+
+/* iframe рендерит разметку страницы и забирает остаток высоты */
+.pageframe {
+  flex: 1;
+  min-height: 8rem;
+  width: 100%;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: #fff;
+}
+
+/* строка управления webview-окном: «в окне», F12, пристегнуть, папка профиля */
+.winrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.docklab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font: 0.75rem var(--ui);
+  color: var(--text-3);
+}
+
+.docklab input {
+  accent-color: var(--accent);
+}
+
+/* слот, куда встаёт webview-окно: рамка видна, страница рендерится поверх неё */
+.slot {
+  flex: 1;
+  min-height: 8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6rem;
+  border: 1px dashed var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  text-align: center;
+}
+
+/* console.* webview-окна */
+.console {
+  flex: none;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.cline {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.2rem 0;
+  border-bottom: 1px solid var(--hair);
+  font: 0.75rem var(--mono);
+}
+
+.cline span {
+  min-width: 3.2rem;
+  color: var(--text-3);
+}
+
+.cline b {
+  font-weight: 400;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.cline.warn b {
+  color: var(--warn);
+}
+
+.cline.error b {
+  color: var(--err);
+}
+
+.purl {
+  font: 0.75rem var(--mono);
+  color: var(--text-3);
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.ptext {
+  font: 0.85rem var(--ui);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.plinks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  max-height: 8rem;
+  overflow: auto;
+}
+
+.plink {
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--text);
+  font: 0.78rem var(--mono);
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.plink:hover {
+  border-color: rgba(139, 92, 246, 0.5);
 }
 
 /* строка записанного голоса: удалить или отправить */
@@ -3270,4 +3838,123 @@ input[type="color"] {
   color: var(--text-2);
   white-space: pre-wrap;
   margin-top: 0.3rem;
+}
+
+/* карточка вопроса (ask_user): варианты модели + всегда последний «свой вариант» */
+.qcard {
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--panel-2);
+  padding: 0.7rem 0.8rem;
+  margin-bottom: 0.6rem;
+}
+
+.qgroup + .qgroup {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--hair);
+}
+
+.qhead {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.95rem;
+  color: var(--text);
+  margin-bottom: 0.5rem;
+}
+
+.qicon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--accent);
+  mask-image: url("./assets/icons/question.svg");
+  -webkit-mask-image: url("./assets/icons/question.svg");
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-position: center;
+}
+
+.qopts {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.qopt {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* ряд «свой вариант»: поле — не часть label, клик по нему не отмечает выбор */
+.qopt.custom {
+  cursor: default;
+}
+
+.qopt.custom input[type="radio"],
+.qopt.custom input[type="checkbox"] {
+  cursor: pointer;
+}
+
+.qopt input[type="radio"],
+.qopt input[type="checkbox"] {
+  accent-color: var(--accent);
+  flex: none;
+  margin: 0;
+}
+
+.qnum {
+  font: 10px var(--mono);
+  color: var(--text-3);
+  flex: none;
+}
+
+.qinput {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-3);
+  color: var(--text-2);
+  padding: 0.35rem 0.5rem;
+  font: 0.9rem var(--mono);
+}
+
+.qinput:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.qfoot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.qhint {
+  font: 10px var(--mono);
+  color: var(--text-3);
+}
+
+.qans {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.9rem;
+  color: var(--text-3);
+}
+
+.qans b {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.qcard.answered .qhead {
+  color: var(--text-2);
 }

@@ -15,6 +15,8 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+mod browser_win;
+
 struct AppState {
     root: PathBuf,
     /// папка данных рядом с exe: `<exe>/.moh/projects/<проект>/{sessions,media,temp}`
@@ -26,6 +28,8 @@ struct AppState {
     /// отмена хода: «стоп» в GUI поднимает этот флаг, цикл смотрит на него
     /// на каждом фрагменте потока, а не только между раундами
     stop: harness::cancel::StopRef,
+    /// открытые вопросы `ask_user`: GUI отвечает командой answer_question
+    ask: harness::ask::AskRegistry,
 }
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
@@ -172,12 +176,53 @@ async fn browser_shot(state: State<'_, AppState>, title: Option<String>, workspa
     }))
 }
 
+/// Что на странице: заголовок, текст и ссылки. Это то, чего не хватало —
+/// по HTTP CDP страницу прочитать нельзя, нужен WebSocket.
+#[tauri::command]
+async fn browser_read(id: String, base: Option<String>) -> Result<Value, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    let page = harness::browser::read_page(&b, &id).await.map_err(err)?;
+    Ok(json!(page))
+}
+
+#[tauri::command]
+async fn browser_navigate(id: String, url: String, base: Option<String>) -> Result<bool, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    harness::browser::navigate(&b, &id, &url).await.map_err(err)
+}
+
+/// Выполнить выражение во вкладке: history.back(), location.reload() и т. п.
+#[tauri::command]
+async fn browser_eval(id: String, expr: String, base: Option<String>) -> Result<String, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    harness::browser::eval_string(&b, &id, &expr).await.map_err(err)
+}
+
+#[tauri::command]
+async fn browser_activate(id: String, base: Option<String>) -> Result<bool, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    harness::browser::call(&b, &format!("json/activate/{id}")).await.map_err(err)
+}
+
+#[tauri::command]
+async fn browser_close(id: String, base: Option<String>) -> Result<bool, String> {
+    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
+    harness::browser::call(&b, &format!("json/close/{id}")).await.map_err(err)
+}
+
 /// «Стоп» в GUI: поднимаем флаг — цикл и чтение SSE смотрят на него на каждом
 /// фрагменте, поэтому ход прекращается сразу, а не когда дочитается ответ.
 #[tauri::command]
 fn stop_turn(state: State<AppState>) -> bool {
     state.stop.stop();
     true
+}
+
+/// Ответ на вопрос `ask_user`: GUI присылает выбранный вариант (или несколько) либо
+/// свой текст. false — такого открытого вопроса нет: ход уже закрыт или остановлен.
+#[tauri::command]
+fn answer_question(state: State<AppState>, id: String, answer: String) -> bool {
+    state.ask.answer(&id, &answer)
 }
 
 #[tauri::command]
@@ -388,6 +433,49 @@ fn delete_profile(state: State<AppState>, id: String) -> Result<bool, String> {
     profiles::delete_profile(&state.conf, &id).map_err(err)
 }
 
+/// Реестр MCP-серверов (`<conf>/mcp.json`): список, добавление, удаление.
+#[tauri::command]
+fn list_mcp(state: State<AppState>) -> Vec<harness::mcp::McpServer> {
+    harness::mcp::load_servers(&state.conf).unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_mcp(state: State<AppState>, server: harness::mcp::McpServer) -> Result<harness::mcp::McpServer, String> {
+    harness::mcp::upsert_server(&state.conf, server).map_err(err)
+}
+
+#[tauri::command]
+fn delete_mcp(state: State<AppState>, id: String) -> Result<bool, String> {
+    harness::mcp::delete_server(&state.conf, &id).map_err(err)
+}
+
+/// tools/list по-настоящему: поднимает сервер, спрашивает его и сохраняет список —
+/// именно этот список потом попадает в контекст включённого профиля.
+#[tauri::command]
+async fn mcp_tools(state: State<'_, AppState>, id: String) -> Result<Vec<harness::mcp::McpTool>, String> {
+    let servers = harness::mcp::load_servers(&state.conf).map_err(err)?;
+    let server = match harness::mcp::find(&servers, &id) {
+        Some(s) => s.clone(),
+        None => return Err("сервер не найден".to_string()),
+    };
+    let tools = harness::mcp::list_tools(&server).await.map_err(err)?;
+    let mut updated = servers;
+    for s in &mut updated {
+        if s.id == id {
+            s.tools = tools.clone();
+        }
+    }
+    harness::mcp::save_servers(&state.conf, &updated).map_err(err)?;
+    Ok(tools)
+}
+
+/// Серверы, включённые в профиль хода: пусто — MCP не занимает контекст.
+fn mcp_for(conf: &std::path::Path, profiles: &[Profile], profile_id: &str) -> Vec<harness::mcp::McpServer> {
+    let servers = harness::mcp::load_servers(conf).unwrap_or_default();
+    let mcp = profiles::find(profiles, Some(profile_id)).map(|p| p.mcp.clone()).unwrap_or_default();
+    harness::mcp::enabled_servers(&servers, &mcp)
+}
+
 /// Имена всех инструментов ядра — для чекбоксов в редакторе профиля.
 #[tauri::command]
 fn list_tools() -> Vec<String> {
@@ -422,6 +510,8 @@ fn session_ctx(
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
+    cfg.ask = state.ask.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     Ok((cfg, session))
@@ -477,6 +567,8 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
+    cfg.ask = state.ask.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     let system = harness::prompt::build_system_prompt(&cfg);
@@ -560,6 +652,8 @@ async fn run_text(
     }
     let profiles = profiles::load_profiles(&state.conf);
     let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
+    cfg.ask = state.ask.clone();
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -590,6 +684,11 @@ async fn run_text(
                 "stats": stats
             }),
             StreamEvent::Notice(s) => json!({"type": "notice", "text": s}),
+            StreamEvent::Question { id, items } => json!({
+                "type": "question",
+                "id": id,
+                "items": items
+            }),
             StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
             StreamEvent::CompactEnd {
                 messages,
@@ -699,12 +798,23 @@ fn main() {
             conf,
             mic: std::sync::Mutex::new(None),
             stop: harness::cancel::stop_ref(),
+            ask: harness::ask::AskRegistry::new(),
         })
-        // закрытие окна = спрятать в трей, приложение остаётся живым
+        // закрытие окна = спрятать в трей, приложение остаётся живым;
+        // браузерное окно пристёгнуто к панели и закрывается как обычное
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                window.hide().ok();
+            if window.label() == browser_win::LABEL {
+                return;
+            }
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    browser_win::redock(window.app_handle());
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    window.hide().ok();
+                }
+                _ => {}
             }
         })
         .setup(|app| {
@@ -769,7 +879,20 @@ fn main() {
             read_text,
             browser_tabs,
             browser_open,
+            browser_read,
+            browser_navigate,
+            browser_eval,
+            browser_activate,
+            browser_close,
             browser_shot,
+            browser_win::browser_win_open,
+            browser_win::browser_win_navigate,
+            browser_win::browser_win_history,
+            browser_win::browser_win_reload,
+            browser_win::browser_win_devtools,
+            browser_win::browser_win_slot,
+            browser_win::browser_win_info,
+            browser_win::browser_win_close,
             create_session,
             get_settings,
             save_settings,
@@ -778,6 +901,10 @@ fn main() {
             set_session_model,
             save_profile,
             delete_profile,
+            list_mcp,
+            save_mcp,
+            delete_mcp,
+            mcp_tools,
             list_tools,
             context_report,
             session_stats,
@@ -794,6 +921,7 @@ fn main() {
             stt_status,
             stt_transcribe,
             stop_turn,
+            answer_question,
             pick_folder
         ])
         .run(tauri::generate_context!())

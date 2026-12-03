@@ -25,6 +25,9 @@ pub struct Profile {
     /// разрешённые инструменты; пустой список — все инструменты ядра
     #[serde(default)]
     pub tools: Vec<String>,
+    /// MCP-серверы, включённые именно в этот профиль: пусто — MCP не занимает контекст
+    #[serde(default)]
+    pub mcp: Vec<String>,
     /// встроенный профиль нельзя удалить
     #[serde(default)]
     pub builtin: bool,
@@ -42,6 +45,7 @@ fn builtin(name: &str, description: &str, tools: Vec<&str>, prompt: Option<&str>
         description: description.to_string(),
         prompt: prompt.map(str::to_string),
         tools: tools.iter().map(|t| t.to_string()).collect(),
+        mcp: Vec::new(),
         builtin: true,
     }
 }
@@ -196,12 +200,18 @@ mod tests {
                 description: "только exec и снимки".into(),
                 prompt: Some("делай".into()),
                 tools: vec!["exec".into(), "screenshot".into()],
+                mcp: vec!["fs".into()],
                 builtin: false,
             },
         )
         .unwrap();
         assert_eq!(load_profiles(&root).len(), 4);
         assert_eq!(find(&load_profiles(&root), Some("ops")).unwrap().tools.len(), 2);
+        assert_eq!(
+            find(&load_profiles(&root), Some("ops")).unwrap().mcp,
+            vec!["fs".to_string()],
+            "список MCP сохраняется вместе с профилем"
+        );
         assert!(delete_profile(&root, "ops").unwrap());
         assert_eq!(load_profiles(&root).len(), 3);
         assert!(delete_profile(&root, "codex").is_err());

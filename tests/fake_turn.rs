@@ -48,6 +48,9 @@ async fn fake_turn_streams_everything() {
         profile_id: "codex".into(),
         profile_prompt: None,
         allowed_tools: Vec::new(),
+        mcp_servers: Vec::new(),
+        ask: harness::ask::AskRegistry::new(),
+        responder: harness::ask::Responder::Event,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

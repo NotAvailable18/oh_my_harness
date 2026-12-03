@@ -60,6 +60,12 @@ pub struct Config {
     pub profile_prompt: Option<String>,
     /// Разрешённые инструменты профиля; пустой список — все.
     pub allowed_tools: Vec<String>,
+    /// MCP-серверы, включённые в профиль этого хода. Пусто — MCP не попадает в контекст.
+    pub mcp_servers: Vec<crate::mcp::McpServer>,
+    /// Открытые вопросы `ask_user`: GUI отвечает командой answer_question, REPL — строкой.
+    pub ask: crate::ask::AskRegistry,
+    /// Где ждать ответ на вопрос.
+    pub responder: crate::ask::Responder,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -231,6 +237,9 @@ impl Config {
             profile_id: file_cfg.profile.clone().unwrap_or_else(|| "codex".into()),
             profile_prompt: None,
             allowed_tools: Vec::new(),
+            mcp_servers: Vec::new(),
+            ask: crate::ask::AskRegistry::new(),
+            responder: crate::ask::Responder::Event,
         })
     }
 }
