@@ -125,15 +125,12 @@ export default function ModelPicker(p: Props) {
                 return (
                   <button
                     key={`${g.provider.id}:${row.model.id}`}
-                    className={`mrow ${on ? "on" : ""} ${row.model.missing ? "stop" : ""}`}
+                    className={`mrow ${on ? "on" : ""}`}
                     onClick={() => pick(row)}
                   >
                     <span className="mtick">{on ? "●" : "○"}</span>
                     <span className="mtext">
-                      <b>
-                        {row.model.display ?? row.model.id}
-                        {row.model.missing && <em className="mstop">нет в /models</em>}
-                      </b>
+                      <b>{row.model.display ?? row.model.id}</b>
                       <span className="sub">
                         {row.model.context ? `контекст ${group(row.model.context)}` : "контекст неизвестен"}
                         {row.model.max_output ? ` · генерация ${group(row.model.max_output)}` : ""}

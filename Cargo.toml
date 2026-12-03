@@ -13,7 +13,7 @@ futures-util = "0.3"
 # в debug-профиле, а не невозможность компиляции: cl не может сохранить её в запись
 # отладки (-Z7). Отключенный ниже debuginfo для ring убирает -Z7, поэтому rustls
 # возвращается без CARGO_TARGET_DIR и без переноса target/debug/.moh.
-reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "io-std"] }

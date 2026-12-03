@@ -94,7 +94,18 @@ pub fn user_content(
                     "type": "input_audio",
                     "input_audio": { "data": b64, "format": audio_format(a) }
                 })),
-                _ => skipped.push(a.name.clone()),
+                // есть транскрипт из STT-движка — модель аудио не принимает,
+                // значит уходит текстом (вложение при этом остаётся в media/)
+                _ => {
+                    if let Some(t) = a.text.as_deref().filter(|t| !t.trim().is_empty()) {
+                        parts.push(json!({
+                            "type": "text",
+                            "text": format!("Транскрипт {}:\n{}", a.name, t)
+                        }));
+                    } else {
+                        skipped.push(a.name.clone());
+                    }
+                }
             }
         } else {
             let body = a.text.clone().unwrap_or_default();
@@ -215,6 +226,16 @@ mod tests {
         let parts2 = v2.as_array().unwrap();
         assert_eq!(parts2[0]["input_audio"]["format"], "webm");
         assert_eq!(parts2[0]["input_audio"]["data"], "BBB");
+    }
+
+    #[test]
+    fn audio_with_a_transcript_goes_as_text_when_model_cannot_hear() {
+        let atts = vec![att("audio", "voice.wav", Some("AAA"), Some("привет, это тест"))];
+        let (v, sk) = user_content("", &atts, false, false);
+        assert!(sk.is_empty(), "транскрипт отправляется, ничего не пропущено");
+        let parts = v.as_array().unwrap();
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "Транскрипт voice.wav:\nпривет, это тест");
     }
 
     #[test]

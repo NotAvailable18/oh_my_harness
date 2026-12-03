@@ -122,6 +122,36 @@ export interface UiPrefs {
   bg: string;
 }
 
+/** настройки STT-сервера (voice_input / GigaAM-v4): он же индикатор в сайдбаре */
+export interface SttSettings {
+  enabled: boolean;
+  base_url: string;
+  timeout_s: number;
+  /** off — не трогать аудио; tool — агент зовёт transcribe; insert — текст в композер */
+  mode: string;
+  language: string;
+  /** e2e — с пунктуацией и заглавными; raw — без них */
+  text_mode: string;
+}
+
+/** что ответил /health: движок и фактический исполнительный провайдер */
+export interface SttStatus {
+  ok: boolean;
+  engine: string;
+  provider: string;
+  model: string;
+  loaded: boolean;
+  error?: string;
+}
+
+export interface SttTranscript {
+  text: string;
+  ms: number;
+  device: string;
+  engine: string;
+  segments: { start: number; end: number; text: string }[];
+}
+
 export interface GuiSettings {
   providers: Provider[];
   active_provider: string;
@@ -138,6 +168,8 @@ export interface GuiSettings {
   pretty: boolean;
   reasoning_mode: string | null;
   fake: boolean;
+  /** STT-движок: url сервера, режим поведения с аудио */
+  stt: SttSettings;
   ui: UiPrefs;
   /** профиль по умолчанию для новых чатов */
   profile_id: string;

@@ -23,7 +23,8 @@ oh_my_harness/
 │   ├── llm.rs                     OpenAI-compatible SSE: байтовый SseParser (чинит разрезанный UTF-8),
 │   │                              reasoning_content/reasoning/reasoning_text, tool_calls по index, usage
 │   ├── tools.rs                   схемы + исполнение: read_file / write_file / edit_file / exec /
-│   │                              list_dir / screenshot;schemas_for() фильтрует по профилю; пути за workspace
+│   │                              list_dir / screenshot / transcribe; schemas_for() фильтрует по профилю;
+│   │                              пути за workspace (можно temp); execute_in_out(...) получает SttSettings
 │   ├── agent.rs                   цикл модель → tools → модель; StreamEvent (RoundStart/RoundEnd,
 │   │                              Reasoning, Delta, ToolStart/ToolEnd, Notice, CompactStart/End, TurnEnd)
 │   ├── metrics.rs                 RoundMetrics / TurnStats: ttft, reasoning_ms, answer_ms, ток/с,
@@ -38,6 +39,10 @@ oh_my_harness/
 │   │                              неподдерживаемое возвращает `skipped`
 │   ├── screenshots.rs             xcap: list / window(title|pid) / screen(monitor) → PNG в `temp/`
 │   ├── mic.rs                     cpal → mono WAV PCM16 → base64 для `input_audio`
+│   ├── stt.rs                     клиент STT-сервера voice_input (GigaAM-v4): multipart POST /v1/transcribe
+│   │                              (file, language, text_mode) → {text, raw_text, mode}; /health, при его
+│   │                              отсутствии — TCP-проверка; режимы off/tool/insert, замер времени запроса
+│   │                              (wav base64 → текст с пунктуацией), режимы off|tool|insert
 │   ├── projectinfo.rs             панель проекта с диска: README-фрагмент, стек по маркерам, карта
 │   │                              (2 уровня), команды запуска, скриншоты, готовые `Project_Docs/`
 │   ├── fake.rs                    скриптовый провайдер (`fake: true`) — весь пайплайн без сети/ключей
@@ -54,7 +59,8 @@ oh_my_harness/
 ├── src-tauri/                     оболочка `moh-shell` (отдельный workspace)
 │   ├── src/main.rs                ~35 Tauri-команд + трей + mirroring событий в `moh://event`
 │   │                              run_turn/run_text, project_info/build_project_docs, compact_now,
-│   │                              context_report, session_stats, fetch_models, профили, архивы, mic_start/stop
+│   │                              context_report, session_stats, fetch_models, профили, архивы, mic_start/stop,
+│   │                              stt_status (живой ли сервер) и stt_transcribe (WAV base64 → текст)
 │   ├── tauri.conf.json            окно 1280×820, decorations+transparent+windowEffects(acrylic),
 │   │                              devUrl http://127.0.0.1:5173, frontendDist ../ui/dist, bundle.active=false
 │   ├── capabilities/default.json  core:default + window:start-dragging + dialog:default
@@ -74,18 +80,24 @@ oh_my_harness/
 │   │   ├── lib/attachments.ts     классификация файлов/голоса, права модели, silentWav
 │   │   ├── lib/context.ts         бюджет контекста (зеркало providers::context_budget)
 │   │   ├── lib/format.ts, ui.ts   форматирование токенов/времени, мелкие хелперы
+│   │   ├── lib/stt.ts             решение «что делать с голосом»: off/tool/insert, точка индикатора,
+│   │   │                          проверка, что вложение уже расшифровано
 │   │   ├── components/Chat.tsx (951)          таймлайн хода: раздумья, карточки инструментов с полным
-│   │   │                                      выводом, вложения-медиа, композер, пикеры модели/профиля/уровня
+│   │   │                                      выводом, вложения-медиа, композер, пикеры модели/профиля/уровня;
+│   │   │                                      при режиме insert транскрипт STT ложится в поле ввода
 │   │   ├── components/Providers.tsx (610)     провайдер+модели: /models, флаги Изображения/Аудио, уровни раздумий
-│   │   ├── components/Settings.tsx            настройки: бюджет, автосжатие и порог, раздумья, veil, fake
+│   │   ├── components/Settings.tsx            настройки: бюджет, автосжатие и порог, раздумья, veil, fake,
+│   │   │                                      и вкладка STT (url, режим, язык, головка, проверка сервера)
 │   │   ├── components/Profiles.tsx            редактор профилей (id/имя/описание/промпт/чекбоксы тулов)
-│   │   ├── components/Sidebar.tsx             проекты → сессии, архив, «Настройки»
-│   │   ├── components/Inspector.tsx           правая панель: Сессия · Метрики · Инструменты
+│   │   ├── components/Sidebar.tsx             проекты → сессии, архив, «Настройки», индикаторы
+│   │   │                                      core · ipc · fake · stt
+│   │   ├── components/Inspector.tsx           правая панель: Сессия · Метрики · Инструменты (вкладка
+│   │   │                                      инструментов открывается и без метрик)
 │   │   ├── components/ProjectPanel.tsx        панель проекта + кнопка «собрать Project_Docs» с пикером модели
 │   │   ├── components/ProjectDialog.tsx       выбор папки проекта
 │   │   ├── components/ModelPicker.tsx         поиск по моделям, группы по провайдерам
 │   │   ├── components/ConfirmModal.tsx        own-модалка вместо confirm()/alert()
-│   │   └── *.test.tsx / *.test.ts             50 vitest-тестов (8 файлов)
+│   │   └── *.test.tsx / *.test.ts             81 vitest-тестов (13 файлов)
 │   └── dist/                      сборка Vite (в gitignore)
 │
 ├── UI_Plan/                       дизайн-референсы

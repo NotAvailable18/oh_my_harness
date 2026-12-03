@@ -51,6 +51,10 @@ interface Props {
   onOpenSettings: () => void;
   fake: boolean;
   tauri: boolean;
+  /** класс точки STT: "" — живой, "warn" — включён, но сервер не отвечает, "off" — выключен */
+  stt?: string;
+  /** наведение на точку: движок, фактический provider и модель */
+  sttTitle?: string;
 }
 
 export default function Sidebar(p: Props) {
@@ -246,6 +250,10 @@ export default function Sidebar(p: Props) {
           <span>
             <i className={p.fake ? "" : "off"} />
             fake
+          </span>
+          <span title={p.sttTitle ?? "STT"}>
+            <i className={p.stt ?? "off"} />
+            stt
           </span>
         </div>
       </div>

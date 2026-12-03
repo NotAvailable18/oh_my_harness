@@ -41,6 +41,7 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         fake: true,
         vision: false,
         audio: false,
+        stt: Default::default(),
         profile_id: "codex".into(),
         profile_prompt: None,
         allowed_tools: Vec::new(),

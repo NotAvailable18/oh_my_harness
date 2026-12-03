@@ -49,6 +49,8 @@ pub struct Config {
     pub vision: bool,
     /// Модель принимает аудио (`input_audio`); без этого флага голосовые не отправляются.
     pub audio: bool,
+    /// Локальный STT-сервер (GigaAM-v4): что делать с аудио, когда модель его не принимает.
+    pub stt: crate::stt::SttSettings,
     /// Активный профиль (свой промпт + набор инструментов).
     pub profile_id: String,
     /// Системный промпт профиля; `None` — базовый из `prompt.rs`.
@@ -78,6 +80,7 @@ struct FileConfig {
     fake: Option<bool>,
     vision: Option<bool>,
     audio: Option<bool>,
+    stt: Option<crate::stt::SttSettings>,
     profile: Option<String>,
 }
 
@@ -220,6 +223,7 @@ impl Config {
                 || std::env::var("MOH_FAKE").is_ok_and(|v| v == "1" || v == "true"),
             vision: file_cfg.vision.unwrap_or(false),
             audio: file_cfg.audio.unwrap_or(false),
+            stt: file_cfg.stt.clone().unwrap_or_default(),
             profile_id: file_cfg.profile.clone().unwrap_or_else(|| "codex".into()),
             profile_prompt: None,
             allowed_tools: Vec::new(),

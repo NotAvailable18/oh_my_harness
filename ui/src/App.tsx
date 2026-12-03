@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, TurnStats, Workspace } from "./types";
+import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
 import { activeModel } from "./lib/attachments";
@@ -128,6 +129,7 @@ export default function App() {
   const [projLoading, setProjLoading] = useState(false);
   const [buildingDocs, setBuildingDocs] = useState(false);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
+  const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -234,6 +236,24 @@ export default function App() {
     return backend.onEvent((e) => applyEvent(e));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
+
+  // индикатор STT в сайдбаре: сервер проверяем, когда движок включён;
+  // при выключенном — точка off, без запросов
+  useEffect(() => {
+    if (!backend || !settings?.stt?.enabled) {
+      setSttStatus(null);
+      return;
+    }
+    let cancelled = false;
+    backend
+      .sttStatus()
+      .then((s) => !cancelled && setSttStatus(s))
+      .catch(() => !cancelled && setSttStatus(null));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend, settings]);
 
   // ?demo=1 — один скриптовый ход, как только есть проект и сессия (скриншоты, смоук)
   const demoPending = useRef(demoWanted);
@@ -882,6 +902,8 @@ export default function App() {
         onOpenSettings={openSettings}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
+        stt={sttDot(settings, sttStatus)}
+        sttTitle={sttTitle(settings, sttStatus)}
       />
       <div
         className="rz"
@@ -918,6 +940,7 @@ export default function App() {
         onSend={send}
         onAbort={stop}
         mic={backend ? { start: backend.micStart, stop: backend.micStop } : null}
+        stt={backend ? (wavB64: string) => backend.sttTranscribe(wavB64) : null}
         readImage={
           backend && wsId
             ? (rel) => backend.readImage(wsId, rel).catch(() => null)

@@ -43,6 +43,7 @@ async fn fake_turn_streams_everything() {
         fake: true,
         vision: false,
         audio: false,
+        stt: Default::default(),
         profile_id: "codex".into(),
         profile_prompt: None,
         allowed_tools: Vec::new(),

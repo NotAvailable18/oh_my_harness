@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, GuiSettings, Profile, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
+import { insertsTranscript } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
@@ -40,6 +41,8 @@ interface Props {
   onPickModel: (providerId: string, modelId: string) => void;
   /** нативная запись микрофона (cpal); null — микрофон недоступен */
   mic: MicApi | null;
+  /** STT-сервер: WAV base64 → текст; нет — движок не подключён */
+  stt?: ((wavB64: string) => Promise<SttTranscript>) | null;
   /** превью PNG из папки проекта (screenshot-инструмент пишет shots/*.png) */
   readImage: ((rel: string) => Promise<string | null>) | null;
   /** сводка за сессию для нижней панели метрик */
@@ -236,6 +239,21 @@ export default function Chat(p: Props) {
         size: Math.round((rec.wav_b64.length * 3) / 4),
         data: rec.wav_b64,
       };
+      // режим insert: запись в чат не идёт, её текст ложится в поле ввода —
+      // оттуда его можно править перед отправкой. Модель, которая слышит аудио,
+      // получает запись как есть (insert её не касается).
+      if (p.stt && insertsTranscript(p.settings, model)) {
+        try {
+          const t = await p.stt(rec.wav_b64);
+          setDraft((d) => (d.trim() ? `${d.trim()}\n${t.text}` : t.text));
+          setNote(`STT (${t.device || "stt"}, ${t.ms} мс): ${t.text}`);
+        } catch (e) {
+          // движок не ответил: запись остаётся вложениями, агент расшифрует инструментом
+          setVoice({ att, ms: rec.ms });
+          setNote(`STT не ответил: ${(e as Error).message} — запись осталась вложением`);
+        }
+        return;
+      }
       // запись — не файл в списке: отдельная строка с «удалить» и «отправить»
       setVoice({ att, ms: rec.ms });
       setNote(null);

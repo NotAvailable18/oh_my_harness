@@ -161,6 +161,9 @@ pub struct GuiSettings {
     pub reasoning_mode: Option<String>,
     /// Scripted provider: no network, for tests and UI screenshots.
     pub fake: bool,
+    /// Локальный STT-сервер (voice_input / GigaAM-v4): url, режим, язык и головка (e2e/raw).
+    #[serde(default)]
+    pub stt: crate::stt::SttSettings,
     /// Внешность окна (прозрачность/цвет), применяется к CSS-переменным.
     #[serde(default)]
     pub ui: UiPrefs,
@@ -211,6 +214,7 @@ impl Default for GuiSettings {
             pretty: true,
             reasoning_mode: Some("on".into()),
             fake: false,
+            stt: crate::stt::SttSettings::default(),
             ui: UiPrefs::default(),
             profile_id: crate::profiles::DEFAULT_PROFILE.to_string(),
         }
@@ -486,6 +490,7 @@ impl GuiSettings {
             // vision включаем только когда модель помечена как принимающая картинки
             vision: model.and_then(|m| m.images).unwrap_or(false),
             audio: model.and_then(|m| m.audio).unwrap_or(false),
+            stt: self.stt.clone(),
             profile_id: profile.map(|x| x.id.clone()).unwrap_or_else(|| self.profile_id.clone()),
             profile_prompt: profile.and_then(|x| x.prompt.clone()),
             allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),

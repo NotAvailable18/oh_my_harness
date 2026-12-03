@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { GuiSettings } from "../types";
+import type { GuiSettings, SttStatus } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 
@@ -11,9 +11,9 @@ interface Props {
   onSaved: (s: GuiSettings) => void;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "ui";
+type Tab = "providers" | "profiles" | "tokens" | "stt" | "ui";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", ui: "Интерфейс" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", ui: "Интерфейс" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 export default function Settings(p: Props) {
@@ -21,6 +21,7 @@ export default function Settings(p: Props) {
   const [tab, setTab] = useState<Tab>("providers");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
   const savedRef = useRef(p.settings);
   savedRef.current = p.settings;
   /** зеркало draft для синхронного чтения: patch + await persist в одном тике
@@ -61,6 +62,22 @@ export default function Settings(p: Props) {
     }
   }
 
+  /** проверка STT-сервера идёт по сохранённым настройкам: ядро читает settings.json */
+  async function checkStt() {
+    setBusy(true);
+    try {
+      await persist();
+      const s = await p.backend.sttStatus();
+      setSttStatus(s);
+      setMessage(s?.ok ? `живой: ${s.engine || "stt"} · ${s.provider || "?"}` : `не отвечает: ${s?.error ?? "нет ответа"}`);
+    } catch (e) {
+      setSttStatus(null);
+      setMessage(`ошибка: ${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="backdrop" onClick={p.onClose}>
       <div className="modal settings" onClick={(e) => e.stopPropagation()}>
@@ -73,6 +90,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
             ▤ Агент
+          </button>
+          <button className={tab === "stt" ? "on" : ""} onClick={() => setTab("stt")}>
+            ◉ STT
           </button>
           <button className={tab === "ui" ? "on" : ""} onClick={() => setTab("ui")}>
             ◐ Интерфейс
@@ -198,6 +218,65 @@ export default function Settings(p: Props) {
                   </div>
                 </div>
               </div>
+            </>
+          )}
+
+          {tab === "stt" && (
+            <>
+              <div className="field">
+                <label>STT-движок (HTTP-сервер)</label>
+                <input type="checkbox" checked={draft.stt.enabled} onChange={(e) => patch((s) => (s.stt.enabled = e.target.checked))} />
+              </div>
+              <div className="field">
+                <label>URL сервера</label>
+                <input type="text" value={draft.stt.base_url} onChange={(e) => patch((s) => (s.stt.base_url = e.target.value))} />
+              </div>
+              <div className="field">
+                <label>Что делать с записью голоса</label>
+                <select value={draft.stt.mode} onChange={(e) => patch((s) => (s.stt.mode = e.target.value))}>
+                  <option value="off">не трогать — только input_audio, если модель слышит</option>
+                  <option value="tool">файл уходит в чат, агент расшифрует инструментом transcribe</option>
+                  <option value="insert">расшифровать и вставить текст в поле ввода</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Язык</label>
+                <input type="text" value={draft.stt.language} onChange={(e) => patch((s) => (s.stt.language = e.target.value.trim() || "ru"))} />
+              </div>
+              <div className="field">
+                <label>Головка модели</label>
+                <select value={draft.stt.text_mode} onChange={(e) => patch((s) => (s.stt.text_mode = e.target.value))}>
+                  <option value="e2e">e2e — с пунктуацией и заглавными</option>
+                  <option value="raw">raw — голый текст без пунктуации</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Таймаут запроса, с</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={600}
+                  value={draft.stt.timeout_s}
+                  onChange={(e) => patch((s) => (s.stt.timeout_s = Number(e.target.value) || 60))}
+                />
+              </div>
+              <div className="field">
+                <label>Сервер</label>
+                <button className="btn" disabled={busy} onClick={() => void checkStt()}>
+                  Сохранить и проверить
+                </button>
+              </div>
+              <p className="hint-inline">
+                {sttStatus
+                  ? sttStatus.ok
+                    ? `${sttStatus.engine || "stt"} · ${sttStatus.provider || "?"} · ${sttStatus.model || "модель"}`
+                    : `не отвечает: ${sttStatus.error || "нет ответа"}`
+                  : "не проверялся"}
+              </p>
+              <p className="hint-inline">
+                provider показываем фактический: CPU-сборка onnxruntime остаётся CPU, даже если в поле выбран cuda.
+                Если модель принимает аудио, запись уходит как есть — движок включён только для моделей без audio.
+              </p>
             </>
           )}
 

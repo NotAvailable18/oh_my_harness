@@ -117,6 +117,46 @@ fn app_root(state: State<AppState>) -> String {
     state.root.display().to_string()
 }
 
+/// Статус STT-сервера. Provider показываем фактический (что реально поднял
+/// onnxruntime), а не тот, который выбран в настройках: CPU-библиотека
+/// молча работает на CPU, даже когда в поле написано cuda.
+#[tauri::command]
+async fn stt_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let settings = providers::load_settings(&state.conf);
+    match harness::stt::health(&settings.stt).await {
+        Ok(h) => Ok(json!({
+            "ok": h.ok, "engine": h.engine, "provider": h.provider,
+            "model": h.model, "loaded": h.loaded, "error": ""
+        })),
+        Err(e) => Ok(json!({
+            "ok": false, "engine": "", "provider": "", "model": "",
+            "loaded": false, "error": err(e)
+        })),
+    }
+}
+
+/// Один WAV (base64) → текст. Режим insert в композере зовит именно это.
+#[tauri::command]
+async fn stt_transcribe(state: State<'_, AppState>, wav_b64: String) -> Result<Value, String> {
+    let settings = providers::load_settings(&state.conf);
+    if !settings.stt.enabled {
+        return Err("STT выключен: включи его в Settings → STT".to_string());
+    }
+    let t = harness::stt::transcribe_b64(&settings.stt, &wav_b64)
+        .await
+        .map_err(err)?;
+    Ok(json!({
+        "text": t.text,
+        "ms": t.ms,
+        "device": t.device,
+        "engine": t.engine,
+        "segments": t.segments
+            .iter()
+            .map(|s| json!({ "start": s.start, "end": s.end, "text": s.text }))
+            .collect::<Vec<_>>()
+    }))
+}
+
 #[tauri::command]
 fn list_workspaces(state: State<AppState>) -> Result<Vec<Workspace>, String> {
     workspaces::load_workspaces(&state.conf).map_err(err)
@@ -675,6 +715,8 @@ fn main() {
             win_hide,
             mic_start,
             mic_stop,
+            stt_status,
+            stt_transcribe,
             pick_folder
         ])
         .run(tauri::generate_context!())

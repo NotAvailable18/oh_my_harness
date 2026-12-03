@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { alreadyTranscribed, insertsTranscript, modelHears, sttDot, sttTitle, sttMode } from "./stt";
+import type { GuiSettings, ModelInfo, SttStatus } from "./types";
+
+function settings(patch: Partial<GuiSettings["stt"]> = {}): GuiSettings {
+  return {
+    stt: {
+      enabled: true,
+      base_url: "http://127.0.0.1:8888",
+      timeout_s: 60,
+      mode: "insert",
+      language: "ru",
+      text_mode: "e2e",
+      ...patch,
+    },
+  } as unknown as GuiSettings;
+}
+
+function model(audio?: boolean): ModelInfo {
+  return { id: "m", audio } as unknown as ModelInfo;
+}
+
+describe("stt", () => {
+  it("режим признаётся только off/tool/insert", () => {
+    expect(sttMode(settings({ mode: "tool" }))).toBe("tool");
+    expect(sttMode(settings({ mode: "crap" }))).toBe("off");
+    expect(sttMode(null)).toBe("off");
+  });
+
+  it("insert работает только когда модель не слышит аудио", () => {
+    expect(insertsTranscript(settings(), model(false))).toBe(true);
+    expect(insertsTranscript(settings(), model(true))).toBe(false, "слышит — запись уходит как input_audio");
+    expect(insertsTranscript(settings({ mode: "tool" }), model(false))).toBe(false);
+    expect(insertsTranscript(settings({ enabled: false }), model(false))).toBe(false);
+    expect(modelHears(model(true))).toBe(true);
+  });
+
+  it("точка индикатора: off, warn или живая", () => {
+    const live: SttStatus = { ok: true, engine: "sherpa-onnx", provider: "cpu", model: "gigaam-v4", loaded: true };
+    expect(sttDot(settings(), live)).toBe("");
+    expect(sttDot(settings(), { ok: false, error: "connection refused" })).toBe("warn");
+    expect(sttDot(settings({ enabled: false }), live)).toBe("off", "выключен — не ругаемся");
+    expect(sttTitle(settings(), { ok: true, engine: "sherpa-onnx", provider: "cuda", model: "v4_rnnt", loaded: true }))
+      .toBe("STT: sherpa-onnx · cuda · v4_rnnt");
+    expect(sttTitle(settings({ enabled: false }), live)).toBe("STT выключен");
+  });
+
+  it("вложение с транскриптом повторно не расшифровывается", () => {
+    expect(alreadyTranscribed({ kind: "audio", name: "v.wav", text: "привет" })).toBe(true);
+    expect(alreadyTranscribed({ kind: "audio", name: "v.wav", text: "  " })).toBe(false);
+  });
+});

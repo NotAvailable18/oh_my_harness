@@ -99,3 +99,21 @@ describe("модель в строке сессии", () => {
     expect([...container.querySelectorAll(".row-mi")].map((x) => x.textContent)).toEqual(["В архив", "Удалить"]);
   });
 });
+
+describe("индикатор внизу: stt", () => {
+  it("четыре точки: core · ipc · fake · stt, состояние видно по классу и подписи", () => {
+    const { container } = render(<Sidebar {...props({ stt: "off", sttTitle: "STT выключен" })} />);
+    const spans = [...container.querySelectorAll(".dots span")];
+    expect(spans.map((x) => x.textContent)).toEqual(["core", "mock", "fake", "stt"]);
+    expect(spans[3].querySelector("i")?.className).toBe("off");
+    expect(spans[3].getAttribute("title")).toBe("STT выключен");
+
+    // включён, но сервер не отвечает — warn, и в подписи видно почему
+    const { container: c2 } = render(
+      <Sidebar {...props({ stt: "warn", sttTitle: "STT: connection refused" })} />
+    );
+    const s2 = [...c2.querySelectorAll(".dots span")][3];
+    expect(s2.querySelector("i")?.className).toBe("warn");
+    expect(s2.getAttribute("title")).toBe("STT: connection refused");
+  });
+});

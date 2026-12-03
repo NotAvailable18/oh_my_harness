@@ -90,6 +90,7 @@ mod tests {
             fake: true,
             vision: false,
             audio: false,
+            stt: crate::stt::SttSettings::default(),
             profile_id: "chat".into(),
             profile_prompt: prompt.map(str::to_string),
             allowed_tools: tools.iter().map(|t| t.to_string()).collect(),

@@ -21,9 +21,11 @@ type Tab = "session" | "metrics" | "tools";
 
 export default function Inspector(p: Props) {
   const [picked, setTab] = useState<Tab>("session");
-  // в новом диалоге метрик нет: вкладка появится, когда придут данные
+  // в новом диалоге метрик нет: вкладка появится, когда придут данные.
+  // Это касается только «Метрик»: «Инструменты» должны открываться и без статистики,
+  // иначе выбор вкладки молча возвращается к «Сессии».
   const hasMetrics = Boolean(p.stats) || p.running;
-  const tab = hasMetrics ? picked : "session";
+  const tab = picked === "metrics" && !hasMetrics ? "session" : picked;
   const s = p.stats;
   const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
   const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);

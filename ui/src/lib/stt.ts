@@ -1,0 +1,42 @@
+// STT: решение «что делать с записанным голосом» вынесено из компонентов,
+// чтобы его можно было проверить без React и без сервера.
+import type { Attachment, GuiSettings, ModelInfo, SttStatus } from "../types";
+
+export type SttMode = "off" | "tool" | "insert";
+
+export function sttMode(s: GuiSettings | null): SttMode {
+  const m = s?.stt?.mode;
+  return m === "tool" || m === "insert" ? m : "off";
+}
+
+/** модель слышит аудио — значит запись уходит как input_audio, без движка */
+export function modelHears(model: ModelInfo | null): boolean {
+  return Boolean(model?.audio);
+}
+
+/**
+ * Режим insert: расшифровать и подставить текст в композер. Работает только
+ * когда движок включён, режим insert и модель аудио не принимает — иначе
+ * запись уходит модели как есть.
+ */
+export function insertsTranscript(s: GuiSettings | null, model: ModelInfo | null): boolean {
+  return Boolean(s?.stt?.enabled) && sttMode(s) === "insert" && !modelHears(model);
+}
+
+/** класс точки индикатора: пусто — живой, warn — включён, но не отвечает, off — выключен */
+export function sttDot(s: GuiSettings | null, status: SttStatus | null): string {
+  if (!s?.stt?.enabled) return "off";
+  return status?.ok ? "" : "warn";
+}
+
+/** подпись под индикатором: движок и фактический исполнительный провайдер */
+export function sttTitle(s: GuiSettings | null, status: SttStatus | null): string {
+  if (!s?.stt?.enabled) return "STT выключен";
+  if (!status?.ok) return `STT: ${status?.error || "сервер не отвечает"}`;
+  return `STT: ${status.engine || "stt"} · ${status.provider || "?"} · ${status.model || "модель"}`;
+}
+
+/** транскрипт уже получен (например, в композере) — второй раз расшифровывать не нужно */
+export function alreadyTranscribed(a: Attachment): boolean {
+  return a.kind === "audio" && Boolean(a.text?.trim());
+}

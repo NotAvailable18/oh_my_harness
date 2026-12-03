@@ -67,6 +67,16 @@ on vision models the PNG is attached to the next round automatically, otherwise 
                 "monitor": {"type": "integer"},
                 "label": {"type": "string"}
             }}
+        }},
+        {"type": "function", "function": {
+            "name": "transcribe",
+            "description": "Распознать WAV-файл через STT-сервер (GigaAM-v4, e2e-головка с пунктуацией и заглавными). \
+Работает, только когда STT включён в настройках. path — wav внутри workspace или в temp. \
+text_mode — e2e (с пунктуацией) или raw (без неё); по умолчанию как в настройках.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "text_mode": {"type": "string", "enum": ["e2e", "raw"]}
+            }, "required": ["path"]}
         }}
     ])
 }
@@ -170,6 +180,23 @@ fn canonical_or_nearest(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
+/// Транскрипт читает файлы и из workspace, и из `temp/` папки данных проекта:
+/// WAV голосового вложения лежит там, а не в папке проекта.
+fn resolve_allowed(root: &Path, out_dir: &Path, rel: &str) -> Result<PathBuf> {
+    let p = PathBuf::from(rel);
+    if !p.is_absolute() {
+        return resolve(root, rel);
+    }
+    let lex = normalize(&p);
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| normalize(root));
+    let out_canon = std::fs::canonicalize(out_dir).unwrap_or_else(|_| normalize(out_dir));
+    let target = canonical_or_nearest(&lex);
+    if target.starts_with(&root_canon) || target.starts_with(&out_canon) {
+        return Ok(lex);
+    }
+    Err(anyhow!("path escapes the workspace: {}", rel))
+}
+
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
@@ -189,8 +216,15 @@ fn ok_out(text: String) -> ToolOutcome {
 
 /// Выполнить инструмент с флагом обрезки. `out_dir`/`out_prefix` — куда писать файлы
 /// (скриншоты) и какой префикс показывать в ответе: GUI даёт `temp/` папки данных
-/// проекта рядом с exe.
-pub async fn execute_in_out(root: &Path, out_dir: &Path, out_prefix: &str, name: &str, args: &Value) -> Result<ToolOutcome> {
+/// проекта рядом с exe. `stt` — настройки STT-сервера для инструмента `transcribe`.
+pub async fn execute_in_out(
+    root: &Path,
+    out_dir: &Path,
+    out_prefix: &str,
+    name: &str,
+    args: &Value,
+    stt: &crate::stt::SttSettings,
+) -> Result<ToolOutcome> {
     match name {
         "read_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;
@@ -445,14 +479,44 @@ pub async fn execute_in_out(root: &Path, out_dir: &Path, out_prefix: &str, name:
                 shot.subject
             )))
         }
+        "transcribe" => {
+            if !stt.enabled {
+                return Err(anyhow!("STT выключен: включи его в Settings → STT"));
+            }
+            let path = resolve_allowed(root, out_dir, arg_str(args, "path")?)?;
+            let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            let mode = args
+                .get("text_mode")
+                .and_then(Value::as_str)
+                .filter(|m| *m == "e2e" || *m == "raw")
+                .map(str::to_string)
+                .unwrap_or_else(|| stt.text_mode.clone());
+            let s = crate::stt::SttSettings {
+                text_mode: mode,
+                ..stt.clone()
+            };
+            let t = crate::stt::transcribe_bytes(&s, &bytes, "audio.wav").await?;
+            let audio_ms = crate::stt::wav_duration_ms(&bytes).unwrap_or(0);
+            let mode = if t.mode.is_empty() { s.text_mode.as_str() } else { t.mode.as_str() };
+            Ok(ok_out(format!(
+                "Транскрипт {}:\n{}\n(аудио {} мс, запрос {} мс, режим {}, сервер {})",
+                path.display(),
+                t.text,
+                audio_ms,
+                t.ms,
+                mode,
+                stt.root()
+            )))
+        }
         other => Err(anyhow!("unknown tool: {}", other)),
     }
 }
 
 /// Старая сигнатура сохранена: тесты и src-tauri зовут именно её.
-/// Флаг обрезки — в `execute_in_out`.
+/// Флаг обрезки — в `execute_in_out`. STT-настройки по умолчанию (выключены).
 pub async fn execute_in(root: &Path, out_dir: &Path, out_prefix: &str, name: &str, args: &Value) -> Result<String> {
-    Ok(execute_in_out(root, out_dir, out_prefix, name, args).await?.text)
+    let stt = crate::stt::SttSettings::default();
+    Ok(execute_in_out(root, out_dir, out_prefix, name, args, &stt).await?.text)
 }
 
 /// REPL/тесты: файлы пишутся в `<воркспейс>/shots` (исторически).

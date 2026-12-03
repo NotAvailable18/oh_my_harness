@@ -103,8 +103,25 @@ pub async fn run_turn(
     attachments: &[crate::attachments::Attachment],
     sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
+    // STT: если модель аудио не принимает и режим insert — расшифровываем заранее.
+    // Транскрипт ложится в текст вложения, media-файл при этом остаётся в сессии.
+    let mut atts: Vec<crate::attachments::Attachment> = attachments.to_vec();
+    for i in crate::stt::needs_transcription(&cfg.stt, cfg.audio, &atts) {
+        let b64 = atts[i].data.as_deref().unwrap_or("").to_string();
+        match crate::stt::transcribe_b64(&cfg.stt, &b64).await {
+            Ok(t) => {
+                atts[i].text = Some(t.text.clone());
+                let note = format!("STT {}: {} мс на {}", atts[i].name, t.ms, t.device);
+                sink(StreamEvent::Notice(&note));
+            }
+            Err(e) => {
+                let note = format!("STT не расшифровал {}: {e:#}", atts[i].name);
+                sink(StreamEvent::Notice(&note));
+            }
+        }
+    }
     let (content, skipped) =
-        crate::attachments::user_content(user_text, attachments, cfg.vision, cfg.audio);
+        crate::attachments::user_content(user_text, &atts, cfg.vision, cfg.audio);
     if !skipped.is_empty() {
         let note = format!(
             "вложения не отправлены (модель {} их не принимает): {}",
@@ -116,7 +133,7 @@ pub async fn run_turn(
     session.push(json!({ "role": "user", "content": content }))?;
     // медиа (картинки/аудио) сохраняем в папке данных проекта: предпросмотр,
     // воспроизведение, выгрузка. В запрос это не попадает — служебная строка типа `meta`.
-    let saved = crate::attachments::save_media(&cfg.media_dir, attachments);
+    let saved = crate::attachments::save_media(&cfg.media_dir, &atts);
     if !saved.is_empty() {
         session.push(json!({
             "type": "meta",
@@ -219,7 +236,7 @@ pub async fn run_turn(
                     truncated: false,
                 }
             } else {
-                match tools::execute_in_out(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args).await {
+                match tools::execute_in_out(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args, &cfg.stt).await {
                     Ok(v) => v,
                     Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
                 }

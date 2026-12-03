@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, TurnStats, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
@@ -69,6 +69,10 @@ export interface Backend {
   /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
   micStart(): Promise<void>;
   micStop(): Promise<MicRecording>;
+  /** STT-сервер: живой ли, чем работает и какой provider реально поднял onnxruntime */
+  sttStatus(): Promise<SttStatus | null>;
+  /** WAV base64 → транскрипт (режим insert в композере) */
+  sttTranscribe(wavB64: string): Promise<SttTranscript>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** управление нативным окном (в mock — no-op) */
   win: {
@@ -134,6 +138,8 @@ async function tauriBridge(): Promise<Backend> {
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
     micStart: () => invoke<void>("mic_start"),
     micStop: () => invoke<MicRecording>("mic_stop"),
+    sttStatus: () => invoke<SttStatus | null>("stt_status"),
+    sttTranscribe: (wavB64) => invoke<SttTranscript>("stt_transcribe", { wavB64 }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -317,6 +323,14 @@ export function mockBackend(): Backend {
     pretty: true,
     reasoning_mode: "on",
     fake: true,
+    stt: {
+      enabled: false,
+      base_url: "http://127.0.0.1:8888",
+      timeout_s: 60,
+      mode: "insert",
+      language: "ru",
+      text_mode: "e2e",
+    },
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
   };
@@ -783,6 +797,22 @@ export function mockBackend(): Backend {
       const ms = micT0 ? Date.now() - micT0 : 1200;
       micT0 = 0;
       return { wav_b64: silentWav(Math.max(0.5, ms / 1000), 8000), ms, sample_rate: 8000 };
+    },
+    sttStatus: async () => {
+      await sleep(60);
+      if (!settings.stt.enabled) return null;
+      return { ok: true, engine: "mock-stt", provider: "cpu", model: "mock-model", loaded: true };
+    },
+    sttTranscribe: async (_wavB64) => {
+      await sleep(120);
+      if (!settings.stt.enabled) throw new Error("STT выключен: включи его в Settings → STT");
+      return {
+        text: "мок-транскрипт: запись получена",
+        ms: 42,
+        device: "cpu",
+        engine: "mock-stt",
+        segments: [{ start: 0, end: 1.2, text: "мок-транскрипт" }],
+      };
     },
     onEvent: (cb) => {
       listeners.add(cb);
