@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -130,6 +130,7 @@ export default function App() {
   const [buildingDocs, setBuildingDocs] = useState(false);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
+  const [files, setFiles] = useState<FileEntry[] | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -230,6 +231,23 @@ export default function App() {
   useEffect(() => {
     applyUiPrefs(settings?.ui);
   }, [settings]);
+
+  // файлы проекта для обзора в правой панели: перечисляем при выборе проекта
+  useEffect(() => {
+    if (!backend || !wsId) {
+      setFiles(null);
+      return;
+    }
+    let cancelled = false;
+    backend
+      .projectFiles(wsId)
+      .then((f) => !cancelled && setFiles(f))
+      .catch(() => !cancelled && setFiles(null));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend, wsId]);
 
   useEffect(() => {
     if (!backend) return;
@@ -580,12 +598,14 @@ export default function App() {
     }
   }
 
-  /** локальная остановка: разблокирует композер, ядро может ещё дописывать ход */
+  /** остановка хода: поднимаем флаг в ядре, оно прекращает чтение потока
+      на ближайшем фрагменте; композер разблокируется сразу */
   function stop() {
     if (!running) return;
+    void backend?.stopTurn();
     setRunning(false);
     runSidRef.current = null;
-    setError("ход остановлен локально — ядро может ещё дописывать ответ в сессию");
+    setError("ход остановлен: ядро прекращает чтение потока (то, что уже пришло, остаётся в сессии)");
   }
 
   /** ручное сжатие контекста: `/compact` в поле ввода */
@@ -1004,6 +1024,9 @@ export default function App() {
         session={sessions.find((s) => s.id === sessionId) ?? null}
         profiles={profiles}
         open={panelOpen}
+        files={files}
+        readFileText={backend && wsId ? (rel: string) => backend.readTextFile(wsId, rel) : null}
+        readFileImage={backend && wsId ? (rel: string) => backend.readImage(wsId, rel) : null}
       />
       {showSettings && settings && backend && (
         <Settings

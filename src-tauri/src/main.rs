@@ -23,6 +23,9 @@ struct AppState {
     conf: PathBuf,
     /// активная нативная запись микрофона (cpal)
     mic: std::sync::Mutex<Option<harness::mic::MicRecorder>>,
+    /// отмена хода: «стоп» в GUI поднимает этот флаг, цикл смотрит на него
+    /// на каждом фрагменте потока, а не только между раундами
+    stop: harness::cancel::StopRef,
 }
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
@@ -110,6 +113,40 @@ fn mic_stop(state: State<AppState>) -> Result<harness::mic::Recording, String> {
 #[tauri::command]
 fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
     main_window(&app)?.hide().map_err(err)
+}
+
+/// Файлы проекта для правой панели: список с типами (text/image/other).
+#[tauri::command]
+fn project_files(state: State<AppState>, workspace_id: String, limit: Option<usize>) -> Result<Vec<harness::files::FileEntry>, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    Ok(harness::files::list(&ws.path, limit.unwrap_or(harness::files::MAX_FILES)))
+}
+
+/// Текстовый файл проекта для просмотра (с подсветкой в панели).
+#[tauri::command]
+fn read_text(
+    state: State<AppState>,
+    workspace_id: String,
+    rel: String,
+    max_chars: Option<usize>,
+) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let kind = harness::files::kind_of(&rel);
+    let (text, truncated) = harness::files::read_text(
+        &ws.path,
+        &rel,
+        max_chars.unwrap_or(harness::files::MAX_CHARS),
+    )
+    .map_err(err)?;
+    Ok(json!({ "rel": rel, "text": text, "truncated": truncated, "kind": kind }))
+}
+
+/// «Стоп» в GUI: поднимаем флаг — цикл и чтение SSE смотрят на него на каждом
+/// фрагменте, поэтому ход прекращается сразу, а не когда дочитается ответ.
+#[tauri::command]
+fn stop_turn(state: State<AppState>) -> bool {
+    state.stop.stop();
+    true
 }
 
 #[tauri::command]
@@ -353,7 +390,7 @@ fn session_ctx(
     let session = Session::load(session_path.clone()).map_err(err)?;
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     Ok((cfg, session))
@@ -408,7 +445,7 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     let session = Session::load(session_path.clone()).map_err(err)?;
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     let system = harness::prompt::build_system_prompt(&cfg);
@@ -474,6 +511,8 @@ async fn run_text(
     model_id: Option<String>,
     max_rounds: Option<usize>,
 ) -> Result<(), String> {
+    // новый ход: прошлый «стоп» не должен переноситься на этот
+    state.stop.reset();
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
@@ -489,7 +528,7 @@ async fn run_text(
         settings.selected_model = Some(m);
     }
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles);
+    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -628,6 +667,7 @@ fn main() {
             data,
             conf,
             mic: std::sync::Mutex::new(None),
+            stop: harness::cancel::stop_ref(),
         })
         // закрытие окна = спрятать в трей, приложение остаётся живым
         .on_window_event(|window, event| {
@@ -694,6 +734,8 @@ fn main() {
             restore_session,
             load_session,
             read_image,
+            project_files,
+            read_text,
             create_session,
             get_settings,
             save_settings,
@@ -717,6 +759,7 @@ fn main() {
             mic_stop,
             stt_status,
             stt_transcribe,
+            stop_turn,
             pick_folder
         ])
         .run(tauri::generate_context!())

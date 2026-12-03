@@ -396,19 +396,39 @@ async fn http_stream(
 
     let mut parser = SseParser::default();
     let mut stream = resp.bytes_stream();
+    let mut cancelled = false;
     while let Some(chunk) = stream.next().await {
+        // «стоп» из GUI: читаем ровно до ближайшего фрагмента, соединение закрывается,
+        // собранный ответ остаётся (он уже в history и на диске)
+        if cfg.stop.stopped() {
+            cancelled = true;
+            break;
+        }
         let chunk = chunk?;
         for delta in parser.feed(&chunk) {
+            if cfg.stop.stopped() {
+                cancelled = true;
+                break;
+            }
             on_delta(&delta);
         }
+        if cancelled {
+            break;
+        }
     }
-    for delta in parser.flush() {
-        on_delta(&delta);
+    if !cancelled {
+        for delta in parser.flush() {
+            on_delta(&delta);
+        }
     }
     if let Some(msg) = parser.error.clone() {
         return Err(anyhow!("сервер: {msg}"));
     }
-    let result = parser.into_result();
+    let mut result = parser.into_result();
+    if cancelled {
+        result.finish = "cancelled".to_string();
+        return Ok(result);
+    }
     if result.text.is_empty() && result.reasoning.is_empty() && result.tool_calls.is_empty() {
         return Err(anyhow!(
             "сервер вернул пустой ответ ({}/chat/completions, модель {})",

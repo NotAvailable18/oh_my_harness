@@ -191,6 +191,10 @@ pub async fn run_turn(
     }
 
     for round in 1..=cap {
+        if cfg.stop.stopped() {
+            sink(StreamEvent::Notice("ход остановлен по запросу (до раунда)"));
+            break;
+        }
         sink(StreamEvent::RoundStart {
             round,
             max_rounds: cap,
@@ -214,12 +218,22 @@ pub async fn run_turn(
         // strips it from every request body.
         session.push(assistant_message(&res))?;
 
+        if res.finish == "cancelled" {
+            sink(StreamEvent::Notice("ход остановлен по запросу"));
+            finish_turn(session, &mut stats, turn_started, sink)?;
+            return Ok(());
+        }
+
         if res.tool_calls.is_empty() {
             finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
 
         for call in &res.tool_calls {
+            if cfg.stop.stopped() {
+                sink(StreamEvent::Notice("ход остановлен по запросу: инструменты не выполняются"));
+                break;
+            }
             sink(StreamEvent::ToolStart {
                 name: &call.name,
                 arguments: &call.arguments,

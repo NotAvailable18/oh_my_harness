@@ -51,6 +51,9 @@ pub struct Config {
     pub audio: bool,
     /// Локальный STT-сервер (GigaAM-v4): что делать с аудио, когда модель его не принимает.
     pub stt: crate::stt::SttSettings,
+    /// отмена хода: GUI жмёт «стоп» → оболочка поднимает этот флаг, и цикл
+    /// прекращает чтение потока на ближайшем фрагменте, а не между раундами
+    pub stop: crate::cancel::StopRef,
     /// Активный профиль (свой промпт + набор инструментов).
     pub profile_id: String,
     /// Системный промпт профиля; `None` — базовый из `prompt.rs`.
@@ -224,6 +227,7 @@ impl Config {
             vision: file_cfg.vision.unwrap_or(false),
             audio: file_cfg.audio.unwrap_or(false),
             stt: file_cfg.stt.clone().unwrap_or_default(),
+            stop: crate::cancel::stop_ref(),
             profile_id: file_cfg.profile.clone().unwrap_or_else(|| "codex".into()),
             profile_prompt: None,
             allowed_tools: Vec::new(),

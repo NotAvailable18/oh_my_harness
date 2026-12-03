@@ -3069,6 +3069,83 @@ input[type="color"] {
   50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
 }
 
+/* STT расшифровывает: кнопка заблокирована, показываем песочные часы */
+.icon.mic.busy {
+  color: #fff;
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(139, 92, 246, 0.65);
+  cursor: progress;
+  animation: mic-pulse 1.4s ease-in-out infinite;
+}
+
+.icon.mic.busy:disabled {
+  opacity: 1;
+}
+
+/* обзор файлов в правой панели */
+.filelist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.frow {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: 0.82rem var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+.frow:hover {
+  border-color: rgba(139, 92, 246, 0.35);
+  color: var(--text);
+}
+
+.frow.on {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: rgba(139, 92, 246, 0.12);
+  color: var(--text);
+}
+
+.frow b {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frow em {
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.fileview h3 {
+  margin-top: 0.6rem;
+}
+
+/* подсветка: комментарий, строка, ключевое слово, число, имя типа */
+.hl.c { color: #7f8b9c; font-style: italic; }
+.hl.s { color: #c9a06a; }
+.hl.k { color: #a78bfa; font-weight: 600; }
+.hl.n { color: #7dd3fc; }
+.hl.t { color: #86efac; }
+
+.fileview .thumb {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
 /* строка записанного голоса: удалить или отправить */
 .voice-row {
   display: flex;

@@ -19,5 +19,7 @@ pub mod render;
 pub mod screenshots;
 pub mod session;
 pub mod stt;
+pub mod cancel;
+pub mod files;
 pub mod tools;
 pub mod workspaces;

@@ -56,11 +56,12 @@ describe("Inspector", () => {
     expect(Array.from(container.querySelectorAll(".pill")).map((x) => x.textContent)).toEqual([
       "Сессия",
       "Инструменты",
+      "Файлы",
     ]);
 
     const withStats = render(<Inspector {...base} stats={stats} />);
     const pills = Array.from(withStats.container.querySelectorAll(".pill"));
-    expect(pills.map((x) => x.textContent)).toEqual(["Сессия", "Метрики", "Инструменты"]);
+    expect(pills.map((x) => x.textContent)).toEqual(["Сессия", "Метрики", "Инструменты", "Файлы"]);
     fireEvent.click(pills[1]!);
     expect(withStats.container.querySelector(".body")?.textContent).toContain("средняя скорость ответа");
   });

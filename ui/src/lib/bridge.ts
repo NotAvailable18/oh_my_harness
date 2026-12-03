@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileText, GuiSettings, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
@@ -41,6 +41,10 @@ export interface Backend {
   loadSession(workspaceId: string, sessionId: string): Promise<TimelineBlock[]>;
   /** превью PNG из папки проекта (`shots/…`) как data: URL; null, если файла нет или он крупный */
   readImage(workspaceId: string, rel: string): Promise<string | null>;
+  /** файлы проекта для обзора в правой панели */
+  projectFiles(workspaceId: string, limit?: number): Promise<FileEntry[]>;
+  /** текстовый файл проекта для просмотра с подсветкой */
+  readTextFile(workspaceId: string, rel: string): Promise<FileText | null>;
   createSession(workspaceId: string, title?: string, profile?: string, providerId?: string | null, modelId?: string | null): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -73,6 +77,8 @@ export interface Backend {
   sttStatus(): Promise<SttStatus | null>;
   /** WAV base64 → транскрипт (режим insert в композере) */
   sttTranscribe(wavB64: string): Promise<SttTranscript>;
+  /** «стоп» хода: ядро прекращает чтение потока на ближайшем фрагменте */
+  stopTurn(): Promise<boolean>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** управление нативным окном (в mock — no-op) */
   win: {
@@ -112,6 +118,8 @@ async function tauriBridge(): Promise<Backend> {
     loadSession: (workspaceId, sessionId) =>
       invoke<TimelineBlock[]>("load_session", { workspaceId, sessionId }),
     readImage: (workspaceId, rel) => invoke<string | null>("read_image", { workspaceId, rel }),
+    projectFiles: (workspaceId, limit) => invoke<FileEntry[]>("project_files", { workspaceId, limit: limit ?? null }),
+    readTextFile: (workspaceId, rel) => invoke<FileText | null>("read_text", { workspaceId, rel, max_chars: null }),
     createSession: (workspaceId, title, profile, providerId, modelId) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile, provider: providerId ?? null, model: modelId ?? null }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -140,6 +148,7 @@ async function tauriBridge(): Promise<Backend> {
     micStop: () => invoke<MicRecording>("mic_stop"),
     sttStatus: () => invoke<SttStatus | null>("stt_status"),
     sttTranscribe: (wavB64) => invoke<SttTranscript>("stt_transcribe", { wavB64 }),
+    stopTurn: () => invoke<boolean>("stop_turn"),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -789,6 +798,22 @@ export function mockBackend(): Backend {
       // в mock файловой системы нет: крохотный PNG для проверки предпросмотра
       return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==";
     },
+    projectFiles: async (_workspaceId, limit) => {
+      await sleep(40);
+      const files: FileEntry[] = [
+        { rel: "src/agent.rs", size: 21000, kind: "text" },
+        { rel: "src/stt.rs", size: 11000, kind: "text" },
+        { rel: "ui/src/styles.css", size: 62000, kind: "text" },
+        { rel: "shots/demo.png", size: 40000, kind: "image" },
+        { rel: "run.bat", size: 120, kind: "other" },
+      ];
+      return files.slice(0, limit ?? files.length);
+    },
+    readTextFile: async (_workspaceId, rel) => {
+      await sleep(40);
+      if (!/^(src|ui|tests|Project_Docs)\//.test(rel) && !rel.endsWith(".md")) return null;
+      return { rel, text: `fn main() {\n    // mock-файл ${rel}\n    let x = "text";\n}`, truncated: false, kind: "text" };
+    },
     micStart: async () => {
       micT0 = Date.now();
       await sleep(80);
@@ -814,6 +839,7 @@ export function mockBackend(): Backend {
         segments: [{ start: 0, end: 1.2, text: "мок-транскрипт" }],
       };
     },
+    stopTurn: async () => true,
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

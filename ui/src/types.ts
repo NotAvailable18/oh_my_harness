@@ -122,7 +122,22 @@ export interface UiPrefs {
   bg: string;
 }
 
-/** настройки STT-сервера (voice_input / GigaAM-v4): он же индикатор в сайдбаре */
+/** файл проекта для обзора в правой панели */
+export interface FileEntry {
+  rel: string;
+  size: number;
+  /** text | image | other */
+  kind: string;
+}
+
+/** прочитанный текстовый файл (тронулся по количеству символов) */
+export interface FileText {
+  rel: string;
+  text: string;
+  truncated: boolean;
+  kind: string;
+}
+
 export interface SttSettings {
   enabled: boolean;
   base_url: string;

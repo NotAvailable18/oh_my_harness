@@ -78,6 +78,7 @@ export default function Chat(p: Props) {
   );
   const [recMs, setRecMs] = useState<number | null>(null);
   const [asking, setAsking] = useState(false);
+  const [sttBusy, setSttBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -243,14 +244,24 @@ export default function Chat(p: Props) {
       // оттуда его можно править перед отправкой. Модель, которая слышит аудио,
       // получает запись как есть (insert её не касается).
       if (p.stt && insertsTranscript(p.settings, model)) {
+        setSttBusy(true);
+        const timeoutMs = ((p.settings?.stt?.timeout_s ?? 60) + 5) * 1000;
         try {
-          const t = await p.stt(rec.wav_b64);
+          const t = await Promise.race([
+            p.stt(rec.wav_b64),
+            new Promise<never>((_, rej) =>
+              setTimeout(() => rej(new Error(`таймаут ${Math.round(timeoutMs / 1000)} с`)), timeoutMs)
+            ),
+          ]);
           setDraft((d) => (d.trim() ? `${d.trim()}\n${t.text}` : t.text));
           setNote(`STT (${t.device || "stt"}, ${t.ms} мс): ${t.text}`);
         } catch (e) {
-          // движок не ответил: запись остаётся вложениями, агент расшифрует инструментом
+          // движок не ответил или таймаут: запись остаётся вложениями, агент расшифрует инструментом
           setVoice({ att, ms: rec.ms });
           setNote(`STT не ответил: ${(e as Error).message} — запись осталась вложением`);
+        } finally {
+          // разблокируем всегда: ответ, ошибка или таймаут
+          setSttBusy(false);
         }
         return;
       }
@@ -556,14 +567,23 @@ export default function Chat(p: Props) {
             </div>
             <ModelPicker settings={p.settings} onPick={p.onPickModel} />
             <button
-              className={`icon mic ${recMs !== null ? "rec" : ""}`}
-              title={recMs !== null ? "остановить запись" : asking ? "запрашиваю доступ к микрофону…" : "записать голос"}
+              className={`icon mic ${recMs !== null ? "rec" : ""} ${sttBusy ? "busy" : ""}`}
+              title={
+                sttBusy
+                  ? "STT расшифровывает запись — кнопка заблокирована до ответа или таймаута"
+                  : recMs !== null
+                    ? "остановить запись"
+                    : asking
+                      ? "запрашиваю доступ к микрофону…"
+                      : "записать голос"
+              }
+              disabled={sttBusy}
               onClick={() => (recMs !== null ? stopRec() : startRec())}
             >
-              {recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
+              {sttBusy ? "⏳" : recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
             </button>
             {p.running ? (
-              <button className="send stop" onClick={p.onAbort} title="остановить ход (локально)">
+              <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
                 ⏹
               </button>
             ) : (

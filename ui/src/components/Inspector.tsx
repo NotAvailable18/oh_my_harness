@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { Block, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
+import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
+import { highlight, tooBig } from "../lib/highlight";
 
 interface Props {
   stats: TurnStats | null;
@@ -15,12 +16,22 @@ interface Props {
   profiles: Profile[];
   /** панель свёрнута → ширина уезжает в 0 с анимацией */
   open: boolean;
+  /** файлы проекта для обзора */
+  files?: FileEntry[] | null;
+  /** чтение текстового файла проекта (для подсветки) */
+  readFileText?: ((rel: string) => Promise<FileText | null>) | null;
+  /** картинка проекта как data: URL */
+  readFileImage?: ((rel: string) => Promise<string | null>) | null;
 }
 
-type Tab = "session" | "metrics" | "tools";
+type Tab = "session" | "metrics" | "tools" | "files";
 
 export default function Inspector(p: Props) {
   const [picked, setTab] = useState<Tab>("session");
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [fileText, setFileText] = useState<string | null>(null);
+  const [fileImage, setFileImage] = useState<string | null>(null);
+  const [fileTruncated, setFileTruncated] = useState(false);
   // в новом диалоге метрик нет: вкладка появится, когда придут данные.
   // Это касается только «Метрик»: «Инструменты» должны открываться и без статистики,
   // иначе выбор вкладки молча возвращается к «Сессии».
@@ -29,6 +40,25 @@ export default function Inspector(p: Props) {
   const s = p.stats;
   const total = s ? Math.max(s.reasoning_ms + s.answer_ms + s.tools_ms, 1) : 1;
   const provider = p.settings?.providers.find((x) => x.id === p.settings?.active_provider);
+
+  async function showFile(f: FileEntry) {
+    setOpenFile(f.rel);
+    setFileText(null);
+    setFileImage(null);
+    setFileTruncated(false);
+    if (f.kind === "image") {
+      const url = await p.readFileImage?.(f.rel).catch(() => null);
+      setFileImage(url ?? null);
+      return;
+    }
+    const t = await p.readFileText?.(f.rel).catch(() => null);
+    if (!t) {
+      setFileText("файл не читается (нет чтения или он не текстовый)");
+      return;
+    }
+    setFileText(t.text);
+    setFileTruncated(t.truncated);
+  }
 
   return (
     <aside className={p.open ? "insp" : "insp closed"} aria-hidden={!p.open}>
@@ -43,6 +73,9 @@ export default function Inspector(p: Props) {
         )}
         <button className={`pill ${tab === "tools" ? "on" : ""}`} onClick={() => setTab("tools")}>
           Инструменты
+        </button>
+        <button className={`pill ${tab === "files" ? "on" : ""}`} onClick={() => setTab("files")}>
+          Файлы
         </button>
       </div>
 
@@ -222,6 +255,55 @@ export default function Inspector(p: Props) {
                   );
                 })}
             </dl>
+          </div>
+        )}
+        {tab === "files" && (
+          <div className="sec">
+            <h3>Обзор файлов</h3>
+            <div className="mini">
+              <div>
+                <span className="k">файлов</span>
+                <b>{p.files?.length ?? 0}</b>
+              </div>
+              <div>
+                <span className="k">текстовых</span>
+                <b>{(p.files ?? []).filter((f) => f.kind === "text").length}</b>
+              </div>
+              <div>
+                <span className="k">картинок</span>
+                <b>{(p.files ?? []).filter((f) => f.kind === "image").length}</b>
+              </div>
+            </div>
+            <div className="filelist">
+              {(p.files ?? []).length === 0 && <div className="empty">файлов нет — выбери проект</div>}
+              {(p.files ?? []).map((f) => (
+                <button
+                  key={f.rel}
+                  className={`frow ${openFile === f.rel ? "on" : ""}`}
+                  onClick={() => void showFile(f)}
+                  title={`${f.rel} · ${fmtBytes(f.size)} · ${f.kind}`}
+                >
+                  <span>{f.kind === "image" ? "🖼" : f.kind === "text" ? "📄" : "·"}</span>
+                  <b>{f.rel}</b>
+                  <em>{fmtBytes(f.size)}</em>
+                </button>
+              ))}
+            </div>
+            {openFile && (
+              <div className="fileview">
+                <h3>
+                  {openFile}
+                  {fileTruncated ? " · показано начало" : ""}
+                </h3>
+                {fileImage && <img className="thumb" src={fileImage} alt={openFile} />}
+                {fileText !== null && !tooBig(fileText) && (
+                  <pre className="code" dangerouslySetInnerHTML={{ __html: highlight(fileText) }} />
+                )}
+                {fileText !== null && tooBig(fileText) && (
+                  <pre className="code">{fileText.slice(0, 4000)}</pre>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

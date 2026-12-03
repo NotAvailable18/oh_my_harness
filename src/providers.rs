@@ -454,6 +454,7 @@ impl GuiSettings {
         workspace: PathBuf,
         session: PathBuf,
         profiles: &[crate::profiles::Profile],
+        stop: crate::cancel::StopRef,
     ) -> Config {
         let p = self.provider();
         let model = self.active_model();
@@ -491,6 +492,7 @@ impl GuiSettings {
             vision: model.and_then(|m| m.images).unwrap_or(false),
             audio: model.and_then(|m| m.audio).unwrap_or(false),
             stt: self.stt.clone(),
+            stop: stop,
             profile_id: profile.map(|x| x.id.clone()).unwrap_or_else(|| self.profile_id.clone()),
             profile_prompt: profile.and_then(|x| x.prompt.clone()),
             allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),
@@ -666,7 +668,7 @@ mod tests {
         save_settings(&root, &s).unwrap();
         let loaded = load_settings(&root);
         assert!(loaded.fake);
-        let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"), &crate::profiles::default_profiles());
+        let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"), &crate::profiles::default_profiles(), crate::cancel::stop_ref());
         assert_eq!(cfg.model, "scripted-1");
         assert!(cfg.fake);
         std::fs::remove_dir_all(&root).ok();
