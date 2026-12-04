@@ -4,10 +4,12 @@ import type { AppCfg, SecretaryMessage } from "../types";
 
 /**
  * Агент-секретарь: единый чат без сессий. STT-ввод (микр. + VAD-авто-стоп),
- * TTS-озвучка ответов (event `tts_audio`), mute, «Очистить чат» с подтверждением.
- * Инструменты секретаря — только Todo и Заметки (на стороне ядра).
+ * автоматическая озвучка ответов (event `tts_audio`, mute-переключатель в шапке),
+ * «Очистить чат» с подтверждением. Инструменты секретаря — только Todo и Заметки
+ * (на стороне ядра). Модель секретаря и подключение TTS настраиваются в
+ * Настройках («Секретарь», «TTS»), здесь только чат.
  */
-export default function SecretaryPanel({ backend }: { backend: Backend }) {
+export default function SecretaryPanel({ backend, onOpenSettings }: { backend: Backend; onOpenSettings?: () => void }) {
   const [msgs, setMsgs] = useState<SecretaryMessage[]>([]);
   const [stream, setStream] = useState("");
   const [running, setRunning] = useState(false);
@@ -17,6 +19,8 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
   const [err, setErr] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const recordingRef = useRef(false);
+  const runT0 = useRef(0);
   const scrollBottom = () => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -71,6 +75,7 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
     setText("");
     setErr(null);
     setRunning(true);
+    runT0.current = Date.now();
     setStream("");
     setMsgs((m) => [...m, { id: Date.now(), role: "user", content: t, created_at: new Date().toISOString() }]);
     scrollBottom();
@@ -95,7 +100,6 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
       setErr(String(e));
     }
   }
-  const recordingRef = useRef(false);
 
   async function stopMic() {
     recordingRef.current = false;
@@ -119,26 +123,35 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
     }
   }
 
+  const ttsOn = !!cfg && cfg.tts_enabled && !cfg.tts_muted;
+
   return (
     <section className="main sec-panel">
       <header className="head">
         <h1>Агент-секретарь</h1>
         <div className="right">
           <button
-            className={`pill ${cfg?.tts_muted ? "" : "on"}`}
-            title={cfg?.tts_muted ? "TTS выключен" : "TTS включён (озвучивает ответы)"}
+            className={`pill ${ttsOn ? "on" : ""}`}
+            title={ttsOn ? "озвучка ответов включена — выключить" : "включить озвучку ответов"}
             onClick={async () => {
               const next = !(cfg?.tts_muted ?? false);
               await backend.ttsSetMuted(next);
               setCfg((c) => (c ? { ...c, tts_muted: next } : c));
             }}
           >
-            {cfg?.tts_muted ? "🔇 TTS" : "🔊 TTS"}
+            {ttsOn ? "🔊 озвучка" : "🔇 озвучка"}
           </button>
+          {onOpenSettings && (
+            <button className="pill" title="Модель секретаря и TTS — в Настройках" onClick={onOpenSettings}>
+              ⚙ модель секретаря
+            </button>
+          )}
           <button className="pill" onClick={() => setConfirmClear(true)}>Очистить чат</button>
         </div>
       </header>
+
       {err && <div className="warn-note">⚠ {err}</div>}
+
       <div className="sec-log" ref={scroller}>
         {msgs.length === 0 && !stream && (
           <div className="notes-empty">Единый чат без сессий: попроси завести задачу, заметку или запустить что-нибудь.</div>
@@ -156,13 +169,18 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
           </div>
         )}
       </div>
+
       <footer className="composer">
         <div className="pill-box">
+          {running && (
+            <div className="runbar" title="ход секретаря">
+              <span className="spin">⏳</span>
+              <span>секретарь думает…</span>
+            </div>
+          )}
           <textarea
-            className="sec-input"
             value={text}
-            placeholder="секретарю: «создай задачу … и запусти в проекте …» (Enter — отправить)"
-            rows={1}
+            placeholder="Секретарю: «создай задачу … и запусти в проекте …» — Enter"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -171,16 +189,18 @@ export default function SecretaryPanel({ backend }: { backend: Backend }) {
               }
             }}
           />
-          <button
-            className={`pill mic ${recording ? "on rec" : ""}`}
-            title={recording ? "остановить запись" : "говорить (VAD-остановка по тишине)"}
-            onClick={() => void toggleMic()}
-          >
-            {recording ? "⏹" : "🎙"}
-          </button>
-          <button className="pill on" disabled={running || !text.trim()} onClick={() => void send()}>
-            {running ? "…" : "➤"}
-          </button>
+          <div className="row2">
+            <button
+              className={`icon mic ${recording ? "rec" : ""}`}
+              title={recording ? "остановить запись (текст вставится в поле)" : "говорить (VAD-остановка по тишине)"}
+              onClick={() => void toggleMic()}
+            >
+              {recording ? "⏹" : "🎙"}
+            </button>
+            <button className="send" disabled={running || !text.trim()} onClick={() => void send()}>
+              ↑
+            </button>
+          </div>
         </div>
       </footer>
 

@@ -86,6 +86,8 @@ export interface AppCfg {
   tts_base_url: string;
   tts_model: string | null;
   tts_voice: string | null;
+  /** модель секретаря (id из любого провайдера); null — модель по умолчанию */
+  secretary_model: string | null;
 }
 
 export type PlanStepStatus = "pending" | "doing" | "done" | "skipped";

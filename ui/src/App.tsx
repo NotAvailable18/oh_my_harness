@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -134,6 +134,8 @@ export default function App() {
   const [projLoading, setProjLoading] = useState(false);
   const [buildingDocs, setBuildingDocs] = useState(false);
   const [settings, setSettings] = useState<GuiSettings | null>(null);
+  /** data/config.json: секретарь (модель) + TTS-подключение */
+  const [appCfg, setAppCfg] = useState<AppCfg | null>(null);
   const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
   const [files, setFiles] = useState<FileEntry[] | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -229,6 +231,7 @@ export default function App() {
       setProfileId((cur) => cur ?? st.profile_id);
       setProfiles(await b.listProfiles());
       setArchives(await b.listArchives().catch(() => []));
+      setAppCfg(await b.appCfgGet().catch(() => null));
       // задача 41226: глобальный Todo + события плана/очереди
       setTasks(await b.todoList().catch(() => []));
       b.onNamed("plan_updated", (e: any) => {
@@ -1055,7 +1058,7 @@ export default function App() {
       ) : globalView === "notes" && backend ? (
         <NotesPanel backend={backend} />
       ) : globalView === "secretary" && backend ? (
-        <SecretaryPanel backend={backend} />
+        <SecretaryPanel backend={backend} onOpenSettings={() => setShowSettings(true)} />
       ) : wsId && !sessionId && !draft ? (
         <ProjectPanel
           workspace={workspaces.find((w) => w.id === wsId) ?? null}
@@ -1185,6 +1188,8 @@ export default function App() {
           backend={backend}
           onClose={() => setShowSettings(false)}
           onSaved={(s) => setSettings(s)}
+          appCfg={appCfg}
+          onAppCfgSaved={setAppCfg}
         />
       )}
       {showProject && backend && (

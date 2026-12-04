@@ -343,6 +343,7 @@ let mockSecretarySeq = 1;
 let mockCfg: AppCfg = {
   max_concurrent_tasks: 1, tts_enabled: true, tts_muted: false, stt_auto_stop_ms: 700,
   tts_base_url: "http://127.0.0.1:8080", tts_model: null, tts_voice: null,
+  secretary_model: null,
 };
 const mockPlans = new Map<string, PlanStep[]>();
 const namedBus = new Map<string, Set<(p: any) => void>>();

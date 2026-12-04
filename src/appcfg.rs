@@ -27,6 +27,10 @@ pub struct AppCfg {
     pub tts_model: Option<String>,
     #[serde(default)]
     pub tts_voice: Option<String>,
+    /// Модель секретаря (id модели из любого провайдера GUI). None — модель,
+    /// выбранная в основных настройках (active_provider/selected_model).
+    #[serde(default)]
+    pub secretary_model: Option<String>,
 }
 
 fn default_max() -> usize {
@@ -52,6 +56,7 @@ impl Default for AppCfg {
             tts_base_url: default_tts_base(),
             tts_model: None,
             tts_voice: None,
+            secretary_model: None,
         }
     }
 }

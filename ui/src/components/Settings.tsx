@@ -1,19 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { GuiSettings, SttStatus } from "../types";
+import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
+import { orderedProviders } from "./ModelPicker";
 
 interface Props {
   settings: GuiSettings;
   backend: Backend;
   onClose: () => void;
   onSaved: (s: GuiSettings) => void;
+  /** data/config.json: модель секретаря + TTS-подключение */
+  appCfg: AppCfg | null;
+  onAppCfgSaved: (cfg: AppCfg) => void;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "stt" | "ui" | "mcp";
+type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", ui: "Интерфейс", mcp: "MCP-серверы" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 export default function Settings(p: Props) {
@@ -53,6 +57,11 @@ export default function Settings(p: Props) {
     setBusy(true);
     try {
       await persist();
+      if (cfgDraft) {
+        const saved = await p.backend.appCfgSet(structuredClone(cfgDraft));
+        setCfgDraft(saved);
+        p.onAppCfgSaved(saved);
+      }
       setMessage("сохранено");
       setTimeout(p.onClose, 350);
     } catch (e) {
@@ -78,6 +87,43 @@ export default function Settings(p: Props) {
     }
   }
 
+  /** черновик data/config.json (секретарь + TTS): правки до «Сохранить» */
+  const [cfgDraft, setCfgDraft] = useState<AppCfg | null>(p.appCfg);
+  useEffect(() => setCfgDraft(p.appCfg), [p.appCfg]);
+
+  function patchCfg(mut: (c: AppCfg) => void) {
+    if (!cfgDraft) return;
+    const next = structuredClone(cfgDraft);
+    mut(next);
+    setCfgDraft(next);
+  }
+
+  /** проверка TTS: сохраняем черновик и просим ядро озвучить фразу */
+  async function checkTts() {
+    if (!cfgDraft) return;
+    setBusy(true);
+    try {
+      const saved = await p.backend.appCfgSet(structuredClone(cfgDraft));
+      setCfgDraft(saved);
+      p.onAppCfgSaved(saved);
+      const r = await p.backend.ttsSpeak("Проверка связи TTS.");
+      setMessage(r == null ? "не прозвучало: сервер не ответил (или озвучка выключена)" : "ок: аудио сгенерировано");
+    } catch (e) {
+      setMessage(`TTS: ${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** строки моделей всех провайдеров для выбора модели секретаря */
+  const modelRows = useMemo(() => {
+    const out: { providerId: string; providerName: string; model: ModelInfo }[] = [];
+    for (const provider of orderedProviders(draft)) {
+      for (const model of provider.models) out.push({ providerId: provider.id, providerName: provider.name, model });
+    }
+    return out;
+  }, [draft]);
+
   return (
     <div className="backdrop" onClick={p.onClose}>
       <div className="modal settings" onClick={(e) => e.stopPropagation()}>
@@ -93,6 +139,12 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "stt" ? "on" : ""} onClick={() => setTab("stt")}>
             ◉ STT
+          </button>
+          <button className={tab === "secretary" ? "on" : ""} onClick={() => setTab("secretary")}>
+            ✉ Секретарь
+          </button>
+          <button className={tab === "tts" ? "on" : ""} onClick={() => setTab("tts")}>
+            🔊 TTS
           </button>
           <button className={tab === "ui" ? "on" : ""} onClick={() => setTab("ui")}>
             ◐ Интерфейс
@@ -280,6 +332,60 @@ export default function Settings(p: Props) {
                 provider показываем фактический: CPU-сборка onnxruntime остаётся CPU, даже если в поле выбран cuda.
                 Если модель принимает аудио, запись уходит как есть — движок включён только для моделей без audio.
               </p>
+            </>
+          )}
+
+          {tab === "secretary" && cfgDraft && (
+            <>
+              <div className="field">
+                <label>Модель секретаря</label>
+                <select value={cfgDraft.secretary_model ?? ""} onChange={(e) => patchCfg((c) => (c.secretary_model = e.target.value || null))}>
+                  <option value="">по умолчанию — активная модель из «Провайдеры»</option>
+                  {modelRows.map((r) => (
+                    <option key={`${r.providerId}:${r.model.id}`} value={r.model.id}>
+                      {r.model.display ?? r.model.id} · {r.providerName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="set-sub">
+                Секретарь — единый чат без сессий (Todo + Заметки). Модель можно выбрать любую из
+                провайдеров; если не выбрана, секретарь берёт активную модель. Озвучка ответов — в разделе TTS.
+              </p>
+            </>
+          )}
+
+          {tab === "tts" && cfgDraft && (
+            <>
+              <div className="field">
+                <label>TTS включён</label>
+                <input type="checkbox" checked={cfgDraft.tts_enabled} onChange={(e) => patchCfg((c) => (c.tts_enabled = e.target.checked))} />
+              </div>
+              <div className="field">
+                <label>Заглушить (в чате секретаря)</label>
+                <input type="checkbox" checked={cfgDraft.tts_muted} onChange={(e) => patchCfg((c) => (c.tts_muted = e.target.checked))} />
+              </div>
+              <div className="field">
+                <label>TTS-сервер (base url)</label>
+                <input type="text" value={cfgDraft.tts_base_url} placeholder="http://127.0.0.1:8080" onChange={(e) => patchCfg((c) => (c.tts_base_url = e.target.value))} />
+              </div>
+              <p className="hint-inline">OpenAI-совместимый сервер: POST {"{base}/v1/audio/speech"} — как в local_ai_assist, ключ не нужен.</p>
+              <div className="grid2">
+                <div className="field">
+                  <label>Модель TTS</label>
+                  <input type="text" value={cfgDraft.tts_model ?? ""} placeholder="tts-1 (по умолчанию)" onChange={(e) => patchCfg((c) => (c.tts_model = e.target.value.trim() || null))} />
+                </div>
+                <div className="field">
+                  <label>Голос</label>
+                  <input type="text" value={cfgDraft.tts_voice ?? ""} placeholder="default" onChange={(e) => patchCfg((c) => (c.tts_voice = e.target.value.trim() || null))} />
+                </div>
+              </div>
+              <div className="field">
+                <label>Проверка связи</label>
+                <button className="btn" disabled={busy} onClick={() => void checkTts()}>
+                  Сохранить и озвучить фразу
+                </button>
+              </div>
             </>
           )}
 

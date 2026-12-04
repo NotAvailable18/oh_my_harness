@@ -3959,7 +3959,7 @@ input[type="color"] {
   color: var(--text-2);
 }
 
-/* == Задача 41226: глобальный Todo / Заметки / секретарь / план-виджет == */
+/* == Р—Р°РґР°С‡Р° 41226: РіР»РѕР±Р°Р»СЊРЅС‹Р№ Todo / Р—Р°РјРµС‚РєРё / СЃРµРєСЂРµС‚Р°СЂСЊ / РїР»Р°РЅ-РІРёРґР¶РµС‚ == */
 
 .dlg-back {
   position: fixed;
@@ -4173,7 +4173,7 @@ input[type="color"] {
   cursor: pointer;
 }
 
-/* заметки */
+/* Р·Р°РјРµС‚РєРё */
 .notes-panel .notes-search {
   background: rgba(255, 255, 255, 0.05);
   color: var(--text, #ddd);
@@ -4234,7 +4234,7 @@ input[type="color"] {
   margin: 0.2rem 0 0.8rem;
 }
 
-/* секретарь */
+/* СЃРµРєСЂРµС‚Р°СЂСЊ */
 .sec-panel .sec-log {
   flex: 1;
   min-height: 0;
@@ -4287,7 +4287,7 @@ input[type="color"] {
   border-color: rgba(224, 101, 95, 0.5);
 }
 
-/* виджет плана сессии */
+/* РІРёРґР¶РµС‚ РїР»Р°РЅР° СЃРµСЃСЃРёРё */
 .plan-wrap {
   padding: 0 1rem;
 }
@@ -4368,7 +4368,7 @@ input[type="color"] {
   font-size: 0.78rem;
 }
 
-/* экран проекта: активная задача / очередь / todo */
+/* СЌРєСЂР°РЅ РїСЂРѕРµРєС‚Р°: Р°РєС‚РёРІРЅР°СЏ Р·Р°РґР°С‡Р° / РѕС‡РµСЂРµРґСЊ / todo */
 .proj-task-zone {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));

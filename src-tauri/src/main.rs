@@ -1010,6 +1010,31 @@ async fn secretary_send(app: tauri::AppHandle, text: String) -> Result<(), Strin
     cfg.media_dir = state.app_data.clone();
     cfg.temp_dir = state.app_data.clone();
 
+    // Выбор модели секретаря (data/config.json → secretary_model): ищем по всем
+    // провайдерам; не задана или не найдена — остаётся модель из основных настроек.
+    let sec_model = harness::appcfg::load()
+        .secretary_model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(model_id) = sec_model {
+        if let Some((pr, mi)) = settings.providers.iter().find_map(|pr| {
+            pr.models
+                .iter()
+                .find(|m| m.id == model_id)
+                .map(|mi| (pr, mi))
+        }) {
+            cfg.model = mi.id.clone();
+            cfg.base_url = pr.base_url.clone();
+            cfg.api_key = pr.key();
+            cfg.vision = mi.images.unwrap_or(false);
+            cfg.audio = mi.audio.unwrap_or(false);
+            cfg.max_tokens = mi.max_output;
+            cfg.context_budget_tokens = providers::context_budget(Some(mi), settings.context_budget_tokens);
+        } else {
+            eprintln!("[secretary] модель '{model_id}' не найдена у провайдеров — используется модель по умолчанию");
+        }
+    }
+
     let answer: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
     let acc = answer.clone();
     let mut sink = |ev: StreamEvent<'_>| {
