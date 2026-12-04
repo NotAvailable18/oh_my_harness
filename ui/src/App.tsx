@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, TurnStats, Workspace } from "./types";
+import type { ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -13,6 +13,9 @@ import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
 import Settings from "./components/Settings";
+import TodoPanel from "./components/TodoPanel";
+import NotesPanel from "./components/NotesPanel";
+import SecretaryPanel from "./components/SecretaryPanel";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -159,6 +162,17 @@ export default function App() {
   const [confirmArchive, setConfirmArchive] = useState<Workspace | null>(null);
   /** сессия, которую подтверждают на удаление */
   const [confirmDel, setConfirmDel] = useState<SessionMeta | null>(null);
+  // ── задача 41226: глобальные вкладки и план-события ──
+  const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  /** план по session_id: приходит событием `plan_updated`, подтягивается planGet при открытии */
+  const [planMap, setPlanMap] = useState<Record<string, { steps: PlanStep[]; summary: PlanSummary }>>({});
+  const backendRef = useRef<Backend | null>(null);
+  backendRef.current = backend;
+  const refreshTasks = (b: Backend | null = backendRef.current) => {
+    if (!b) return;
+    b.todoList().then(setTasks).catch(() => {});
+  };
 
   // live streaming counters for the inspector
   const live = useRef({ startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" });
@@ -215,6 +229,21 @@ export default function App() {
       setProfileId((cur) => cur ?? st.profile_id);
       setProfiles(await b.listProfiles());
       setArchives(await b.listArchives().catch(() => []));
+      // задача 41226: глобальный Todo + события плана/очереди
+      setTasks(await b.todoList().catch(() => []));
+      b.onNamed("plan_updated", (e: any) => {
+        if (!e?.session_id) return;
+        setPlanMap((m) => ({
+          ...m,
+          [e.session_id]: {
+            steps: e.steps ?? [],
+            summary: e.summary ?? { doing: 0, pending: 0, done: 0 },
+          },
+        }));
+      });
+      b.onNamed("task_updated", () => refreshTasks(b));
+      b.onNamed("task_started", () => refreshTasks(b));
+      b.onNamed("queue_updated", () => refreshTasks(b));
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
       if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
@@ -411,6 +440,55 @@ export default function App() {
     setError(null);
     refreshProject(wsId);
   }
+
+  /** «Открыть сессию» из Todo/экрана проекта: перейти в проект задачи и открыть её чат */
+  function openTaskSession(task: Task) {
+    if (!task.session_id || !task.workspace_path) {
+      setError("у задачи нет сессии или проекта");
+      return;
+    }
+    const norm = (s: string) => s.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+    const ws = workspaces.find((w) => norm(w.path) === norm(task.workspace_path ?? ""));
+    if (!ws) {
+      setError(`проект «${task.workspace_path}» не найден в списке`);
+      return;
+    }
+    setGlobalView(null);
+    setWsId(ws.id);
+    setDraft(false);
+    loadedRef.current = null;
+    setSessionId(task.session_id);
+    setBlocks([]);
+    setStats(null);
+    setMetrics(null);
+    setCtxReport(null);
+    setError(null);
+    if (backend) void backend.listSessions(ws.id).then(setSessions).catch(() => {});
+    refreshProject(ws.id);
+  }
+
+  // подтянуть план сессии при открытии (событие `plan_updated` могло не прийти)
+  useEffect(() => {
+    if (!backend || !sessionId || planMap[sessionId]) return;
+    backend
+      .planGet(sessionId)
+      .then((r) => {
+        const steps = r?.plan?.steps;
+        if (!steps?.length) return;
+        setPlanMap((m) => ({
+          ...m,
+          [sessionId]: {
+            steps,
+            summary: {
+              doing: steps.filter((s) => s.status === "doing").length,
+              pending: steps.filter((s) => s.status === "pending").length,
+              done: steps.filter((s) => s.status === "done").length,
+            },
+          },
+        }));
+      })
+      .catch(() => {});
+  }, [backend, sessionId, planMap]);
 
   /** клик по сессии открывает её историю; повторный клик по открытой — выход к панели проекта */
   async function selectSession(id: string) {
@@ -957,13 +1035,28 @@ export default function App() {
         tauri={isTauri()}
         stt={sttDot(settings, sttStatus)}
         sttTitle={sttTitle(settings, sttStatus)}
+        globalView={globalView}
+        onOpenGlobal={(v) => setGlobalView(v)}
       />
       <div
         className="rz"
         title="тяни: сайдбар шире — чат уже, и наоборот"
         onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
-      {wsId && !sessionId && !draft ? (
+      {globalView === "todo" && backend ? (
+        <TodoPanel
+          backend={backend}
+          workspaces={workspaces}
+          settings={settings}
+          tasks={tasks}
+          onChanged={() => refreshTasks()}
+          onOpenSession={openTaskSession}
+        />
+      ) : globalView === "notes" && backend ? (
+        <NotesPanel backend={backend} />
+      ) : globalView === "secretary" && backend ? (
+        <SecretaryPanel backend={backend} />
+      ) : wsId && !sessionId && !draft ? (
         <ProjectPanel
           workspace={workspaces.find((w) => w.id === wsId) ?? null}
           settings={settings}
@@ -975,9 +1068,15 @@ export default function App() {
           onStartChat={() => void newSession()}
           onBuild={(pr, m) => void buildDocs(pr, m)}
           onRefresh={() => refreshProject(wsId)}
+          tasks={tasks}
+          globalQueueCount={tasks.filter((t) => t.queue_position != null).length}
+          plan={sessionId ? planMap[sessionId] ?? null : null}
+          onOpenSession={openTaskSession}
+          onChanged={() => refreshTasks()}
         />
       ) : (
         <Chat
+          plan={sessionId ? planMap[sessionId] ?? null : null}
           blocks={blocks}
         running={running}
         settings={viewSettings}

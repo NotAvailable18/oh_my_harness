@@ -9,6 +9,102 @@ export interface Workspace {
   added_at: string;
 }
 
+// ── Задача 41226: глобальный Todo / Заметки / секретарь / план ──────
+
+export type TaskStatus = "todo" | "doing" | "done";
+
+export interface Task {
+  id: number;
+  title: string;
+  description: string | null;
+  prompt: string | null;
+  workspace_path: string | null;
+  task_type_id: number | null;
+  task_type_name: string | null;
+  model_id: string | null;
+  status: TaskStatus;
+  priority: string | null;
+  session_id: string | null;
+  queued_at: string | null;
+  queue_position: number | null;
+  current_stage: string | null;
+  plan_progress: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface TaskNew {
+  title: string;
+  description?: string | null;
+  prompt?: string | null;
+  workspace_path?: string | null;
+  task_type?: string | null;
+  model_id?: string | null;
+  priority?: string | null;
+}
+
+export interface TaskPatch {
+  title?: string;
+  description?: string | null;
+  prompt?: string | null;
+  workspace_path?: string | null;
+  task_type?: string;
+  model_id?: string | null;
+  priority?: string;
+  status?: TaskStatus;
+}
+
+export interface TaskType {
+  id: number;
+  name: string;
+  created_at: string;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecretaryMessage {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+export interface AppCfg {
+  max_concurrent_tasks: number;
+  tts_enabled: boolean;
+  tts_muted: boolean;
+  stt_auto_stop_ms: number;
+  tts_base_url: string;
+  tts_model: string | null;
+  tts_voice: string | null;
+}
+
+export type PlanStepStatus = "pending" | "doing" | "done" | "skipped";
+
+export interface PlanStep {
+  position: number;
+  title: string;
+  status: PlanStepStatus;
+  note?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface PlanSummary {
+  doing: number;
+  pending: number;
+  done: number;
+}
+
 /** проект в архиве: сессии лежат в `<archive_dir>/moh/sessions` */
 export interface ArchivedWorkspace {
   id: string;

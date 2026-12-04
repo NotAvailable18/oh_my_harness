@@ -23,3 +23,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # отладки, которую cc-rs добавляет только в debug-профиле).
 [profile.dev.package."ring"]
 debug = false
+
+# bundled sqlite3.c (rusqlite) — тот же D8050, override дублируется: src-tauri
+# отдельный workspace.
+[profile.dev.package."libsqlite3-sys"]
+debug = false

@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Profile, ProjectInfo, Provider, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, TurnStats, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
@@ -102,8 +102,9 @@ export interface Backend {
   buildProjectDocs(workspaceId: string, sessionId: string, providerId?: string | null, modelId?: string | null): Promise<void>;
   fetchModels(providerId: string): Promise<ModelInfo[]>;
   runTurn(workspaceId: string, sessionId: string, text: string, attachments?: Attachment[]): Promise<void>;
-  /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView */
-  micStart(): Promise<void>;
+  /** нативная запись микрофона (cpal → WAV PCM16), без разрешений WebView;
+      silence_ms — VAD-авто-остановка по тишине (задача 41226) */
+  micStart(silenceMs?: number | null): Promise<void>;
   micStop(): Promise<MicRecording>;
   /** STT-сервер: живой ли, чем работает и какой provider реально поднял onnxruntime */
   sttStatus(): Promise<SttStatus | null>;
@@ -114,6 +115,40 @@ export interface Backend {
   /** ответ на вопрос `ask_user`: выбранный вариант (или несколько) либо свой текст */
   answerQuestion(id: string, answer: string): Promise<boolean>;
   onEvent(cb: (e: MohEvent) => void): () => void;
+  /** подписка на именованные события ядра (plan_updated/task_updated/queue_updated/
+      task_started/secretary://event/tts_audio/mic_auto_stopped) */
+  onNamed(name: string, cb: (payload: any) => void): () => void;
+  // ── глобальный Todo ──
+  todoList(workspacePath?: string | null): Promise<Task[]>;
+  todoAdd(input: TaskNew): Promise<Task>;
+  todoUpdate(id: number, patch: TaskPatch): Promise<Task | null>;
+  todoDelete(id: number): Promise<boolean>;
+  todoStart(id: number): Promise<unknown>;
+  todoStop(id: number): Promise<unknown>;
+  todoComplete(id: number): Promise<unknown>;
+  todoQueueList(): Promise<Task[]>;
+  todoReorderQueue(ids: number[]): Promise<void>;
+  todoStartNext(): Promise<unknown>;
+  todoRemoveFromQueue(id: number): Promise<boolean>;
+  taskTypesList(): Promise<TaskType[]>;
+  taskTypesUpsert(name: string): Promise<TaskType>;
+  taskTypesDelete(id: number): Promise<boolean>;
+  // ── заметки ──
+  notesList(query?: string | null): Promise<Note[]>;
+  notesCreate(title: string, content: string, tags?: string[]): Promise<Note>;
+  notesUpdate(id: string, patch: { title?: string; content?: string; tags?: string[] }): Promise<Note | null>;
+  notesDelete(id: string): Promise<boolean>;
+  // ── план сессии ──
+  planGet(sessionId: string): Promise<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>;
+  // ── секретарь ──
+  secretaryList(limit?: number | null): Promise<SecretaryMessage[]>;
+  secretarySend(text: string): Promise<void>;
+  secretaryClear(): Promise<number>;
+  // ── TTS / настройки data/config.json ──
+  ttsSpeak(text: string): Promise<string | null>;
+  ttsSetMuted(muted: boolean): Promise<boolean>;
+  appCfgGet(): Promise<AppCfg>;
+  appCfgSet(cfg: AppCfg): Promise<AppCfg>;
   /** управление нативным окном (в mock — no-op) */
   win: {
     minimize(): Promise<void>;
@@ -208,7 +243,7 @@ async function tauriBridge(): Promise<Backend> {
     fetchModels: (providerId) => invoke<ModelInfo[]>("fetch_models", { providerId }),
     runTurn: (workspaceId, sessionId, text, attachments) =>
       invoke<void>("run_turn", { workspaceId, sessionId, text, attachments: attachments ?? [] }),
-    micStart: () => invoke<void>("mic_start"),
+    micStart: (silenceMs) => invoke<void>("mic_start", { silence_ms: silenceMs ?? null }),
     micStop: () => invoke<MicRecording>("mic_stop"),
     sttStatus: () => invoke<SttStatus | null>("stt_status"),
     sttTranscribe: (wavB64) => invoke<SttTranscript>("stt_transcribe", { wavB64 }),
@@ -224,6 +259,43 @@ async function tauriBridge(): Promise<Backend> {
         promise.then((un) => un());
       };
     },
+    onNamed: (name, cb) => {
+      let disposed = false;
+      const promise = listen<any>(name, (e) => {
+        if (!disposed) cb(e.payload);
+      });
+      return () => {
+        disposed = true;
+        promise.then((un) => un());
+      };
+    },
+    todoList: (workspacePath) => invoke<Task[]>("todo_list", { workspacePath: workspacePath ?? null }),
+    todoAdd: (input) => invoke<Task>("todo_add", { input }),
+    todoUpdate: (id, patch) => invoke<Task | null>("todo_update", { id, patch }),
+    todoDelete: (id) => invoke<boolean>("todo_delete", { id }),
+    todoStart: (id) => invoke<unknown>("todo_start", { id }),
+    todoStop: (id) => invoke<unknown>("todo_stop", { id }),
+    todoComplete: (id) => invoke<unknown>("todo_complete", { id }),
+    todoQueueList: () => invoke<Task[]>("todo_queue_list"),
+    todoReorderQueue: (ids) => invoke<void>("todo_reorder_queue", { ids }),
+    todoStartNext: () => invoke<unknown>("todo_start_next"),
+    todoRemoveFromQueue: (id) => invoke<boolean>("todo_remove_from_queue", { id }),
+    taskTypesList: () => invoke<TaskType[]>("task_types_list"),
+    taskTypesUpsert: (name) => invoke<TaskType>("task_types_upsert", { name }),
+    taskTypesDelete: (id) => invoke<boolean>("task_types_delete", { id }),
+    notesList: (query) => invoke<Note[]>("notes_list", { query: query ?? null }),
+    notesCreate: (title, content, tags) => invoke<Note>("notes_create", { title, content, tags: tags ?? null }),
+    notesUpdate: (id, patch) =>
+      invoke<Note | null>("notes_update", { id, title: patch.title ?? null, content: patch.content ?? null, tags: patch.tags ?? null }),
+    notesDelete: (id) => invoke<boolean>("notes_delete", { id }),
+    planGet: (sessionId) => invoke<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>("plan_get_cmd", { sessionId }),
+    secretaryList: (limit) => invoke<SecretaryMessage[]>("secretary_messages_list", { limit: limit ?? null }),
+    secretarySend: (text) => invoke<void>("secretary_send", { text }),
+    secretaryClear: () => invoke<number>("secretary_clear_history"),
+    ttsSpeak: (text) => invoke<string | null>("tts_speak", { text }),
+    ttsSetMuted: (muted) => invoke<boolean>("tts_set_muted", { muted }),
+    appCfgGet: () => invoke<AppCfg>("app_cfg_get"),
+    appCfgSet: (cfg) => invoke<AppCfg>("app_cfg_set", { cfg }),
     win: {
       minimize: () => invoke<void>("win_minimize"),
       toggleMaximize: () => invoke<void>("win_toggle_maximize"),
@@ -233,6 +305,96 @@ async function tauriBridge(): Promise<Backend> {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ── Мок-хранилище задачи 41226: todo/notes/секретарь в памяти, семантика
+// очереди как в Rust (лимит 1, автозапуск после complete) ──
+const nowIso = () => new Date().toISOString();
+let mockTaskSeq = 4;
+const mockTasks: Task[] = [
+  {
+    id: 1, title: "Починить парсер CSV", description: "падает на пустых строках", prompt: "почини парсер CSV, добавь тест",
+    workspace_path: null, task_type_id: 1, task_type_name: "Баг", model_id: null, status: "todo", priority: "high",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+  },
+  {
+    id: 2, title: "Экспорт отчётов", description: null, prompt: "сделай экспорт отчётов в PDF",
+    workspace_path: null, task_type_id: 2, task_type_name: "Доработка", model_id: null, status: "todo", priority: "normal",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+  },
+  {
+    id: 3, title: "Страница логина", description: null, prompt: "сверстай страницу логина",
+    workspace_path: null, task_type_id: 3, task_type_name: "Новая функция", model_id: null, status: "done", priority: "normal",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: nowIso(), finished_at: nowIso(),
+  },
+];
+const mockTypes: TaskType[] = [
+  { id: 1, name: "Баг", created_at: nowIso() },
+  { id: 2, name: "Доработка", created_at: nowIso() },
+  { id: 3, name: "Новая функция", created_at: nowIso() },
+];
+let mockNotes: Note[] = [
+  { id: "mock-note-1", title: "Идея: тёмная тема", content: "панели полупрозрачные, акцент янтарный", tags: ["ui"], created_at: nowIso(), updated_at: nowIso() },
+];
+let mockSecretaryMsgs: SecretaryMessage[] = [];
+let mockSecretarySeq = 1;
+let mockCfg: AppCfg = {
+  max_concurrent_tasks: 1, tts_enabled: true, tts_muted: false, stt_auto_stop_ms: 700,
+  tts_base_url: "http://127.0.0.1:8080", tts_model: null, tts_voice: null,
+};
+const mockPlans = new Map<string, PlanStep[]>();
+const namedBus = new Map<string, Set<(p: any) => void>>();
+function emitNamedMock(name: string, payload: any) {
+  namedBus.get(name)?.forEach((cb) => cb(payload));
+}
+function mockTaskEvent(t: Task) {
+  emitNamedMock("task_updated", { task_id: t.id, status: t.status, current_stage: t.current_stage, plan_progress: t.plan_progress });
+}
+function mockQueueEvent() {
+  emitNamedMock("queue_updated", {
+    queue: mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0)),
+  });
+}
+function mockStartTaskMock(id: number): unknown {
+  const t = mockTasks.find((x) => x.id === id);
+  if (!t) return { error: "нет задачи" };
+  if (t.status === "doing") return { started: true, session_id: t.session_id };
+  const doing = mockTasks.filter((x) => x.status === "doing").length;
+  if (doing >= mockCfg.max_concurrent_tasks) {
+    const maxPos = Math.max(0, ...mockTasks.filter((x) => x.status === "todo" && x.queue_position != null).map((x) => x.queue_position ?? 0));
+    t.status = "todo";
+    t.queued_at = nowIso();
+    t.queue_position = maxPos + 1;
+    t.updated_at = nowIso();
+    mockTaskEvent(t);
+    mockQueueEvent();
+    return { queued: true, position: maxPos + 1 };
+  }
+  t.status = "doing";
+  t.started_at = nowIso();
+  t.session_id = `mock-task-${t.id}`;
+  t.queued_at = null;
+  t.queue_position = null;
+  t.updated_at = nowIso();
+  if (!mockPlans.has(t.session_id)) {
+    mockPlans.set(t.session_id, [
+      { position: 1, title: "Изучить код", status: "doing" },
+      { position: 2, title: "Написать изменение", status: "pending" },
+      { position: 3, title: "Тесты", status: "pending" },
+    ]);
+    emitNamedMock("plan_updated", {
+      session_id: t.session_id,
+      steps: mockPlans.get(t.session_id),
+      summary: { doing: 1, pending: 2, done: 0 },
+    });
+  }
+  mockTaskEvent(t);
+  mockQueueEvent();
+  emitNamedMock("task_started", { task_id: t.id, session_id: t.session_id, workspace_path: t.workspace_path });
+  return { started: true, session_id: t.session_id };
+}
 
 /** метрики scripted-хода — их отдаёт sessionStats в mock */
 const MOCK_TURN: TurnStats = {
@@ -1132,6 +1294,219 @@ export function mockBackend(): Backend {
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+    onNamed: (name, cb) => {
+      let set = namedBus.get(name);
+      if (!set) {
+        set = new Set();
+        namedBus.set(name, set);
+      }
+      set.add(cb);
+      return () => set?.delete(cb);
+    },
+    todoList: async (workspacePath) => {
+      await sleep(40);
+      const list = workspacePath ? mockTasks.filter((t) => t.workspace_path === workspacePath) : [...mockTasks];
+      return list.sort((a, b) => b.id - a.id);
+    },
+    todoAdd: async (input) => {
+      const type = input.task_type ? mockTypes.find((x) => x.name === input.task_type) ?? null : null;
+      const t: Task = {
+        id: mockTaskSeq++, title: input.title, description: input.description ?? null, prompt: input.prompt ?? null,
+        workspace_path: input.workspace_path ?? null, task_type_id: type?.id ?? null, task_type_name: type?.name ?? null,
+        model_id: input.model_id ?? null, status: "todo", priority: input.priority ?? "normal",
+        session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+        created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+      };
+      mockTasks.push(t);
+      mockTaskEvent(t);
+      return t;
+    },
+    todoUpdate: async (id, patch) => {
+      const t = mockTasks.find((x) => x.id === id);
+      if (!t) return null;
+      if (patch.title !== undefined) t.title = patch.title;
+      if (patch.description !== undefined) t.description = patch.description ?? null;
+      if (patch.prompt !== undefined) t.prompt = patch.prompt ?? null;
+      if (patch.workspace_path !== undefined) t.workspace_path = patch.workspace_path ?? null;
+      if (patch.task_type !== undefined) {
+        const type = mockTypes.find((x) => x.name === patch.task_type) ?? null;
+        t.task_type_id = type?.id ?? null;
+        t.task_type_name = type?.name ?? null;
+      }
+      if (patch.model_id !== undefined) t.model_id = patch.model_id ?? null;
+      if (patch.priority !== undefined) t.priority = patch.priority;
+      if (patch.status) {
+        t.status = patch.status;
+        if (patch.status === "done") {
+          t.finished_at = nowIso();
+          t.current_stage = null;
+          t.plan_progress = null;
+          t.queue_position = null;
+          t.queued_at = null;
+        } else if (patch.status === "todo") {
+          t.started_at = null;
+          t.session_id = null;
+          t.current_stage = null;
+          t.plan_progress = null;
+        }
+      }
+      t.updated_at = nowIso();
+      mockTaskEvent(t);
+      mockQueueEvent();
+      return t;
+    },
+    todoDelete: async (id) => {
+      const i = mockTasks.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      mockTasks.splice(i, 1);
+      mockQueueEvent();
+      return true;
+    },
+    todoStart: async (id) => {
+      await sleep(30);
+      return mockStartTaskMock(id);
+    },
+    todoStop: async (id) => {
+      const t = mockTasks.find((x) => x.id === id);
+      if (!t) return { stopped: false };
+      t.status = "todo";
+      t.started_at = null;
+      t.session_id = null;
+      t.current_stage = null;
+      t.plan_progress = null;
+      t.queued_at = null;
+      t.queue_position = null;
+      t.updated_at = nowIso();
+      mockTaskEvent(t);
+      mockQueueEvent();
+      return { stopped: true };
+    },
+    todoComplete: async (id) => {
+      const t = mockTasks.find((x) => x.id === id);
+      if (!t) return { completed: false };
+      t.status = "done";
+      t.finished_at = nowIso();
+      t.current_stage = null;
+      t.plan_progress = null;
+      t.queue_position = null;
+      t.queued_at = null;
+      t.updated_at = nowIso();
+      mockTaskEvent(t);
+      mockQueueEvent();
+      const next = mockTasks
+        .filter((x) => x.status === "todo" && x.queue_position != null)
+        .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0))[0];
+      let auto = null;
+      if (next) {
+        const r = mockStartTaskMock(next.id) as { started?: boolean; session_id?: string };
+        if (r.started) auto = { task_id: next.id, session_id: r.session_id };
+      }
+      return { completed: true, auto_started: auto };
+    },
+    todoQueueList: async () =>
+      mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0)),
+    todoReorderQueue: async (ids) => {
+      ids.forEach((id, i) => {
+        const t = mockTasks.find((x) => x.id === id && x.status === "todo");
+        if (t) t.queue_position = i + 1;
+      });
+      mockQueueEvent();
+    },
+    todoStartNext: async () => {
+      const next = mockTasks
+        .filter((t) => t.status === "todo" && t.queue_position != null)
+        .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0))[0];
+      if (!next) return { queued: false, error: "очередь пуста" };
+      return { task_id: next.id, result: mockStartTaskMock(next.id) };
+    },
+    todoRemoveFromQueue: async (id) => {
+      const t = mockTasks.find((x) => x.id === id && x.status === "todo");
+      if (!t || t.queue_position == null) return false;
+      t.queue_position = null;
+      t.queued_at = null;
+      mockQueueEvent();
+      return true;
+    },
+    taskTypesList: async () => [...mockTypes],
+    taskTypesUpsert: async (name) => {
+      const exist = mockTypes.find((x) => x.name === name);
+      if (exist) return exist;
+      const t = { id: mockTypes.length + 1, name, created_at: nowIso() };
+      mockTypes.push(t);
+      return t;
+    },
+    taskTypesDelete: async (id) => {
+      const i = mockTypes.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      mockTypes.splice(i, 1);
+      mockTasks.forEach((t) => {
+        if (t.task_type_id === id) {
+          t.task_type_id = null;
+          t.task_type_name = null;
+        }
+      });
+      return true;
+    },
+    notesList: async (query) => {
+      await sleep(30);
+      const q = query?.trim().toLowerCase();
+      const list = q
+        ? mockNotes.filter((n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q) || n.tags.some((t) => t.toLowerCase().includes(q)))
+        : [...mockNotes];
+      return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    },
+    notesCreate: async (title, content, tags) => {
+      const n: Note = { id: `mock-note-${Date.now()}`, title, content, tags: tags ?? [], created_at: nowIso(), updated_at: nowIso() };
+      mockNotes.push(n);
+      return n;
+    },
+    notesUpdate: async (id, patch) => {
+      const n = mockNotes.find((x) => x.id === id);
+      if (!n) return null;
+      if (patch.title !== undefined) n.title = patch.title;
+      if (patch.content !== undefined) n.content = patch.content;
+      if (patch.tags !== undefined) n.tags = patch.tags;
+      n.updated_at = nowIso();
+      return n;
+    },
+    notesDelete: async (id) => {
+      const i = mockNotes.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      mockNotes.splice(i, 1);
+      return true;
+    },
+    planGet: async (sessionId) => {
+      const steps = mockPlans.get(sessionId);
+      return steps ? { plan: { id: 1, title: "План задачи", steps } } : { plan: null };
+    },
+    secretaryList: async () => [...mockSecretaryMsgs],
+    secretarySend: async (text) => {
+      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content: text, created_at: nowIso() });
+      const doing = mockTasks.filter((t) => t.status === "doing").length;
+      const answer = `Принято. Задач в работе: ${doing}, в очереди: ${mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).length}, заметок: ${mockNotes.length}. (мок-секретарь)`;
+      await sleep(120);
+      for (const part of answer.match(/.{1,24}/g) ?? []) {
+        emitNamedMock("secretary://event", { type: "delta", text: part });
+        await sleep(24);
+      }
+      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "assistant", content: answer, created_at: nowIso() });
+      emitNamedMock("secretary://event", { type: "done", error: null });
+    },
+    secretaryClear: async () => {
+      const n = mockSecretaryMsgs.length;
+      mockSecretaryMsgs = [];
+      return n;
+    },
+    ttsSpeak: async () => null,
+    ttsSetMuted: async (muted) => {
+      mockCfg.tts_muted = muted;
+      return muted;
+    },
+    appCfgGet: async () => ({ ...mockCfg }),
+    appCfgSet: async (cfg) => {
+      mockCfg = cfg;
+      return cfg;
     },
     win: {
       minimize: async () => {},

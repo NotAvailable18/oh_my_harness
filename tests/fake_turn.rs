@@ -21,6 +21,7 @@ fn scratch(name: &str) -> PathBuf {
 async fn fake_turn_streams_everything() {
     let dir = scratch("fake-turn");
     let cfg = Config {
+        extra_system: None,
         name: "Test".into(),
         base_url: "http://unused.invalid/v1".into(),
         model: "scripted".into(),

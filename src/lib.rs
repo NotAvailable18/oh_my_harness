@@ -2,17 +2,25 @@
 //! The bin (`main.rs`) and `src-tauri` both depend on this; the agent state lives
 //! in Rust, the frontend is only a renderer.
 
+// Схемы инструментов задачи 41226 раздули вложенность json! — нужен повышенный
+// лимит рекурсии макровывода.
+#![recursion_limit = "512"]
+
 pub mod agent;
+pub mod appcfg;
 pub mod ask;
 pub mod attachments;
 pub mod compact;
 pub mod config;
+pub mod db;
+pub mod events;
 pub mod fake;
 pub mod llm;
 pub mod loopguard;
 pub mod mcp;
 pub mod metrics;
 pub mod mic;
+pub mod notes;
 pub mod profiles;
 pub mod projectinfo;
 pub mod prompt;
@@ -21,6 +29,7 @@ pub mod render;
 pub mod screenshots;
 pub mod session;
 pub mod stt;
+pub mod tts;
 pub mod cancel;
 pub mod files;
 pub mod browser;

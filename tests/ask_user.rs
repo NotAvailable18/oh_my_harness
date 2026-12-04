@@ -20,6 +20,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
     Config {
+        extra_system: None,
         name: "Test".into(),
         base_url: "http://unused.invalid/v1".into(),
         model: "scripted".into(),

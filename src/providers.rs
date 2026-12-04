@@ -497,6 +497,7 @@ impl GuiSettings {
             profile_prompt: profile.and_then(|x| x.prompt.clone()),
             allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),
             mcp_servers: Vec::new(),
+            extra_system: None,
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
         }

@@ -55,6 +55,9 @@ interface Props {
   stt?: string;
   /** наведение на точку: движок, фактический provider и модель */
   sttTitle?: string;
+  /** глобальная вкладка (задача 41226): todo/notes/secretary или null */
+  globalView?: "todo" | "notes" | "secretary" | null;
+  onOpenGlobal?: (v: "todo" | "notes" | "secretary" | null) => void;
 }
 
 export default function Sidebar(p: Props) {
@@ -231,6 +234,33 @@ export default function Sidebar(p: Props) {
       </div>
 
       <div className="side-foot">
+        <div
+          className={`nav-row ${p.globalView === "todo" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "todo" ? null : "todo")}
+        >
+          <span className="ico">☑</span>
+          <span>Todo</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "notes" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "notes" ? null : "notes")}
+        >
+          <span className="ico">✎</span>
+          <span>Заметки</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "secretary" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "secretary" ? null : "secretary")}
+        >
+          <span className="ico">✆</span>
+          <span>Секретарь</span>
+        </div>
         <div className="nav-row" onClick={p.onOpenSettings} role="button" tabIndex={0}>
           <span className="ico">⚙</span>
           <span>Настройки</span>

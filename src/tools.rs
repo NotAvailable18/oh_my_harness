@@ -112,6 +112,147 @@ click (по CSS-selector), type (текст в фокусное поле), shot 
                     "multi": {"type": "boolean"}
                 }, "required": ["question"]}}
             }}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_list",
+            "description": "Глобальный Todo: список задач (не привязан к текущему workspace). \
+Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
+            "parameters": {"type": "object", "properties": {
+                "status": {"type": "string", "enum": ["todo", "doing", "done"]},
+                "workspace_path": {"type": "string"}
+            }}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_get",
+            "description": "Одна задача целиком (title, prompt, workspace, тип, модель, статус, очередь, план).",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_add",
+            "description": "Новая задача в глобальный Todo: title обязательно; prompt — «что надо сделать» \
+(уходит агенту при запуске); workspace_path — проект (для запуска обязателен); task_type — имя типа \
+(Баг/Доработка/… — создаётся, если нет); model_id — модель из настроек (пусто = активная); \
+priority low/normal/high.",
+            "parameters": {"type": "object", "properties": {
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "prompt": {"type": "string"},
+                "workspace_path": {"type": "string"},
+                "task_type": {"type": "string"},
+                "model_id": {"type": "string"},
+                "priority": {"type": "string", "enum": ["low", "normal", "high"]}
+            }, "required": ["title"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_update",
+            "description": "Правка задачи: меняются только переданные поля \
+(title/description/prompt/workspace_path/task_type/model_id/priority/status). \
+status=done фиксирует завершение; status=todo снимает сессии/очередь.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "integer"},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "prompt": {"type": "string"},
+                "workspace_path": {"type": "string"},
+                "task_type": {"type": "string"},
+                "model_id": {"type": "string"},
+                "priority": {"type": "string", "enum": ["low", "normal", "high"]},
+                "status": {"type": "string", "enum": ["todo", "doing", "done"]}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_delete",
+            "description": "Удалить задачу из Todo (сессия остаётся в истории проекта).",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_start",
+            "description": "Запустить задачу: если свободен глобальный слот (max_concurrent_tasks) — \
+создаётся новая сессия в workspace проекта и туда уходит prompt задачи; ответ \
+{\"started\":true,\"session_id\":…}. Слотов нет → задача встаёт в глобальную очередь: \
+{\"queued\":true,\"position\":N}. У задачи должен быть workspace_path.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_stop",
+            "description": "Остановить активную задачу (→ todo, прогресс сброшен, сессия остаётся). \
+Автозапуск следующей НЕ происходит — очередью управляет пользователь.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_complete",
+            "description": "Завершить задачу (→ done). После завершения автоматически запускается \
+следующая из очереди (минимальная queue_position), если есть слот.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_queue_list",
+            "description": "Глобальная очередь ожидающих задач по позициям (JSON-массив).",
+            "parameters": {"type": "object", "properties": {}}
+        }},
+        {"type": "function", "function": {
+            "name": "todo_remove_from_queue",
+            "description": "Убрать задачу из очереди (остаётся в todo).",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "note_list",
+            "description": "Глобальные Заметки (личные, вне проектов): список + подстрочный поиск \
+по title/content/tags (query). Ответ — JSON-массив.",
+            "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}
+        }},
+        {"type": "function", "function": {
+            "name": "note_get",
+            "description": "Одна заметка по id.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "note_create",
+            "description": "Новая заметка: title, content, tags (массив строк).",
+            "parameters": {"type": "object", "properties": {
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            }, "required": ["title", "content"]}
+        }},
+        {"type": "function", "function": {
+            "name": "note_update",
+            "description": "Правка заметки (только переданные поля).",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "note_delete",
+            "description": "Удалить заметку.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "plan_set",
+            "description": "План СЕССИИ (внутренний todo одной задачи): создать/заменить план из \
+N шагов (все pending). Вызывай в начале сложной работы, чтобы пользователь видел прогресс.",
+            "parameters": {"type": "object", "properties": {
+                "title": {"type": "string"},
+                "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+            }, "required": ["title", "steps"]}
+        }},
+        {"type": "function", "function": {
+            "name": "plan_update_step",
+            "description": "Отметить шаг плана: position (1..N), status pending/doing/done/skipped, \
+note — краткий статус («изучает код»). При doing обновляется current_stage и прогресс задачи.",
+            "parameters": {"type": "object", "properties": {
+                "position": {"type": "integer"},
+                "status": {"type": "string", "enum": ["pending", "doing", "done", "skipped"]},
+                "note": {"type": "string"}
+            }, "required": ["position", "status"]}
+        }},
+        {"type": "function", "function": {
+            "name": "plan_get",
+            "description": "Текущий план сессии (шаги со статусами).",
+            "parameters": {"type": "object", "properties": {}}
         }}
     ])
 }
@@ -260,6 +401,29 @@ pub async fn execute_in_out(
     args: &Value,
     stt: &crate::stt::SttSettings,
 ) -> Result<ToolOutcome> {
+    execute_in_out_session(root, out_dir, out_prefix, name, args, stt, None).await
+}
+
+/// То же, но с id текущей сессии — нужно plan-инструментам (план принадлежит сессии).
+pub async fn execute_in_out_session(
+    root: &Path,
+    out_dir: &Path,
+    out_prefix: &str,
+    name: &str,
+    args: &Value,
+    stt: &crate::stt::SttSettings,
+    session_id: Option<&str>,
+) -> Result<ToolOutcome> {
+    // Глобальные инструменты задачи 41226 (todo/notes/plan): не трогает файловую
+    // систему workspace, бьёт в todo.db / notes.json рядом с exe.
+    if name.starts_with("todo_") || name.starts_with("plan_") {
+        let text = crate::db::exec_tool(name, args, session_id)?;
+        return Ok(ok_out(text));
+    }
+    if name.starts_with("note_") {
+        let text = crate::notes::exec_tool(name, args)?;
+        return Ok(ok_out(text));
+    }
     match name {
         "read_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;

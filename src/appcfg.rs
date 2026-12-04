@@ -1,0 +1,94 @@
+//! `config.json` рядом с exe (`<exe>/data/config.json`): настройки глобального
+//! Todo/TTS/STT из задачи 41226. Атомарная запись (temp + rename).
+//! Всё переносимо: никаких `%APPDATA%`.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppCfg {
+    /// Глобальный лимит активных задач на весь харнесс (по умолчанию 1:
+    /// локальные модели работают в один поток).
+    #[serde(default = "default_max")]
+    pub max_concurrent_tasks: usize,
+    #[serde(default = "default_true")]
+    pub tts_enabled: bool,
+    #[serde(default)]
+    pub tts_muted: bool,
+    /// Пауза тишины, после которой запись микрофона останавливается сама (VAD
+    /// идея из local_ai_assist: RMS-энергия + silence streak).
+    #[serde(default = "default_auto_stop")]
+    pub stt_auto_stop_ms: u64,
+    /// TTS-сервер (OpenAI-совместимый, как в local_ai_assist): POST {base}/v1/audio/speech.
+    #[serde(default = "default_tts_base")]
+    pub tts_base_url: String,
+    #[serde(default)]
+    pub tts_model: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
+}
+
+fn default_max() -> usize {
+    1
+}
+fn default_true() -> bool {
+    true
+}
+fn default_auto_stop() -> u64 {
+    700
+}
+fn default_tts_base() -> String {
+    "http://127.0.0.1:8080".to_string()
+}
+
+impl Default for AppCfg {
+    fn default() -> Self {
+        Self {
+            max_concurrent_tasks: default_max(),
+            tts_enabled: true,
+            tts_muted: false,
+            stt_auto_stop_ms: default_auto_stop(),
+            tts_base_url: default_tts_base(),
+            tts_model: None,
+            tts_voice: None,
+        }
+    }
+}
+
+static CFG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Путь `config.json`: инициализация один раз (оболочка передаёт `<exe>/data`).
+pub fn init(data_dir: &Path) -> PathBuf {
+    let path = data_dir.join("config.json");
+    std::fs::create_dir_all(data_dir).ok();
+    CFG_PATH.set(path.clone()).ok();
+    path
+}
+
+fn path() -> PathBuf {
+    CFG_PATH
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("config.json"))
+}
+
+/// Прочитать настройки; битый или отсутствующий файл → defaults (не валит приложение).
+pub fn load() -> AppCfg {
+    std::fs::read_to_string(path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Сохранить атомарно: temp + rename.
+pub fn save(cfg: &AppCfg) -> anyhow::Result<()> {
+    let p = path();
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(cfg)?)?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(())
+}

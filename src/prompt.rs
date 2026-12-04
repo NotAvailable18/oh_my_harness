@@ -65,7 +65,10 @@ pub fn build_system_prompt(cfg: &Config) -> String {
         platform = platform,
         date = date,
         tools_line = tools_line,
-        body = body,
+        body = match cfg.extra_system.as_deref() {
+            Some(extra) if !extra.trim().is_empty() => format!("{body}\n\n{extra}"),
+            _ => body,
+        },
     )
 }
 
@@ -104,6 +107,7 @@ mod tests {
             profile_prompt: prompt.map(str::to_string),
             allowed_tools: tools.iter().map(|t| t.to_string()).collect(),
             mcp_servers: Vec::new(),
+            extra_system: None,
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
         }

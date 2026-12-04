@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -18,6 +18,9 @@ pub struct MicRecorder {
     channels: u16,
     sample_rate: u32,
     started: Instant,
+    /// Последний RMS-уровень (биты f32) — «слушание» из local_ai_assist
+    /// (`audio.rs`: энергетический VAD, авто-остановка по тишине).
+    pub last_rms: Arc<AtomicU32>,
     _stream: cpal::Stream,
 }
 
@@ -31,6 +34,16 @@ pub struct Recording {
 
 /// Запустить запись с дефолтного входного устройства.
 pub fn start() -> Result<MicRecorder> {
+    start_with_vad(0)
+}
+
+/// Энергетический порог тишины (RMS на f32-сэмплах) — как tuning в
+/// `local_ai_assist/audio.rs`: ниже — тишина, выше — речь.
+pub const SILENCE_RMS: f32 = 0.003;
+
+/// То же, но с авто-остановкой: если RMS держится ниже порога `silence_ms`
+/// подряд — поток сам поднимает stop (endpointer без UI). `silence_ms = 0` — выкл.
+pub fn start_with_vad(silence_ms: u64) -> Result<MicRecorder> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -41,13 +54,21 @@ pub fn start() -> Result<MicRecorder> {
 
     let stop = Arc::new(AtomicBool::new(false));
     let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
-    let (s, st) = (samples.clone(), stop.clone());
+    let last_rms = Arc::new(AtomicU32::new(0));
+    let (s, st, rms) = (samples.clone(), stop.clone(), last_rms.clone());
     let stream = device.build_input_stream(
         config.into(),
         move |data: &[f32], _| {
             if st.load(Ordering::Relaxed) {
                 return;
             }
+            // RMS блока — для VAD и индикатора уровня
+            let mut sum_sq = 0.0f32;
+            for v in data {
+                sum_sq += v * v;
+            }
+            let level = if data.is_empty() { 0.0 } else { (sum_sq / data.len() as f32).sqrt() };
+            rms.store(level.to_bits(), Ordering::Relaxed);
             if let Ok(mut v) = s.lock() {
                 v.extend_from_slice(data);
             }
@@ -56,14 +77,45 @@ pub fn start() -> Result<MicRecorder> {
         None,
     )?;
     stream.play()?;
-    Ok(MicRecorder {
-        stop,
+    let rec = MicRecorder {
+        stop: stop.clone(),
         samples,
         channels,
         sample_rate,
         started: Instant::now(),
+        last_rms,
         _stream: stream,
-    })
+    };
+    if silence_ms > 0 {
+        // Монитор тишины: 100 мс тики, streak по RMS (идея silence_streak из
+        // local_ai_assist). Поток гаснет сам — GUI получает mic_stop по событию.
+        let stop2 = stop.clone();
+        let rms2 = rec.last_rms.clone();
+        std::thread::spawn(move || {
+            let mut streak_ms: u64 = 0;
+            // первые 300 мс — прогрев (не считаем тишиной)
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            while !stop2.load(Ordering::Relaxed) {
+                let level = f32::from_bits(rms2.load(Ordering::Relaxed));
+                if level >= SILENCE_RMS {
+                    streak_ms = 0;
+                } else {
+                    streak_ms += 100;
+                }
+                if streak_ms >= silence_ms {
+                    stop2.store(true, Ordering::Relaxed);
+                    // GUI: «тишина — запись сама завершилась», можно звать mic_stop
+                    crate::events::emit(
+                        "mic_auto_stopped",
+                        serde_json::json!({ "silence_ms": silence_ms }),
+                    );
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+    }
+    Ok(rec)
 }
 
 /// Остановить и вернуть WAV. Поток уничтожается вместе сrecorder'ом.

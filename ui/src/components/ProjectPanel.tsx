@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { GuiSettings, ProjectInfo, Workspace } from "../types";
+import type { GuiSettings, PlanStep, PlanSummary, ProjectInfo, Task, Workspace } from "../types";
+import type { Backend } from "../lib/bridge";
 import ModelPicker from "./ModelPicker";
+import PlanWidget from "./PlanWidget";
 
 interface Props {
   workspace: Workspace | null;
@@ -17,6 +19,16 @@ interface Props {
   /** модель для сборки выбирается здесь, а не «активная в чате» */
   onBuild: (providerId: string | null, modelId: string | null) => void;
   onRefresh: () => void;
+  // ── экран проекта (задача 41226) ──
+  /** все задачи глобального Todo — панель фильтрует по workspace_path */
+  tasks?: Task[];
+  /** сколько задач в очереди всего (для подписи про другие проекты) */
+  globalQueueCount?: number;
+  /** план активной сессии */
+  plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
+  onOpenSession?: (task: Task) => void;
+  onChanged?: () => void;
+  backend?: Backend | null;
 }
 
 /** Панель проекта: открыт проект, чат ещё не выбран. */
@@ -50,6 +62,18 @@ export default function ProjectPanel(p: Props) {
   }, [relKey]);
 
   const info = p.info;
+  // ── данные экрана проекта: задачи этого workspace ──
+  const norm = (s: string) => s.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+  const wsPath = p.workspace?.path ? norm(p.workspace.path) : null;
+  const my = (p.tasks ?? []).filter((t) => wsPath && t.workspace_path && norm(t.workspace_path) === wsPath);
+  const active = my.find((t) => t.status === "doing") ?? null;
+  const queue = my.filter((t) => t.status === "todo" && t.queue_position != null);
+  const otherQueue = Math.max(0, (p.globalQueueCount ?? 0) - queue.length);
+  const myTodo = my.filter((t) => t.status === "todo" && t.queue_position == null);
+  const myDone = my.filter((t) => t.status === "done");
+  const act = (fn: Promise<unknown>) => {
+    void fn.then(() => p.onChanged?.()).catch(() => {});
+  };
   return (
     <div className="proj">
       <div className="proj-head">
@@ -76,6 +100,88 @@ export default function ProjectPanel(p: Props) {
       </div>
 
       {p.error && <div className="warn-note">⚠ {p.error}</div>}
+
+      {(active || queue.length > 0 || my.length > 0) && (
+        <div className="proj-task-zone">
+          {active && (
+            <section className="pcard active-task">
+              <h3>Активная задача</h3>
+              <div className="at-title">{active.title}</div>
+              <div className="task-meta">
+                {active.task_type_name && <span className="badge">{active.task_type_name}</span>}
+                {active.model_id && <span className="badge">🧠 {active.model_id}</span>}
+                {active.current_stage && (
+                  <span className="badge stage">
+                    ▸ {active.current_stage}
+                    {active.plan_progress ? ` · ${active.plan_progress}` : ""}
+                  </span>
+                )}
+                {!active.current_stage && active.plan_progress && <span className="badge prog">{active.plan_progress}</span>}
+              </div>
+              {p.plan && p.plan.steps.length > 0 && <PlanWidget steps={p.plan.steps} summary={p.plan.summary} />}
+              <div className="task-actions">
+                {p.workspace && active.session_id && (
+                  <button className="btn primary" onClick={() => p.onOpenSession?.(active)}>
+                    Открыть сессию
+                  </button>
+                )}
+                {p.backend && <button className="btn" onClick={() => act(p.backend!.todoStop(active.id))}>Остановить</button>}
+              </div>
+            </section>
+          )}
+          {queue.length > 0 && (
+            <section className="pcard proj-queue">
+              <h3>Очередь этого проекта</h3>
+              <ul className="pq-list">
+                {queue.map((t) => (
+                  <li key={t.id}>
+                    <span className="pq-pos">#{t.queue_position}</span>
+                    <span className="pq-title">{t.title}</span>
+                    {t.task_type_name && <span className="badge">{t.task_type_name}</span>}
+                    {p.backend && (
+                      <>
+                        <button className="btn mini" onClick={() => act(p.backend!.todoRemoveFromQueue(t.id))}>
+                          убрать
+                        </button>
+                        <button className="btn mini" onClick={() => act(p.backend!.todoStart(t.id))}>
+                          запустить сейчас
+                        </button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {otherQueue > 0 && <div className="pq-other">Глобальная очередь: {otherQueue} задач в других проектах</div>}
+            </section>
+          )}
+          <section className="pcard proj-todo">
+            <h3>Todo проекта</h3>
+            <div className="pt-cols">
+              <div>
+                <b>Todo ({myTodo.length})</b>
+                {myTodo.map((t) => (
+                  <div key={t.id} className="pt-row">
+                    <span>{t.title}</span>
+                    {p.backend && (
+                      <button className="btn mini" onClick={() => act(p.backend!.todoStart(t.id))}>
+                        запустить
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div>
+                <b>Done ({myDone.length})</b>
+                {myDone.map((t) => (
+                  <div key={t.id} className="pt-row muted">
+                    <span>{t.title}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
 
       <div className="proj-grid">
         <section className="pcard">

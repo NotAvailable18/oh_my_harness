@@ -21,6 +21,8 @@ struct AppState {
     root: PathBuf,
     /// папка данных рядом с exe: `<exe>/.moh/projects/<проект>/{sessions,media,temp}`
     data: PathBuf,
+    /// корень данных задачи 41226: `<exe>/data` — todo.db, notes.json, config.json
+    app_data: PathBuf,
     /// конфигурация GUI рядом с exe: `<exe>/.moh/gui` (настройки, профили, список проектов, архив)
     conf: PathBuf,
     /// активная нативная запись микрофона (cpal)
@@ -31,6 +33,41 @@ struct AppState {
     /// открытые вопросы `ask_user`: GUI отвечает командой answer_question
     ask: harness::ask::AskRegistry,
 }
+
+/// Инструкция про план сессии — добавляется в системный промпт сессий,
+/// запущенных из глобального Todo (`todo_start`).
+const PLAN_INSTRUCTION: &str = "Если задача сложная (больше одного шага) — вызови `plan_set` в начале \
+работы (название плана + список шагов), затем по ходу продвижения отмечай шаги через \
+`plan_update_step` (`doing` при начале шага, `done` по завершении; можно `skipped`). \
+Это нужно для отображения прогресса пользователю.";
+
+/// Секретарь: единый чат без сессий, только Todo и Заметки, без exec/file-инструментов.
+const SECRETARY_PROMPT: &str = "Ты — агент-секретарь харнесса «Moh». Ты ведёшь один непрерывный чат \
+с пользователем и помогаешь с его задачами и заметками. Ты НЕ пишешь код и НЕ трогаешь файлы: \
+твои инструменты — глобальный Todo (todo_list/todo_get/todo_add/todo_update/todo_delete/\
+todo_start/todo_stop/todo_complete/todo_queue_list/todo_remove_from_queue) и Заметки \
+(note_list/note_get/note_create/note_update/note_delete). \
+Отвечай коротко по-русски. Запуская задачу (todo_start), сначала убедишись, что у неё есть \
+workspace_path (проект); если нет — спроси, в какой проект её ставить. \
+Задаче, которую ты создаёшь для запуска, обязательно заполни prompt — «что надо сделать».";
+
+const SECRETARY_TOOLS: &[&str] = &[
+    "todo_list",
+    "todo_get",
+    "todo_add",
+    "todo_update",
+    "todo_delete",
+    "todo_start",
+    "todo_stop",
+    "todo_complete",
+    "todo_queue_list",
+    "todo_remove_from_queue",
+    "note_list",
+    "note_get",
+    "note_create",
+    "note_update",
+    "note_delete",
+];
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
 fn project(state: &AppState, ws: &Workspace) -> ProjectDirs {
@@ -96,13 +133,14 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 /// Начать нативную запись микрофона (cpal → WAV PCM16), без разрешений WebView.
+/// `silence_ms` — авто-остановка по тишине (VAD из local_ai_assist); 0/None — ручной stop.
 #[tauri::command]
-fn mic_start(state: State<AppState>) -> Result<(), String> {
+fn mic_start(state: State<AppState>, silence_ms: Option<u64>) -> Result<(), String> {
     let mut slot = state.mic.lock().map_err(err)?;
     if slot.is_some() {
         return Ok(());
     }
-    *slot = Some(harness::mic::start().map_err(err)?);
+    *slot = Some(harness::mic::start_with_vad(silence_ms.unwrap_or(0)).map_err(err)?);
     Ok(())
 }
 
@@ -623,20 +661,23 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
 /// Один ход: текст + вложения, прогресс приходит как `moh://event`.
 /// `provider_id`/`model_id` — собрать конфиг с другой моделью, не с активной.
 /// `max_rounds` — потолок раундов для этой задачи (сборка документации просит свой).
+/// `extra_system` — дополнительные строки системного промпта (план-инструкция для
+/// сессий, запущенных из Todo). `ws` — воркспейс задачи: ad-hoc из workspace_path,
+/// без переключения активного проекта.
 async fn run_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    workspace_id: String,
+    ws: Workspace,
     session_id: String,
     text: String,
     attachments: Vec<harness::attachments::Attachment>,
     provider_id: Option<String>,
     model_id: Option<String>,
     max_rounds: Option<usize>,
+    extra_system: Option<String>,
 ) -> Result<(), String> {
     // новый ход: прошлый «стоп» не должен переноситься на этот
     state.stop.reset();
-    let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
     let session_path = session_file(&dirs, &ws, &session_id);
@@ -657,54 +698,13 @@ async fn run_text(
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
+    cfg.extra_system = extra_system;
     if let Some(r) = max_rounds {
         cfg.max_tool_rounds = r.max(cfg.max_tool_rounds);
     }
 
     let emit = |ev: &StreamEvent<'_>| {
-        let payload: Value = match ev {
-            StreamEvent::RoundStart { round, max_rounds, last } => json!({
-                "type": "round",
-                "round": round,
-                "max": max_rounds,
-                "last": last
-            }),
-            StreamEvent::Reasoning(s) => json!({"type": "reasoning", "text": s}),
-            StreamEvent::ReasoningEnd { chars, ms } => json!({"type": "reasoning_end", "chars": chars, "ms": ms}),
-            StreamEvent::Delta(s) => json!({"type": "delta", "text": s}),
-            StreamEvent::ToolStart { name, arguments } => {
-                json!({"type": "tool_start", "name": name, "arguments": arguments})
-            }
-            StreamEvent::ToolEnd { name, ok, ms, output } => {
-                json!({"type": "tool_end", "name": name, "ok": ok, "ms": ms, "output": output})
-            }
-            StreamEvent::RoundEnd { round, stats } => json!({
-                "type": "round_end",
-                "round": round,
-                "stats": stats
-            }),
-            StreamEvent::Notice(s) => json!({"type": "notice", "text": s}),
-            StreamEvent::Question { id, items } => json!({
-                "type": "question",
-                "id": id,
-                "items": items
-            }),
-            StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
-            StreamEvent::CompactEnd {
-                messages,
-                freed_tokens,
-                summary_tokens,
-                ms,
-            } => json!({
-                "type": "compact_end",
-                "messages": messages,
-                "freed_tokens": freed_tokens,
-                "summary_tokens": summary_tokens,
-                "ms": ms
-            }),
-            StreamEvent::TurnEnd { stats } => json!({"type": "turn_end", "stats": stats}),
-        };
-        app.emit("moh://event", payload).ok();
+        app.emit("moh://event", event_payload(ev)).ok();
     };
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
@@ -715,6 +715,52 @@ async fn run_text(
     )
     .ok();
     result.map_err(err)
+}
+
+/// StreamEvent → JSON для webview (общий для чата сессий и секретаря).
+fn event_payload(ev: &StreamEvent<'_>) -> Value {
+    match ev {
+        StreamEvent::RoundStart { round, max_rounds, last } => json!({
+            "type": "round",
+            "round": round,
+            "max": max_rounds,
+            "last": last
+        }),
+        StreamEvent::Reasoning(s) => json!({"type": "reasoning", "text": s}),
+        StreamEvent::ReasoningEnd { chars, ms } => json!({"type": "reasoning_end", "chars": chars, "ms": ms}),
+        StreamEvent::Delta(s) => json!({"type": "delta", "text": s}),
+        StreamEvent::ToolStart { name, arguments } => {
+            json!({"type": "tool_start", "name": name, "arguments": arguments})
+        }
+        StreamEvent::ToolEnd { name, ok, ms, output } => {
+            json!({"type": "tool_end", "name": name, "ok": ok, "ms": ms, "output": output})
+        }
+        StreamEvent::RoundEnd { round, stats } => json!({
+            "type": "round_end",
+            "round": round,
+            "stats": stats
+        }),
+        StreamEvent::Notice(s) => json!({"type": "notice", "text": s}),
+        StreamEvent::Question { id, items } => json!({
+            "type": "question",
+            "id": id,
+            "items": items
+        }),
+        StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
+        StreamEvent::CompactEnd {
+            messages,
+            freed_tokens,
+            summary_tokens,
+            ms,
+        } => json!({
+            "type": "compact_end",
+            "messages": messages,
+            "freed_tokens": freed_tokens,
+            "summary_tokens": summary_tokens,
+            "ms": ms
+        }),
+        StreamEvent::TurnEnd { stats } => json!({"type": "turn_end", "stats": stats}),
+    }
 }
 
 /// Обычный ход из композера: `attachments` — файлы/голос, собранные GUI (base64).
@@ -728,16 +774,18 @@ async fn run_turn(
     attachments: Vec<harness::attachments::Attachment>,
     max_rounds: Option<usize>,
 ) -> Result<(), String> {
+    let ws = find_ws(&state, &workspace_id)?;
     run_text(
         app,
         state,
-        workspace_id,
+        ws,
         session_id,
         text,
         attachments,
         None,
         None,
         max_rounds,
+        None,
     )
     .await
 }
@@ -764,18 +812,266 @@ async fn build_project_docs(
     provider_id: Option<String>,
     model_id: Option<String>,
 ) -> Result<(), String> {
+    let ws = find_ws(&state, &workspace_id)?;
     run_text(
         app,
         state,
-        workspace_id,
+        ws,
         session_id,
         harness::projectinfo::BUILD_PROMPT.to_string(),
         Vec::new(),
         provider_id,
         model_id,
         Some(harness::projectinfo::DOCS_ROUNDS),
+        None,
     )
     .await
+}
+
+// ── Задача 41226: глобальный Todo, Заметки, секретарь, TTS ─────────
+
+/// Все DB/notes-операции — через spawn_blocking: SQLite/файл не блокируют async-рантайм.
+async fn blocking_db<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let join = tokio::task::spawn_blocking(f).await.map_err(err)?;
+    join.map_err(err)
+}
+
+#[derive(serde::Deserialize)]
+struct TaskNew {
+    title: String,
+    description: Option<String>,
+    prompt: Option<String>,
+    workspace_path: Option<String>,
+    task_type: Option<String>,
+    model_id: Option<String>,
+    priority: Option<String>,
+}
+
+#[tauri::command]
+async fn todo_list(workspace_path: Option<String>) -> Result<Vec<harness::db::Task>, String> {
+    blocking_db(move || harness::db::list(workspace_path.as_deref())).await
+}
+
+#[tauri::command]
+async fn todo_get(id: i64) -> Result<Option<harness::db::Task>, String> {
+    blocking_db(move || harness::db::get(id)).await
+}
+
+#[tauri::command]
+async fn todo_add(input: TaskNew) -> Result<harness::db::Task, String> {
+    blocking_db(move || {
+        harness::db::add(
+            &input.title,
+            input.description.as_deref(),
+            input.prompt.as_deref(),
+            input.workspace_path.as_deref(),
+            input.task_type.as_deref(),
+            input.model_id.as_deref(),
+            input.priority.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn todo_update(id: i64, patch: harness::db::TaskPatch) -> Result<Option<harness::db::Task>, String> {
+    blocking_db(move || harness::db::update(id, &patch)).await
+}
+
+#[tauri::command]
+async fn todo_delete(id: i64) -> Result<bool, String> {
+    blocking_db(move || harness::db::delete(id)).await
+}
+
+#[tauri::command]
+async fn todo_start(id: i64) -> Result<Value, String> {
+    blocking_db(move || harness::db::start(id)).await
+}
+
+#[tauri::command]
+async fn todo_stop(id: i64) -> Result<Value, String> {
+    blocking_db(move || harness::db::stop(id)).await
+}
+
+#[tauri::command]
+async fn todo_complete(id: i64) -> Result<Value, String> {
+    blocking_db(move || harness::db::complete(id)).await
+}
+
+#[tauri::command]
+async fn todo_queue_list() -> Result<Vec<harness::db::Task>, String> {
+    blocking_db(harness::db::queue_list).await
+}
+
+#[tauri::command]
+async fn todo_reorder_queue(ids: Vec<i64>) -> Result<(), String> {
+    blocking_db(move || harness::db::reorder_queue(&ids)).await
+}
+
+#[tauri::command]
+async fn todo_start_next() -> Result<Value, String> {
+    blocking_db(harness::db::start_next).await
+}
+
+#[tauri::command]
+async fn todo_remove_from_queue(id: i64) -> Result<bool, String> {
+    blocking_db(move || harness::db::remove_from_queue(id)).await
+}
+
+#[tauri::command]
+async fn task_types_list() -> Result<Vec<harness::db::TaskType>, String> {
+    blocking_db(harness::db::task_types_list).await
+}
+
+#[tauri::command]
+async fn task_types_upsert(name: String) -> Result<harness::db::TaskType, String> {
+    blocking_db(move || harness::db::task_types_upsert(&name)).await
+}
+
+#[tauri::command]
+async fn task_types_delete(id: i64) -> Result<bool, String> {
+    blocking_db(move || harness::db::task_types_delete(id)).await
+}
+
+#[tauri::command]
+async fn notes_list(query: Option<String>) -> Result<Vec<harness::notes::Note>, String> {
+    blocking_db(move || Ok(harness::notes::list(query.as_deref()))).await
+}
+
+#[tauri::command]
+async fn notes_get(id: String) -> Result<Option<harness::notes::Note>, String> {
+    blocking_db(move || Ok(harness::notes::get(&id))).await
+}
+
+#[tauri::command]
+async fn notes_create(title: String, content: String, tags: Option<Vec<String>>) -> Result<harness::notes::Note, String> {
+    blocking_db(move || harness::notes::create(&title, &content, tags.unwrap_or_default())).await
+}
+
+#[tauri::command]
+async fn notes_update(
+    id: String,
+    title: Option<String>,
+    content: Option<String>,
+    tags: Option<Vec<String>>,
+) -> Result<Option<harness::notes::Note>, String> {
+    blocking_db(move || harness::notes::update(&id, title.as_deref(), content.as_deref(), tags)).await
+}
+
+#[tauri::command]
+async fn notes_delete(id: String) -> Result<bool, String> {
+    blocking_db(move || harness::notes::delete(&id)).await
+}
+
+#[tauri::command]
+async fn plan_get_cmd(session_id: String) -> Result<Value, String> {
+    blocking_db(move || harness::db::plan_get(&session_id)).await
+}
+
+#[tauri::command]
+async fn secretary_messages_list(limit: Option<usize>) -> Result<Vec<harness::db::SecretaryMessage>, String> {
+    blocking_db(move || harness::db::secretary_list(limit)).await
+}
+
+#[tauri::command]
+async fn secretary_clear_history(app: tauri::AppHandle) -> Result<usize, String> {
+    let n = blocking_db(harness::db::secretary_clear).await?;
+    // чат без сессий: jsonl секретаря тоже обнуляется
+    let state = app.state::<AppState>();
+    std::fs::write(state.app_data.join("secretary.jsonl"), "").ok();
+    Ok(n)
+}
+
+/// Один ход секретаря: журнал в SQLite, контекст — в secretary.jsonl рядом с exe.
+/// Ответы стримятся как `secretary://event`; в конце — TTS (если включён и не заглушен).
+#[tauri::command]
+async fn secretary_send(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    harness::db::secretary_append("user", &text).map_err(err)?;
+    state.stop.reset();
+    let path = state.app_data.join("secretary.jsonl");
+    let mut session = Session::load(path.clone()).map_err(err)?;
+    let mut settings = providers::load_settings(&state.conf);
+    apply_session_binding(&mut settings, &session.messages);
+    let profiles = profiles::load_profiles(&state.conf);
+    let mut cfg = settings.effective_config(
+        state.app_data.clone(),
+        path,
+        &profiles,
+        state.stop.clone(),
+    );
+    cfg.profile_id = "secretary".to_string();
+    cfg.profile_prompt = Some(SECRETARY_PROMPT.to_string());
+    cfg.allowed_tools = SECRETARY_TOOLS.iter().map(|t| t.to_string()).collect();
+    cfg.mcp_servers = Vec::new();
+    cfg.ask = state.ask.clone();
+    cfg.media_dir = state.app_data.clone();
+    cfg.temp_dir = state.app_data.clone();
+
+    let answer: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
+    let acc = answer.clone();
+    let mut sink = |ev: StreamEvent<'_>| {
+        if let StreamEvent::Delta(s) = ev {
+            acc.lock().unwrap_or_else(|e| e.into_inner()).push_str(s);
+        }
+        app.emit("secretary://event", event_payload(&ev)).ok();
+    };
+    let result = agent::run_turn(&cfg, &mut session, &text, &[], &mut sink).await;
+    app.emit(
+        "secretary://event",
+        json!({"type": "done", "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
+    )
+    .ok();
+    let full = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
+    if !full.trim().is_empty() {
+        harness::db::secretary_append("assistant", &full).ok();
+    }
+    // TTS: озвучить ответ, если включён и не вглушён
+    let appc = app.clone();
+    if harness::appcfg::load().tts_enabled && !harness::appcfg::load().tts_muted && !full.trim().is_empty() {
+        tokio::spawn(async move {
+            match harness::tts::speak_b64(&harness::appcfg::load(), &full).await {
+                Ok(b64) => appc.emit("tts_audio", json!({ "data": b64 })).ok(),
+                Err(e) => appc.emit("tts_audio", json!({ "error": err(e) })).ok(),
+            }
+        });
+    }
+    result.map_err(err)
+}
+
+/// Озвучить текст через локальный TTS (базы — из data/config.json).
+/// Mute глушит и явную команду. Возвращает base64 аудио (webview проигрывает `<audio>`).
+#[tauri::command]
+async fn tts_speak(app: tauri::AppHandle, text: String) -> Result<Option<String>, String> {
+    let cfg = harness::appcfg::load();
+    if !cfg.tts_enabled || cfg.tts_muted {
+        return Ok(None);
+    }
+    let b64 = harness::tts::speak_b64(&cfg, &text).await.map_err(err)?;
+    app.emit("tts_audio", json!({ "data": b64 })).ok();
+    Ok(Some(b64))
+}
+
+#[tauri::command]
+fn tts_set_muted(muted: bool) -> bool {
+    let mut cfg = harness::appcfg::load();
+    cfg.tts_muted = muted;
+    harness::appcfg::save(&cfg).ok();
+    cfg.tts_muted
+}
+
+/// Настройки data/config.json (глобальный лимит задач, TTS, STT auto-stop).
+#[tauri::command]
+fn app_cfg_get() -> harness::appcfg::AppCfg {
+    harness::appcfg::load()
+}
+
+#[tauri::command]
+fn app_cfg_set(cfg: harness::appcfg::AppCfg) -> Result<harness::appcfg::AppCfg, String> {
+    harness::appcfg::save(&cfg).map_err(err)?;
+    Ok(cfg)
 }
 
 fn main() {
@@ -790,11 +1086,19 @@ fn main() {
     migrate_gui(&root, &data);
     let conf = gui_dir(&root, &data);
     std::fs::create_dir_all(&conf).ok();
+    // задача 41226: `<exe>/data` — todo.db, notes.json, config.json (всё переносимо)
+    let app_data = harness::config::app_data_dir(exe.as_deref());
+    harness::appcfg::init(&app_data);
+    harness::notes::init(&app_data);
+    if let Err(e) = harness::db::init(&app_data.join("todo.db")) {
+        eprintln!("todo.db не открылся: {e:#}");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             root,
             data,
+            app_data,
             conf,
             mic: std::sync::Mutex::new(None),
             stop: harness::cancel::stop_ref(),
@@ -858,6 +1162,83 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // Задача 41226: ядро шлёт события GUI (plan_updated/task_updated/
+            // queue_updated/task_started/mic_auto_stopped) через общий мост.
+            let ev_app = app.handle().clone();
+            harness::events::set_emitter(move |name, payload| {
+                ev_app.emit(name, payload).ok();
+            });
+
+            // Стартер задач: todo_start создаёт НОВУЮ сессию в workspace проекта
+            // (регистрация проекта при отсутствии — активный workspace не меняется)
+            // и запускает prompt задачи фоном. Синхронная часть возвращает session_id.
+            let st_app = app.handle().clone();
+            harness::db::set_starter(Box::new(move |task_id| {
+                let app = st_app.clone();
+                let task = harness::db::get(task_id)
+                    .map_err(err)?
+                    .ok_or_else(|| format!("задача не найдена: {task_id}"))?;
+                let ws_path = task
+                    .workspace_path
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "задача без workspace_path — некуда запускать".to_string())?;
+                let state = app.state::<AppState>();
+                // совпадение с уже зарегистрированным проектом или регистрация нового
+                let ws = workspaces::add_workspace(&state.conf, ws_path, None, None).map_err(err)?;
+                let settings = providers::load_settings(&state.conf);
+                let provider = task
+                    .model_id
+                    .as_deref()
+                    .and_then(|m| {
+                        settings
+                            .providers
+                            .iter()
+                            .find(|p| p.models.iter().any(|x| x.id == m))
+                            .map(|p| p.id.clone())
+                    })
+                    .or_else(|| Some(settings.active_provider.clone()));
+                let meta = workspaces::create_session(
+                    &state.data,
+                    &ws,
+                    Some(task.title.as_str()),
+                    Some(settings.profile_id.as_str()),
+                    provider.as_deref(),
+                    task.model_id.as_deref(),
+                )
+                .map_err(err)?;
+                // сам ход — фоном, чтобы tool-вызов todo_start не ждал всю работу
+                let app2 = app.clone();
+                let ws2 = ws.clone();
+                let sid = meta.id.clone();
+                let prompt = task
+                    .prompt
+                    .clone()
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| task.title.clone());
+                tokio::spawn(async move {
+                    let state = app2.state::<AppState>();
+                    if let Err(e) = run_text(
+                        app2.clone(),
+                        state,
+                        ws2,
+                        sid,
+                        prompt,
+                        Vec::new(),
+                        None,
+                        None,
+                        None,
+                        Some(PLAN_INSTRUCTION.to_string()),
+                    )
+                    .await
+                    {
+                        eprintln!("ход задачи Todo: {e}");
+                    }
+                });
+                Ok(meta.id)
+            }));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -922,7 +1303,35 @@ fn main() {
             stt_transcribe,
             stop_turn,
             answer_question,
-            pick_folder
+            pick_folder,
+            todo_list,
+            todo_get,
+            todo_add,
+            todo_update,
+            todo_delete,
+            todo_start,
+            todo_stop,
+            todo_complete,
+            todo_queue_list,
+            todo_reorder_queue,
+            todo_start_next,
+            todo_remove_from_queue,
+            task_types_list,
+            task_types_upsert,
+            task_types_delete,
+            notes_list,
+            notes_get,
+            notes_create,
+            notes_update,
+            notes_delete,
+            plan_get_cmd,
+            secretary_messages_list,
+            secretary_send,
+            secretary_clear_history,
+            tts_speak,
+            tts_set_muted,
+            app_cfg_get,
+            app_cfg_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");

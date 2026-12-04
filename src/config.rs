@@ -62,6 +62,9 @@ pub struct Config {
     pub allowed_tools: Vec<String>,
     /// MCP-серверы, включённые в профиль этого хода. Пусто — MCP не попадает в контекст.
     pub mcp_servers: Vec<crate::mcp::McpServer>,
+    /// Дополнительно к системному промпту (задача 41226: инструкция про plan_set
+    /// для сессий, запущенных из глобального Todo).
+    pub extra_system: Option<String>,
     /// Открытые вопросы `ask_user`: GUI отвечает командой answer_question, REPL — строкой.
     pub ask: crate::ask::AskRegistry,
     /// Где ждать ответ на вопрос.
@@ -121,6 +124,16 @@ pub fn data_root(exe: Option<&Path>) -> PathBuf {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     base.join(crate::workspaces::DATA_DIR)
+}
+
+/// Корень данных задачи 41226 рядом с exe: `<exe>/data` — `todo.db`, `notes.json`,
+/// `config.json`. Переносимо вместе с exe; никаких `%APPDATA%`.
+pub fn app_data_dir(exe: Option<&Path>) -> PathBuf {
+    let base = exe
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("data")
 }
 
 /// Каталог конфигурации GUI (настройки, провайдеры, профили, список проектов, архив):
@@ -238,6 +251,7 @@ impl Config {
             profile_prompt: None,
             allowed_tools: Vec::new(),
             mcp_servers: Vec::new(),
+            extra_system: None,
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
         })

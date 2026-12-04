@@ -155,6 +155,11 @@ pub async fn run_turn(
     let mut stats = TurnStats::default();
     stats.turn_id = turn_id;
     let cap = cfg.max_tool_rounds.max(1);
+    // id сессии для plan-инструментов — имя файла jsonl (`s-…`)
+    let session_id = cfg
+        .session_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned());
     // Защита от топтания на месте: тот же вызов с тем же результат n раз подряд.
     let mut guard = crate::loopguard::LoopGuard::new(cfg.loop_repeats);
     let mut looped = false;
@@ -287,7 +292,7 @@ pub async fn run_turn(
                     }
                 }
             } else {
-                match tools::execute_in_out(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args, &cfg.stt).await {
+                match tools::execute_in_out_session(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args, &cfg.stt, session_id.as_deref()).await {
                     Ok(v) => v,
                     Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
                 }

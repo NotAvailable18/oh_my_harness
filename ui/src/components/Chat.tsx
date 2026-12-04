@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, GuiSettings, Profile, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, GuiSettings, PlanStep, PlanSummary, Profile, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
 import { insertsTranscript } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
@@ -8,6 +8,7 @@ import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
 import type { MicApi } from "../lib/bridge";
 import ModelPicker from "./ModelPicker";
+import PlanWidget from "./PlanWidget";
 
 interface Props {
   blocks: Block[];
@@ -55,6 +56,8 @@ interface Props {
   onCompact: () => void;
   /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
   onAnswer?: (id: string, answers: Record<string, string>) => void;
+  /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
+  plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
 }
 
 const HINTS = [
@@ -388,6 +391,12 @@ export default function Chat(p: Props) {
           </button>
         </div>
       </header>
+
+      {p.plan && p.plan.steps.length > 0 && (
+        <div className="plan-wrap">
+          <PlanWidget steps={p.plan.steps} summary={p.plan.summary} />
+        </div>
+      )}
 
       {p.blocks.length === 0 ? (
         <div className="blank">

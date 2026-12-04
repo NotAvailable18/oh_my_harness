@@ -19,6 +19,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cfg(dir: &PathBuf, budget: usize) -> Config {
     Config {
+        extra_system: None,
         name: "Test".into(),
         base_url: "http://unused.invalid/v1".into(),
         model: "scripted".into(),
