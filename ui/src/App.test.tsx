@@ -545,6 +545,35 @@ describe("App mount", () => {
     });
   }, 30000);
 
+  it("черновик «Новый чат»: модель переключается и достаётся созданной сессии", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const card = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!card) throw new Error("карточка проекта не найдена");
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
+
+    const pill = () => screen.getByTitle("Модель: поиск по всем провайдерам");
+    fireEvent.click(screen.getByTitle("Создать сессию"));
+    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1), { timeout: 4000 });
+
+    // черновик: пилла показывает глобальную модель и ЕЁ МОЖНО переключить
+    expect(pill().textContent).toContain("qwen3.8-flash-next-gyro");
+    fireEvent.click(pill());
+    fireEvent.click(screen.getByText("deepseek-chat"));
+    await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });
+
+    // первое сообщение создаёт сессию — она получает выбранную в черновике модель
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "первое сообщение" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+    await waitFor(() => expect(screen.queryByText("Новый чат")).toBeNull(), { timeout: 12000 });
+    await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });
+  }, 30000);
+
   it("иконка в шапке «Сессии» — только черновик: сессия появляется после первого сообщения", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {

@@ -985,9 +985,20 @@ export default function App() {
     await backend.saveSettings(next);
   }
 
-  /** выбор модели в шапке чата: привязать к ТЕКУЩЕЙ сессии, а не ко всем сразу */
+  /** выбор модели в шапке чата: привязать к ТЕКУЩЕЙ сессии, а не ко всем сразу.
+      Сессии ещё нет (черновик «Новый чат») — переключаем глобальную модель:
+      первое сообщение создаст сессию уже с ней */
   async function bindSessionModel(providerId: string, modelId: string) {
-    if (!backend || !wsId || !sessionId) return;
+    if (!backend || !wsId) return;
+    if (!sessionId) {
+      await patchSettings((s) => ({
+        ...s,
+        active_provider: providerId,
+        selected_model: modelId,
+        providers: s.providers.map((pr) => (pr.id === providerId ? { ...pr, selected_model: modelId } : pr)),
+      }));
+      return;
+    }
     try {
       await backend.setSessionModel(wsId, sessionId, providerId, modelId);
       setSessions(await backend.listSessions(wsId));
