@@ -90,6 +90,32 @@ export interface AppCfg {
   secretary_model: string | null;
 }
 
+/** Движок TTS с сервера (GET {base}/engines/tts → backends[]). */
+export interface TtsEngine {
+  id: string;
+  display_name?: string | null;
+  available?: boolean;
+  /** пресеты голосов движка (M1…F5 и т.п.) */
+  preset_voices?: string[];
+}
+
+/** Голос TTS с сервера (GET {base}/v1/audio/voices → voices[]). */
+export interface TtsVoiceInfo {
+  id?: string | null;
+  voice_id?: string | null;
+  name?: string | null;
+  /** openai_alias | profile */
+  type?: string | null;
+  language?: string | null;
+}
+
+/** Ответ тоста «движки+голоса с сервера» (команда tts_fetch_voices). */
+export interface TtsVoicesResp {
+  active: string | null;
+  engines: TtsEngine[];
+  voices: TtsVoiceInfo[];
+}
+
 export type PlanStepStatus = "pending" | "doing" | "done" | "skipped";
 
 export interface PlanStep {

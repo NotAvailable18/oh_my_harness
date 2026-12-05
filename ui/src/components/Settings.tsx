@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus } from "../types";
+import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus, TtsVoicesResp } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 import { orderedProviders } from "./ModelPicker";
@@ -96,6 +96,54 @@ export default function Settings(p: Props) {
     const next = structuredClone(cfgDraft);
     mut(next);
     setCfgDraft(next);
+  }
+
+  /** данные TTS с сервера: модели + движки/голоса (кнопка «получить данные с сервера») */
+  const [ttsModels, setTtsModels] = useState<string[] | null>(null);
+  const [ttsServer, setTtsServer] = useState<TtsVoicesResp | null>(null);
+  const [ttsStatus, setTtsStatus] = useState<string | null>(null);
+
+  /** запросить с сервера модели и движки/голоса TTS (как refreshTts в local_ai_assist) */
+  async function fetchTtsData(silent = false) {
+    if (!cfgDraft) return;
+    const base = cfgDraft.tts_base_url.trim();
+    if (!base) {
+      setTtsStatus("укажи base url TTS-сервера");
+      return;
+    }
+    setBusy(true);
+    if (!silent) setTtsStatus("запрос сервера…");
+    try {
+      const [models, voices] = await Promise.all([p.backend.ttsFetchModels(base), p.backend.ttsFetchVoices(base)]);
+      setTtsModels(models);
+      setTtsServer(voices);
+      const active = voices.engines.find((e) => e.id === voices.active);
+      const nPre = active?.preset_voices?.length ?? 0;
+      const nProf = voices.voices.filter((v) => v.type === "profile").length;
+      setTtsStatus(`сервер онлайн — движок: ${voices.active || "?"}, пресетов: ${nPre}, профилей: ${nProf}`);
+    } catch (e) {
+      setTtsModels(null);
+      setTtsServer(null);
+      setTtsStatus(`сервер: ${String(e).slice(0, 140)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // при открытии вкладки TTS — тихая попытка достать сервер (как init в local_ai_assist)
+  const ttsFetchedRef = useRef(false);
+  useEffect(() => {
+    if (tab === "tts" && !ttsFetchedRef.current) {
+      ttsFetchedRef.current = true;
+      void fetchTtsData(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  /** подпись пресет-голоса: M1/F3 → «мужской 1 (M1)» */
+  function voiceLabel(v: string): string {
+    const m = /^(M|F)(\d+)$/.exec(v);
+    return m ? `${m[1] === "M" ? "мужской" : "женский"} ${m[2]} (${v})` : v;
   }
 
   /** проверка TTS: сохраняем черновик и просим ядро озвучить фразу */
@@ -369,17 +417,78 @@ export default function Settings(p: Props) {
                 <label>TTS-сервер (base url)</label>
                 <input type="text" value={cfgDraft.tts_base_url} placeholder="http://127.0.0.1:8080" onChange={(e) => patchCfg((c) => (c.tts_base_url = e.target.value))} />
               </div>
-              <p className="hint-inline">OpenAI-совместимый сервер: POST {"{base}/v1/audio/speech"} — как в local_ai_assist, ключ не нужен.</p>
+              <p className="hint-inline">
+                OpenAI-совместимый сервер: POST {"{base}/v1/audio/speech"} — как в local_ai_assist, ключ не нужен.
+                Движки и голоса тянутся с сервера: {"{base}/v1/models"}, {"{base}/engines/tts"}, {"{base}/v1/audio/voices"}.
+              </p>
+              <div className="field">
+                <label>Данные с сервера</label>
+                <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                  <button className="btn" disabled={busy} onClick={() => void fetchTtsData()}>
+                    📡 Получить данные с сервера
+                  </button>
+                  {ttsStatus && <span className="hint-inline" style={{ margin: 0 }}>{ttsStatus}</span>}
+                </div>
+              </div>
               <div className="grid2">
                 <div className="field">
                   <label>Модель TTS</label>
-                  <input type="text" value={cfgDraft.tts_model ?? ""} placeholder="tts-1 (по умолчанию)" onChange={(e) => patchCfg((c) => (c.tts_model = e.target.value.trim() || null))} />
+                  {ttsModels ? (
+                    <select value={cfgDraft.tts_model ?? ""} onChange={(e) => patchCfg((c) => (c.tts_model = e.target.value || null))}>
+                      <option value="">по умолчанию — активный движок</option>
+                      {ttsModels.map((id) => (
+                        <option key={id} value={id}>{id}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input type="text" value={cfgDraft.tts_model ?? ""} placeholder="tts-1 (по умолчанию)" onChange={(e) => patchCfg((c) => (c.tts_model = e.target.value.trim() || null))} />
+                  )}
                 </div>
                 <div className="field">
                   <label>Голос</label>
-                  <input type="text" value={cfgDraft.tts_voice ?? ""} placeholder="default" onChange={(e) => patchCfg((c) => (c.tts_voice = e.target.value.trim() || null))} />
+                  {ttsServer ? (
+                    <select value={cfgDraft.tts_voice ?? "default"} onChange={(e) => patchCfg((c) => (c.tts_voice = e.target.value === "default" ? null : e.target.value))}>
+                      <option value="default">голос движка по умолчанию</option>
+                      {(() => {
+                        const active = ttsServer.engines.find((e) => e.id === ttsServer.active);
+                        const presets = active?.preset_voices ?? [];
+                        const profiles = ttsServer.voices.filter((v) => v.type === "profile");
+                        const aliases = ttsServer.voices.filter((v) => v.type !== "profile");
+                        return (
+                          <>
+                            {presets.map((v) => (
+                              <option key={`p:${v}`} value={v}>{voiceLabel(v)}</option>
+                            ))}
+                            {profiles.map((v) => {
+                              const id = v.id || v.voice_id || "";
+                              return (
+                                <option key={`pr:${id}`} value={id}>
+                                  {v.name || "профиль"} · профиль{v.language ? ` (${v.language})` : ""}
+                                </option>
+                              );
+                            })}
+                            {aliases.length > 0 && (
+                              <optgroup label="OpenAI-алиасы (все = голос по умолчанию)">
+                                {aliases.map((v) => {
+                                  const id = v.id || v.voice_id || "";
+                                  return <option key={`a:${id}`} value={id}>{v.name || id}</option>;
+                                })}
+                              </optgroup>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </select>
+                  ) : (
+                    <input type="text" value={cfgDraft.tts_voice ?? ""} placeholder="default" onChange={(e) => patchCfg((c) => (c.tts_voice = e.target.value.trim() || null))} />
+                  )}
                 </div>
               </div>
+              {ttsServer && (
+                <p className="hint-inline">
+                  Движки: {ttsServer.engines.map((e) => `${e.display_name || e.id}${e.available === false ? " (недоступен)" : ""}`).join(", ") || "—"}
+                </p>
+              )}
               <div className="field">
                 <label>Проверка связи</label>
                 <button className="btn" disabled={busy} onClick={() => void checkTts()}>

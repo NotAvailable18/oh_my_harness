@@ -1087,6 +1087,25 @@ fn tts_set_muted(muted: bool) -> bool {
     cfg.tts_muted
 }
 
+/// Модели TTS с сервера: GET {base}/v1/models. `base` — из поля UI (может
+/// быть ещё не сохранён); пустой → берётся tts_base_url из data/config.json.
+#[tauri::command]
+async fn tts_fetch_models(base: Option<String>) -> Result<Vec<String>, String> {
+    let b = base
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| harness::appcfg::load().tts_base_url);
+    harness::tts::models(&b).await.map_err(err)
+}
+
+/// Движки и голоса TTS с сервера: GET {base}/engines/tts + GET {base}/v1/audio/voices.
+#[tauri::command]
+async fn tts_fetch_voices(base: Option<String>) -> Result<serde_json::Value, String> {
+    let b = base
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| harness::appcfg::load().tts_base_url);
+    harness::tts::voices(&b).await.map_err(err)
+}
+
 /// Настройки data/config.json (глобальный лимит задач, TTS, STT auto-stop).
 #[tauri::command]
 fn app_cfg_get() -> harness::appcfg::AppCfg {
@@ -1355,6 +1374,8 @@ fn main() {
             secretary_clear_history,
             tts_speak,
             tts_set_muted,
+            tts_fetch_models,
+            tts_fetch_voices,
             app_cfg_get,
             app_cfg_set
         ])

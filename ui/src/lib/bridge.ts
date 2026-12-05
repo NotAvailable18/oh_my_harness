@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 
@@ -147,6 +147,10 @@ export interface Backend {
   // ── TTS / настройки data/config.json ──
   ttsSpeak(text: string): Promise<string | null>;
   ttsSetMuted(muted: boolean): Promise<boolean>;
+  /** модели TTS с сервера: GET {base}/v1/models (как tts_models в local_ai_assist) */
+  ttsFetchModels(base: string): Promise<string[]>;
+  /** движки и голоса с сервера: GET {base}/engines/tts + GET {base}/v1/audio/voices */
+  ttsFetchVoices(base: string): Promise<TtsVoicesResp>;
   appCfgGet(): Promise<AppCfg>;
   appCfgSet(cfg: AppCfg): Promise<AppCfg>;
   /** управление нативным окном (в mock — no-op) */
@@ -294,6 +298,8 @@ async function tauriBridge(): Promise<Backend> {
     secretaryClear: () => invoke<number>("secretary_clear_history"),
     ttsSpeak: (text) => invoke<string | null>("tts_speak", { text }),
     ttsSetMuted: (muted) => invoke<boolean>("tts_set_muted", { muted }),
+    ttsFetchModels: (base) => invoke<string[]>("tts_fetch_models", { base }),
+    ttsFetchVoices: (base) => invoke<TtsVoicesResp>("tts_fetch_voices", { base }),
     appCfgGet: () => invoke<AppCfg>("app_cfg_get"),
     appCfgSet: (cfg) => invoke<AppCfg>("app_cfg_set", { cfg }),
     win: {
@@ -1504,6 +1510,20 @@ export function mockBackend(): Backend {
       mockCfg.tts_muted = muted;
       return muted;
     },
+    // мок «сервера» VoiceStudio: движки/голоса для отладки UI без реального TTS
+    ttsFetchModels: async () => ["tts-1", "kokoro", "edge-tts"],
+    ttsFetchVoices: async () => ({
+      active: "kokoro",
+      engines: [
+        { id: "kokoro", display_name: "Kokoro", available: true, preset_voices: ["M1", "M2", "F1", "F3"] },
+        { id: "edge-tts", display_name: "Edge TTS", available: false, preset_voices: [] },
+      ],
+      voices: [
+        { id: "alloy", name: "alloy", type: "openai_alias", language: null },
+        { id: "nova", name: "nova", type: "openai_alias", language: null },
+        { id: "profile-work", name: "Рабочий", type: "profile", language: "ru" },
+      ],
+    }),
     appCfgGet: async () => ({ ...mockCfg }),
     appCfgSet: async (cfg) => {
       mockCfg = cfg;
