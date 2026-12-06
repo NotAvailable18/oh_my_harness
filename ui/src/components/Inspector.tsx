@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, TurnStats, Workspace } from "../types";
+import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
@@ -24,27 +24,16 @@ interface Props {
   readFileText?: ((rel: string) => Promise<FileText | null>) | null;
   /** картинка проекта как data: URL */
   readFileImage?: ((rel: string) => Promise<string | null>) | null;
-  /** браузер через CDP: вкладки, url, страница, переход */
-  browserTabs?: (() => Promise<BrowserTab[]>) | null;
-  browserOpen?: ((url: string) => Promise<BrowserTab | null>) | null;
-  browserRead?: ((id: string) => Promise<BrowserPage | null>) | null;
-  browserNavigate?: ((id: string, url: string) => Promise<boolean>) | null;
-  browserEval?: ((id: string, expr: string) => Promise<string>) | null;
-  browserActivate?: ((id: string) => Promise<boolean>) | null;
-  browserClose?: ((id: string) => Promise<boolean>) | null;
-  browserShot?: (() => Promise<BrowserShot | null>) | null;
-  /** настоящее webview-окно (wry): свой профиль, JS на странице выполняется */
-  browserWinOpen?: ((url: string) => Promise<BrowserWin | null>) | null;
-  browserWinNavigate?: ((url: string) => Promise<boolean>) | null;
-  browserWinHistory?: ((dir: "back" | "forward") => Promise<boolean>) | null;
-  browserWinReload?: (() => Promise<boolean>) | null;
-  browserWinDevtools?: (() => Promise<boolean>) | null;
-  /** панель сообщает rect слота: окно приставляется к ней */
-  browserWinSlot?: ((slot: SlotRect, dock: boolean) => Promise<boolean>) | null;
-  browserWinInfo?: (() => Promise<BrowserWin | null>) | null;
-  browserWinClose?: (() => Promise<boolean>) | null;
-  /** console.* из этого окна */
-  onConsole?: ((cb: (e: ConsoleEntry) => void) => () => void) | null;
+  /** встроенный браузер: child webview главного окна */
+  browserNavigate?: ((url: string) => Promise<void>) | null;
+  browserBack?: (() => Promise<void>) | null;
+  browserForward?: (() => Promise<void>) | null;
+  browserReload?: (() => Promise<void>) | null;
+  browserCurrentUrl?: (() => Promise<string>) | null;
+  /** панель сообщает rect слота: child webview приставляется к нему; visible=false — спрятать */
+  browserSlot?: ((slot: SlotRect, visible: boolean) => Promise<void>) | null;
+  /** скрыть панель (кнопка в правом верхнем углу) */
+  onHide?: (() => void) | null;
 }
 
 /** вкладка панели: как в DSH — несколько открытых, файл читается своей вкладкой */
@@ -114,53 +103,50 @@ export default function Inspector(p: Props) {
   const [kindFilter, setKindFilter] = useState("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
-  const [btabs, setBtabs] = useState<BrowserTab[]>([]);
-  const [bactive, setBactive] = useState<string | null>(null);
-  const [bpage, setBpage] = useState<BrowserPage | null>(null);
-  const [burl, setBurl] = useState("");
-  const [bshot, setBshot] = useState<BrowserShot | null>(null);
-  const [bbusy, setBbusy] = useState(false);
-  const [bnote, setBnote] = useState<string | null>(null);
-  /** webview-окно браузера: открыто ли, пристегнуто ли, что пишет в console */
-  const [win, setWin] = useState<BrowserWin | null>(null);
-  const [dock, setDock] = useState(true);
-  const [consoleLines, setConsoleLines] = useState<ConsoleEntry[]>([]);
+  /** встроенный браузер: адресная строка и rect слота */
+  const [addr, setAddr] = useState("");
   const slotRef = useRef<HTMLDivElement | null>(null);
+  const lastRect = useRef<SlotRect>({ x: 0, y: 0, w: 1, h: 1 });
 
   // в новом диалоге метрик нет: вкладка «Метрики» доступна, когда придут данные
   const hasMetrics = Boolean(p.stats) || p.running;
   const activeTab = tabs.find((t) => t.id === active) ?? tabs[0];
 
-  // вкладки браузера подтягиваем, когда открыта вкладка «Браузер»
+  // адресная строка показывает, что сейчас открыто в child webview
   useEffect(() => {
-    if (activeTab?.kind !== "browser" || !p.browserTabs) return;
-    void p
-      .browserTabs()
-      .then((t) => {
-        setBtabs(t);
-        if (t.length && !bactive) void readFirst(t);
-      })
-      .catch(() => setBtabs([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab?.kind, p.browserTabs]);
+    if (activeTab?.kind !== "browser" || !p.browserCurrentUrl) return;
+    void p.browserCurrentUrl().then((u) => setAddr(u)).catch(() => null);
+  }, [activeTab?.kind, p.browserCurrentUrl]);
 
-  // console.* из webview-окна: подписываемся, когда backend появился
+  // rect слота: child webview приставляется к слоту; при уходе с вкладки прячем его
   useEffect(() => {
-    if (!p.onConsole) return;
-    const un = p.onConsole((e) => setConsoleLines((prev) => [...prev.slice(-199), e]));
-    return un;
-  }, [p.onConsole]);
-
-  // пристёгиваем окно к слоту: rect меряем в CSS px, dpr берём с экрана
-  useEffect(() => {
-    if (!win || !dock || !p.browserWinSlot) return;
+    const report = (visible: boolean) => {
+      if (!p.browserSlot) return;
+      const r = slotRef.current?.getBoundingClientRect();
+      const rect = r ? { x: r.left, y: r.top, w: r.width, h: r.height } : lastRect.current;
+      lastRect.current = rect;
+      void p.browserSlot(rect, visible && rect.w > 2 && rect.h > 2).catch(() => null);
+    };
+    if (!p.open || activeTab?.kind !== "browser") {
+      report(false);
+      return;
+    }
+    report(true);
     const el = slotRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    void p
-      .browserWinSlot({ x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }, true)
-      .catch(() => null);
-  }, [win, dock, p.browserWinSlot]);
+    const ro = new ResizeObserver(() => report(true));
+    if (el) ro.observe(el);
+    const onWinResize = () => report(true);
+    window.addEventListener("resize", onWinResize);
+    // панель разворачивается анимацией, а тело панели держит ширину --inspector
+    // (слот при этом не меняет размер) — после разворота перепередать слот ещё раз,
+    // иначе child webview остаётся скрытым/чёрным
+    const t = window.setTimeout(() => report(true), 320);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", onWinResize);
+      window.clearTimeout(t);
+    };
+  }, [activeTab?.kind, p.browserSlot, p.open]);
 
   function patch(id: number, changes: Partial<PanelTab>) {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
@@ -208,6 +194,9 @@ export default function Inspector(p: Props) {
 
   /** закрыть вкладку: последнюю тоже можно, панель тогда показывает Start */
   function closeTab(id: number) {
+    // закрыли вкладку браузера — выгружаем страницу, чтобы при следующем открытии не висел старый сайт
+    const closing = tabs.find((t) => t.id === id);
+    if (closing?.kind === "browser") void p.browserNavigate?.("about:blank").catch(() => null);
     setTabs((prev) => {
       const i = prev.findIndex((t) => t.id === id);
       if (i < 0) return prev;
@@ -294,132 +283,15 @@ export default function Inspector(p: Props) {
     });
   }
 
-  /* ── браузер ── */
+  /* ── встроенный браузер ── */
 
-  async function readFirst(list: BrowserTab[]) {
-    const page = list.find((t) => t.ty === "page") ?? list[0];
-    setBactive(page.id);
-    await readPage(page.id);
-  }
-
-  async function readPage(id: string) {
-    if (!p.browserRead) return;
-    setBbusy(true);
-    setBnote(null);
-    try {
-      const page = await p.browserRead(id);
-      setBpage(page);
-      if (page) setBurl(page.url);
-      if (!page) setBnote("страница не читается: CDP ничего не вернул");
-    } catch (e) {
-      setBnote(`CDP не ответил: ${(e as Error).message}`);
-    } finally {
-      setBbusy(false);
-    }
-  }
-
-  async function selectBrowserTab(t: BrowserTab) {
-    setBactive(t.id);
-    if (p.browserActivate) await p.browserActivate(t.id).catch(() => null);
-    await readPage(t.id);
-  }
-
-  async function go(url: string) {
-    if (!url.trim()) return;
-    setBbusy(true);
-    setBnote(null);
-    try {
-      if (win && p.browserWinNavigate) {
-        await p.browserWinNavigate(url.trim());
-        setWin((w) => (w ? { ...w, url: url.trim() } : w));
-        return;
-      }
-      if (bactive && p.browserNavigate) {
-        await p.browserNavigate(bactive, url.trim());
-        await readPage(bactive);
-      } else if (p.browserOpen) {
-        const t = await p.browserOpen(url.trim());
-        if (t) {
-          setBtabs((x) => [...x, t]);
-          setBactive(t.id);
-          await readPage(t.id);
-        }
-      }
-    } catch (e) {
-      setBnote(`переход не получился: ${(e as Error).message}`);
-    } finally {
-      setBbusy(false);
-    }
-  }
-
-  async function nav(expr: string) {
-    setBbusy(true);
-    setBnote(null);
-    try {
-      if (win) {
-        // история и перезагрузка webview-окна, не CDP-вкладки
-        if (expr === "history.back()" && p.browserWinHistory) await p.browserWinHistory("back");
-        else if (expr === "history.forward()" && p.browserWinHistory) await p.browserWinHistory("forward");
-        else if (expr === "location.reload()" && p.browserWinReload) await p.browserWinReload();
-        const info = await p.browserWinInfo?.().catch(() => null);
-        if (info?.url) setBurl(info.url);
-        return;
-      }
-      if (!bactive || !p.browserEval) return;
-      await p.browserEval(bactive, expr);
-      await readPage(bactive);
-    } catch (e) {
-      setBnote(`CDP не ответил: ${(e as Error).message}`);
-    } finally {
-      setBbusy(false);
-    }
-  }
-
-  /* ── webview-окно браузера (wry): JS выполняется, профиль отдельный ── */
-
-  function toggleDock(next: boolean) {
-    setDock(next);
-    if (!win || !p.browserWinSlot) return;
-    const r = slotRef.current?.getBoundingClientRect();
-    if (!r) return;
-    void p
-      .browserWinSlot({ x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }, next)
-      .catch(() => null);
-  }
-
-  async function openWin() {
-    if (!p.browserWinOpen) return;
-    try {
-      const w = await p.browserWinOpen(burl.trim() || "https://example.com");
-      if (w) setWin(w);
-      else setBnote("окно не открылось");
-    } catch (e) {
-      setBnote(`окно не открылось: ${(e as Error).message}`);
-    }
-  }
-
-  async function closeWin() {
-    if (!p.browserWinClose) return;
-    try {
-      if (await p.browserWinClose()) setWin(null);
-    } catch (e) {
-      setBnote(`окно не закрылось: ${(e as Error).message}`);
-    }
-  }
-
-  async function screenshot() {
-    if (!p.browserShot) return;
-    setBbusy(true);
-    setBnote(null);
-    try {
-      const s = await p.browserShot();
-      setBshot(s);
-      if (!s) setBnote("окно браузера не найдено");
-    } catch (e) {
-      setBnote(`снимок не получился: ${(e as Error).message}`);
-    } finally {
-      setBbusy(false);
-    }
+  /** переход по адресной строке: без схемы считаем https:// */
+  function go() {
+    const u = addr.trim();
+    if (!u || !p.browserNavigate) return;
+    const url = /^(https?:|about:|data:)/i.test(u) ? u : `https://${u}`;
+    setAddr(url);
+    void p.browserNavigate(url).catch(() => null);
   }
 
   const s = p.stats;
@@ -457,6 +329,13 @@ export default function Inspector(p: Props) {
         <button className="tab add" title="новая вкладка" onClick={() => openTab("start")}>
           +
         </button>
+        <button
+          className="panelhide"
+          title="скрыть панель"
+          onClick={() => p.onHide?.()}
+        >
+          ×
+        </button>
       </div>
 
       <div className="body">
@@ -471,10 +350,6 @@ export default function Inspector(p: Props) {
                 </button>
               ))}
             </div>
-            <p className="hint-inline">
-              Start — это вкладка: «+» в полосе открывает её, выбор строки открывает саму вкладку.
-              Терминала и diff-вью в этой панели нет.
-            </p>
           </div>
         )}
         {activeTab?.kind === "session" && (
@@ -718,124 +593,26 @@ export default function Inspector(p: Props) {
         {activeTab?.kind === "browser" && (
           <div className="browserpanel">
             <div className="browsernav">
-              <button className="ghost" title="назад" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("history.back()")}>
+              <button className="ghost" title="назад" onClick={() => void p.browserBack?.().catch(() => null)}>
                 ←
               </button>
-              <button className="ghost" title="вперёд" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("history.forward()")}>
+              <button className="ghost" title="вперёд" onClick={() => void p.browserForward?.().catch(() => null)}>
                 →
               </button>
-              <button className="ghost" title="перезагрузить" disabled={bbusy || (!win && !bactive)} onClick={() => void nav("location.reload()")}>
+              <button className="ghost" title="перезагрузить" onClick={() => void p.browserReload?.().catch(() => null)}>
                 ⟳
               </button>
               <input
                 type="text"
-                value={burl}
-                placeholder="адрес HTTP(S)"
-                onChange={(e) => setBurl(e.target.value)}
+                value={addr}
+                placeholder="адрес страницы…"
+                onChange={(e) => setAddr(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void go(burl);
+                  if (e.key === "Enter") go();
                 }}
               />
-              <button className="btn" disabled={bbusy || !burl.trim()} onClick={() => void go(burl)}>
-                ➤
-              </button>
-              <button className="ghost" title="снимок окна браузера" disabled={bbusy || !p.browserShot} onClick={() => void screenshot()}>
-                снимок
-              </button>
             </div>
-            {p.browserWinOpen && (
-              <div className="winrow">
-                <button className="ghost" title="рендерить страницу в webview-окне: там выполняется JS" onClick={() => void openWin()}>
-                  в окне
-                </button>
-                <button className="ghost" title="DevTools этого окна (F12)" onClick={() => void p.browserWinDevtools?.().catch(() => null)}>
-                  F12
-                </button>
-                <label className="docklab" title="пришпионовать окно к слоту панели">
-                  <input type="checkbox" checked={dock} onChange={(e) => toggleDock(e.target.checked)} />
-                  пристегнуть
-                </label>
-                {win && (
-                  <button className="ghost" title="закрыть webview-окно" onClick={() => void closeWin()}>
-                    закрыть окно
-                  </button>
-                )}
-                {win && <span className="hint-inline">{win.profile}</span>}
-              </div>
-            )}
-            {bnote && <div className="warn-note">⚠ {bnote}</div>}
-            {bbusy && <div className="empty">ждёт ответ CDP…</div>}
-            <div className="filelist btabs">
-              {btabs.length === 0 && (
-                <div className="empty">
-                  вкладок нет: браузер нужно запустить с --remote-debugging-port=9222
-                </div>
-              )}
-              {btabs.map((t) => (
-                <button
-                  key={t.id}
-                  className={`frow ${t.id === bactive ? "on" : ""}`}
-                  title={`${t.url} · id ${t.id}`}
-                  onClick={() => void selectBrowserTab(t)}
-                >
-                  <span>{t.ty === "page" ? "▸" : "·"}</span>
-                  <b>{t.title}</b>
-                  <em>{t.url}</em>
-                </button>
-              ))}
-            </div>
-            {win && dock ? (
-              <div className="pageview">
-                <div className="purl">{win.url || burl || "—"} · webview-окно</div>
-                <div className="slot" ref={slotRef}>
-                  <span className="hint-inline">
-                    страница рендерится в webview-окне, пристёгнутом к этому месту: там выполняется её JS.
-                  </span>
-                </div>
-              </div>
-            ) : bpage ? (
-              <div className="pageview">
-                <div className="purl">{bpage.title || "(без заголовка)"} · {bpage.url}</div>
-                {bpage.srcdoc ? (
-                  <iframe
-                    className="pageframe"
-                    title={bpage.title || "страница"}
-                    srcDoc={bpage.srcdoc}
-                    sandbox="allow-same-origin"
-                  />
-                ) : (
-                  <div className="ptext">{bpage.text || "страница пустая"}</div>
-                )}
-                {bpage.links.length > 0 && (
-                  <div className="plinks">
-                    {bpage.links.map((l, i) => (
-                      <button key={i} className="plink" title={l.href} onClick={() => void go(l.href)}>
-                        {l.text || l.href}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : null}
-            {bshot && !bpage?.srcdoc && <img className="thumb" src={bshot.data} alt={bshot.rel} />}
-            {consoleLines.length > 0 && (
-              <div className="sec console">
-                <h3>console webview-окна</h3>
-                {consoleLines.map((l, i) => (
-                  <div key={i} className={`cline ${l.level}`}>
-                    <span>{l.level}</span>
-                    <b>{l.text}</b>
-                  </div>
-                ))}
-              </div>
-            )}
-            <p className="hint-inline">
-              «в окне» — настоящий webview (wry) с отдельным профилем `exe/browser-profile`: страница
-              рендерится и выполняет свои скрипты, F12 открывает DevTools этого окна. Без окна панель
-              показывает разметку, полученную по CDP, без выполнения скриптов: это превью документа,
-              а не вкладка браузера. История, переход и перезагрузка идут в окно, если оно открыто,
-              иначе — по CDP-WebSocket в реальную вкладку.
-            </p>
+            <div className="slot" ref={slotRef} />
           </div>
         )}
       </div>

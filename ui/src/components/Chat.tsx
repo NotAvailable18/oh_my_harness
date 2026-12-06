@@ -542,7 +542,7 @@ export default function Chat(p: Props) {
           {p.error && <div className="warn-note">⚠ {p.error}</div>}
         </div>
       ) : (
-        <>
+        <div className="tlwrap">
           <div className="tl" ref={bindScroller}>
           <div className="tl-inner">
             {p.blocks.map((b) => (
@@ -573,7 +573,7 @@ export default function Chat(p: Props) {
             ↓ ниже
           </button>
         )}
-        </>
+        </div>
       )}
 
       <footer className="composer">

@@ -34,6 +34,6 @@ pub mod stt;
 pub mod tts;
 pub mod cancel;
 pub mod files;
-pub mod browser;
+pub mod shell_bridge;
 pub mod tools;
 pub mod workspaces;

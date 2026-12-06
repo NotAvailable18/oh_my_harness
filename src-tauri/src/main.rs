@@ -16,7 +16,8 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
-mod browser_win;
+mod embedded_browser;
+mod self_test_browser;
 
 struct AppState {
     root: PathBuf,
@@ -225,71 +226,6 @@ fn read_text(
     )
     .map_err(err)?;
     Ok(json!({ "rel": rel, "text": text, "truncated": truncated, "kind": kind }))
-}
-
-/// Вкладки браузера через CDP (порт 9222).
-#[tauri::command]
-async fn browser_tabs(base: Option<String>) -> Result<Value, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    let tabs = harness::browser::tabs(&b).await.map_err(err)?;
-    Ok(json!(tabs))
-}
-
-#[tauri::command]
-async fn browser_open(url: String, base: Option<String>) -> Result<Value, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    let t = harness::browser::open(&b, &url).await.map_err(err)?;
-    Ok(json!(t))
-}
-
-/// Снимок окна браузера как data: URL для показа в панели.
-#[tauri::command]
-async fn browser_shot(state: State<'_, AppState>, title: Option<String>, workspace_id: String) -> Result<Value, String> {
-    let ws = find_ws(&state, &workspace_id)?;
-    let dirs = project(&state, &ws);
-    let t = title.unwrap_or_else(|| "Chrome".to_string());
-    let shot = harness::browser::screenshot(&dirs.temp, "temp", &t).map_err(err)?;
-    let bytes = std::fs::read(&shot.path).map_err(err)?;
-    Ok(json!({
-        "rel": shot.rel,
-        "data": harness::browser::png_data_url(&bytes),
-        "width": shot.width,
-        "height": shot.height
-    }))
-}
-
-/// Что на странице: заголовок, текст и ссылки. Это то, чего не хватало —
-/// по HTTP CDP страницу прочитать нельзя, нужен WebSocket.
-#[tauri::command]
-async fn browser_read(id: String, base: Option<String>) -> Result<Value, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    let page = harness::browser::read_page(&b, &id).await.map_err(err)?;
-    Ok(json!(page))
-}
-
-#[tauri::command]
-async fn browser_navigate(id: String, url: String, base: Option<String>) -> Result<bool, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    harness::browser::navigate(&b, &id, &url).await.map_err(err)
-}
-
-/// Выполнить выражение во вкладке: history.back(), location.reload() и т. п.
-#[tauri::command]
-async fn browser_eval(id: String, expr: String, base: Option<String>) -> Result<String, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    harness::browser::eval_string(&b, &id, &expr).await.map_err(err)
-}
-
-#[tauri::command]
-async fn browser_activate(id: String, base: Option<String>) -> Result<bool, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    harness::browser::call(&b, &format!("json/activate/{id}")).await.map_err(err)
-}
-
-#[tauri::command]
-async fn browser_close(id: String, base: Option<String>) -> Result<bool, String> {
-    let b = base.unwrap_or_else(|| harness::browser::DEFAULT_CDP.to_string());
-    harness::browser::call(&b, &format!("json/close/{id}")).await.map_err(err)
 }
 
 /// «Стоп» в GUI: поднимаем флаг — цикл и чтение SSE смотрят на него на каждом
@@ -1547,22 +1483,13 @@ fn main() {
                 index: None,
             }),
         })
-        // закрытие окна = спрятать в трей, приложение остаётся живым;
-        // браузерное окно пристёгнуто к панели и закрывается как обычное
-        .on_window_event(|window, event| {
-            if window.label() == browser_win::LABEL {
-                return;
+        // закрытие окна = спрятать в трей, приложение остаётся живым
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                window.hide().ok();
             }
-            match event {
-                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-                    browser_win::redock(window.app_handle());
-                }
-                WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    window.hide().ok();
-                }
-                _ => {}
-            }
+            _ => {}
         })
         .setup(|app| {
             // watcher скилов: правки SKILL.md обновляют реестр без перезапуска
@@ -1592,6 +1519,9 @@ fn main() {
                         for w in wins {
                             w.close().ok();
                         }
+                        // headless-браузер самопроверки убиваем до выхода,
+                        // иначе он осядет сиротой в системе
+                        self_test_browser::shutdown();
                         app.exit(0);
                     }
                     "toggle" => {
@@ -1613,6 +1543,14 @@ fn main() {
             let ev_app = app.handle().clone();
             harness::events::set_emitter(move |name, payload| {
                 ev_app.emit(name, payload).ok();
+            });
+
+            // Встроенный браузер: child webview в главном окне + мост для
+            // инструментов preview_html и self_test_browser.
+            embedded_browser::create(app).map_err(|e| anyhow::anyhow!("{e}"))?;
+            harness::shell_bridge::set_preview_html(|html| embedded_browser::preview_html(html));
+            harness::shell_bridge::set_self_test(|action, args, out_dir| {
+                Box::pin(async move { self_test_browser::run(action, args, out_dir).await })
             });
 
             // Стартер задач: todo_start создаёт НОВУЮ сессию в workspace проекта
@@ -1710,22 +1648,13 @@ fn main() {
             read_image,
             project_files,
             read_text,
-            browser_tabs,
-            browser_open,
-            browser_read,
-            browser_navigate,
-            browser_eval,
-            browser_activate,
-            browser_close,
-            browser_shot,
-            browser_win::browser_win_open,
-            browser_win::browser_win_navigate,
-            browser_win::browser_win_history,
-            browser_win::browser_win_reload,
-            browser_win::browser_win_devtools,
-            browser_win::browser_win_slot,
-            browser_win::browser_win_info,
-            browser_win::browser_win_close,
+            embedded_browser::browser_navigate,
+            embedded_browser::browser_back,
+            embedded_browser::browser_forward,
+            embedded_browser::browser_reload,
+            embedded_browser::browser_current_url,
+            embedded_browser::browser_slot,
+            embedded_browser::preview_html,
             create_session,
             get_settings,
             save_settings,

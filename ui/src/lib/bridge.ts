@@ -1,15 +1,12 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
 
 /** блок таймлайна без id: id назначает App */
 export type TimelineBlock = Omit<Block, "id">;
-
-/** последний rect слота, который панель сообщила mock-окну (для тестов) */
-export const mockSlot: { current: SlotRect | null } = { current: null };
 
 export interface MicRecording {
   wav_b64: string;
@@ -49,29 +46,14 @@ export interface Backend {
   projectFiles(workspaceId: string, limit?: number): Promise<FileEntry[]>;
   /** текстовый файл проекта для просмотра с подсветкой */
   readTextFile(workspaceId: string, rel: string): Promise<FileText | null>;
-  /** вкладки браузера через CDP (порт 9222) */
-  browserTabs(): Promise<BrowserTab[]>;
-  browserOpen(url: string): Promise<BrowserTab | null>;
-  /** что на странице: заголовок, текст и ссылки — это уже CDP-WebSocket */
-  browserRead(id: string): Promise<BrowserPage | null>;
-  browserNavigate(id: string, url: string): Promise<boolean>;
-  browserEval(id: string, expr: string): Promise<string>;
-  browserActivate(id: string): Promise<boolean>;
-  browserClose(id: string): Promise<boolean>;
-  /** снимок окна браузера как data: URL */
-  browserShot(workspaceId: string, title?: string): Promise<BrowserShot | null>;
-  /** настоящий webview (wry): отдельное окно с своим профилем, JS выполняется */
-  browserWinOpen(url: string): Promise<BrowserWin | null>;
-  browserWinNavigate(url: string): Promise<boolean>;
-  browserWinHistory(dir: "back" | "forward"): Promise<boolean>;
-  browserWinReload(): Promise<boolean>;
-  browserWinDevtools(): Promise<boolean>;
-  /** панель сообщает rect слота; dock=false — окно живёт своей жизнью */
-  browserWinSlot(slot: SlotRect, dock: boolean): Promise<boolean>;
-  browserWinInfo(): Promise<BrowserWin | null>;
-  browserWinClose(): Promise<boolean>;
-  /** console.* из webview-окна */
-  onConsole(cb: (e: ConsoleEntry) => void): () => void;
+  /** встроенный браузер: child webview главного окна */
+  browserNavigate(url: string): Promise<void>;
+  browserBack(): Promise<void>;
+  browserForward(): Promise<void>;
+  browserReload(): Promise<void>;
+  browserCurrentUrl(): Promise<string>;
+  /** панель сообщает rect слота: child webview приставляется к нему; visible=false — спрятать */
+  browserSlot(slot: SlotRect, visible: boolean): Promise<void>;
   createSession(workspaceId: string, title?: string, profile?: string, providerId?: string | null, modelId?: string | null): Promise<SessionMeta>;
   getSettings(): Promise<GuiSettings>;
   saveSettings(s: GuiSettings): Promise<void>;
@@ -206,32 +188,13 @@ async function tauriBridge(): Promise<Backend> {
     readImage: (workspaceId, rel) => invoke<string | null>("read_image", { workspaceId, rel }),
     projectFiles: (workspaceId, limit) => invoke<FileEntry[]>("project_files", { workspaceId, limit: limit ?? null }),
     readTextFile: (workspaceId, rel) => invoke<FileText | null>("read_text", { workspaceId, rel, max_chars: null }),
-    browserTabs: () => invoke<BrowserTab[]>("browser_tabs", { base: null }),
-    browserOpen: (url) => invoke<BrowserTab | null>("browser_open", { url, base: null }),
-    browserRead: (id) => invoke<BrowserPage | null>("browser_read", { id, base: null }),
-    browserNavigate: (id, url) => invoke<boolean>("browser_navigate", { id, url, base: null }),
-    browserEval: (id, expr) => invoke<string>("browser_eval", { id, expr, base: null }),
-    browserActivate: (id) => invoke<boolean>("browser_activate", { id, base: null }),
-    browserClose: (id) => invoke<boolean>("browser_close", { id, base: null }),
-    browserShot: (workspaceId, title) => invoke<BrowserShot | null>("browser_shot", { workspaceId, title: title ?? null }),
-    browserWinOpen: (url) => invoke<BrowserWin | null>("browser_win_open", { url }),
-    browserWinNavigate: (url) => invoke<boolean>("browser_win_navigate", { url }),
-    browserWinHistory: (dir) => invoke<boolean>("browser_win_history", { dir }),
-    browserWinReload: () => invoke<boolean>("browser_win_reload"),
-    browserWinDevtools: () => invoke<boolean>("browser_win_devtools"),
-    browserWinSlot: (slot, dock) => invoke<boolean>("browser_win_slot", { ...slot, dock }),
-    browserWinInfo: () => invoke<BrowserWin | null>("browser_win_info"),
-    browserWinClose: () => invoke<boolean>("browser_win_close"),
-    onConsole: (cb) => {
-      let disposed = false;
-      const promise = listen<ConsoleEntry>("moh://console", (e) => {
-        if (!disposed) cb(e.payload);
-      });
-      return () => {
-        disposed = true;
-        promise.then((un) => un());
-      };
-    },
+    browserNavigate: (url) => invoke<void>("browser_navigate", { url }),
+    browserBack: () => invoke<void>("browser_back"),
+    browserForward: () => invoke<void>("browser_forward"),
+    browserReload: () => invoke<void>("browser_reload"),
+    browserCurrentUrl: () => invoke<string>("browser_current_url"),
+    browserSlot: (slot, visible) =>
+      invoke<void>("browser_slot", { x: slot.x, y: slot.y, w: slot.w, h: slot.h, visible }),
     createSession: (workspaceId, title, profile, providerId, modelId) =>
       invoke<SessionMeta>("create_session", { workspaceId, title, profile, provider: providerId ?? null, model: modelId ?? null }),
     getSettings: () => invoke<GuiSettings>("get_settings"),
@@ -656,51 +619,6 @@ export function mockBackend(): Backend {
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
   };
-
-  const mockTabs: BrowserTab[] = [
-    { id: "T1", title: "Страница теста", url: "https://example.com", ty: "page" },
-  ];
-  /* webview-окно браузера: mock окно создать не может, но показывает, как панель
-     пристёгивает его к слоту и что приходит из console.* */
-  let mockWin: BrowserWin | null = null;
-  let mockWinUrl = "";
-  const consoleListeners = new Set<(e: ConsoleEntry) => void>();
-  let consoleDelivered = false;
-  const MOCK_CONSOLE: ConsoleEntry[] = [
-    { level: "info", text: "console: подключено (mock)", at: 1 },
-    { level: "warn", text: "mok: мока-предупреждение", at: 2 },
-  ];
-
-  function mockSrcdoc(url: string, html: string): string {
-    const base = `<base href="${url.replace(/"/g, "&quot;")}">`;
-    const i = html.indexOf("<head>");
-    if (i >= 0) return html.slice(0, i + 6) + base + html.slice(i + 6);
-    return `<!doctype html>${base}${html}`;
-  }
-
-  function mockPage(t: BrowserTab): BrowserPage {
-    const html =
-      `<html><head><title>${t.title}</title></head><body>` +
-      `<h1>${t.title}</h1>` +
-      `<p>Рендер разметки, полученной по CDP. Скрипты страницы здесь не выполняются, ` +
-      `но документ виден как есть — этого не хватало, когда панель показывала только список вкладок.</p>` +
-      `<a href="https://example.com/read">читательский вид</a></body></html>`;
-    return {
-      id: t.id,
-      title: t.title,
-      url: t.url,
-      text:
-        `Читательский вид вкладки «${t.title}».\n\n` +
-        "Ядро достаёт document.title, innerText и ссылки по CDP (Runtime.evaluate) — " +
-        "это то, чего не хватало, когда панель показывала только список вкладок.",
-      links: [
-        { text: "главная", href: "https://example.com" },
-        { text: "читательский вид", href: "https://example.com/read" },
-      ],
-      html,
-      srcdoc: mockSrcdoc(t.url, html),
-    };
-  }
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));
 
@@ -1320,96 +1238,20 @@ export function mockBackend(): Backend {
       if (!/^(src|ui|tests|Project_Docs)\//.test(rel) && !rel.endsWith(".md")) return null;
       return { rel, text: `fn main() {\n    // mock-файл ${rel}\n    let x = "text";\n}`, truncated: false, kind: "text" };
     },
-    browserTabs: async () => {
-      await sleep(40);
-      return mockTabs.slice();
+    browserNavigate: async () => {
+      await sleep(20);
     },
-    browserOpen: async (url) => {
-      await sleep(60);
-      const t: BrowserTab = { id: `T${Math.floor(Math.random() * 1e4)}`, title: "mock-вкладка", url, ty: "page" };
-      mockTabs.push(t);
-      return t;
+    browserBack: async () => {
+      await sleep(20);
     },
-    browserRead: async (id) => {
-      await sleep(60);
-      const t = mockTabs.find((x) => x.id === id);
-      return t ? mockPage(t) : null;
+    browserForward: async () => {
+      await sleep(20);
     },
-    browserNavigate: async (id, url) => {
-      await sleep(60);
-      const t = mockTabs.find((x) => x.id === id);
-      if (!t) return false;
-      t.url = url;
-      t.title = `mock: ${url}`;
-      return true;
+    browserReload: async () => {
+      await sleep(20);
     },
-    browserEval: async (id, expr) => {
-      await sleep(40);
-      if (!mockTabs.some((x) => x.id === id)) throw new Error("вкладка не найдена");
-      return expr;
-    },
-    browserActivate: async (id) => mockTabs.some((x) => x.id === id),
-    browserClose: async (id) => {
-      const i = mockTabs.findIndex((x) => x.id === id);
-      if (i < 0) return false;
-      mockTabs.splice(i, 1);
-      return true;
-    },
-    browserShot: async (_workspaceId, _title) => {
-      await sleep(60);
-      return {
-        rel: "temp/browser_shot.png",
-        data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8AAQzj4/z8EwIAAA08A/QxLQAAAAABJRU5ErkJggg==",
-        width: 4,
-        height: 4,
-      };
-    },
-    /* webview-окно браузера: mock окно создать не может — показывает, как панель
-       пристёгивает его к слоту и что приходит из console.* */
-    browserWinOpen: async (url) => {
-      await sleep(40);
-      mockWinUrl = url;
-      mockWin = {
-        label: "browser",
-        profile: "mock/browser-profile",
-        existed: mockWin !== null,
-        docked: mockSlot.current !== null,
-        url,
-      };
-      return mockWin;
-    },
-    browserWinNavigate: async (url) => {
-      if (!mockWin) return false;
-      mockWinUrl = url;
-      mockWin = { ...mockWin, url };
-      return true;
-    },
-    browserWinHistory: async (dir) => mockWin !== null && (dir === "back" || dir === "forward"),
-    browserWinReload: async () => mockWin !== null,
-    browserWinDevtools: async () => mockWin !== null,
-    browserWinSlot: async (slot, dock) => {
-      mockSlot.current = slot;
-      return dock && mockWin !== null;
-    },
-    browserWinInfo: async () => (mockWin ? { ...mockWin, url: mockWinUrl } : null),
-    browserWinClose: async () => {
-      if (!mockWin) return false;
-      mockWin = null;
-      mockWinUrl = "";
-      mockSlot.current = null;
-      return true;
-    },
-    onConsole: (cb) => {
-      consoleListeners.add(cb);
-      // mock-окно «пишет» в console один раз: иначе повторная подписка дублирует строки
-      if (!consoleDelivered) {
-        consoleDelivered = true;
-        for (const e of MOCK_CONSOLE) cb(e);
-      }
-      return () => {
-        consoleListeners.delete(cb);
-      };
-    },
+    browserCurrentUrl: async () => "about:blank",
+    browserSlot: async () => {},
     micStart: async () => {
       micT0 = Date.now();
       await sleep(80);

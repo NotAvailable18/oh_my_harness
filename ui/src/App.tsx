@@ -24,7 +24,7 @@ const demoWanted = new URLSearchParams(window.location.search).get("demo") === "
 
 /** пределы ручек: правая панель раскрывается широко (там статистика, инструменты, файлы) */
 const SID = { min: 220, max: 520, dflt: 268 };
-const INSP = { min: 240, max: 900, dflt: 320 };
+const INSP = { min: 240, max: 1600, dflt: 320 };
 
 /** ширина колонки из localStorage (иначе дефолт, в пределах min/max) */
 function savedWidth(key: string, dflt: number, min: number, max: number): number {
@@ -1131,7 +1131,9 @@ export default function App() {
 
   /** правая панель подгоняется под окно: не больше 30% ширины и не больше места,
       оставшегося чату (минимум 460 px ленты) — иначе в не maximized окне она съедает чат */
-  const inspRoom = Math.max(INSP.min, Math.min(Math.round(viewportW * 0.3), viewportW - sidebarW - 460));
+  // потолок панели — остаток окна после сайдбара и минимальной ширины чата (460px);
+  // чат колонка minmax(0, 1fr) — сжимается без поломки раскладки
+  const inspRoom = Math.max(INSP.min, viewportW - sidebarW - 460);
   const inspShown = Math.min(inspW, inspRoom);
 
   return (
@@ -1329,23 +1331,13 @@ export default function App() {
         onRefresh={() => refreshFiles(wsId)}
         readFileText={backend && wsId ? (rel: string) => backend.readTextFile(wsId, rel) : null}
         readFileImage={backend && wsId ? (rel: string) => backend.readImage(wsId, rel) : null}
-        browserTabs={backend ? () => backend.browserTabs() : null}
-        browserOpen={backend ? (url: string) => backend.browserOpen(url) : null}
-        browserRead={backend ? (id: string) => backend.browserRead(id) : null}
-        browserNavigate={backend ? (id: string, url: string) => backend.browserNavigate(id, url) : null}
-        browserEval={backend ? (id: string, expr: string) => backend.browserEval(id, expr) : null}
-        browserActivate={backend ? (id: string) => backend.browserActivate(id) : null}
-        browserClose={backend ? (id: string) => backend.browserClose(id) : null}
-        browserShot={backend && wsId ? () => backend.browserShot(wsId) : null}
-        browserWinOpen={backend ? (url: string) => backend.browserWinOpen(url) : null}
-        browserWinNavigate={backend ? (url: string) => backend.browserWinNavigate(url) : null}
-        browserWinHistory={backend ? (dir: "back" | "forward") => backend.browserWinHistory(dir) : null}
-        browserWinReload={backend ? () => backend.browserWinReload() : null}
-        browserWinDevtools={backend ? () => backend.browserWinDevtools() : null}
-        browserWinSlot={backend ? (slot, dock) => backend.browserWinSlot(slot, dock) : null}
-        browserWinInfo={backend ? () => backend.browserWinInfo() : null}
-        browserWinClose={backend ? () => backend.browserWinClose() : null}
-        onConsole={backend ? backend.onConsole : null}
+        browserNavigate={backend ? (url: string) => backend.browserNavigate(url) : null}
+        browserBack={backend ? () => backend.browserBack() : null}
+        browserForward={backend ? () => backend.browserForward() : null}
+        browserReload={backend ? () => backend.browserReload() : null}
+        browserCurrentUrl={backend ? () => backend.browserCurrentUrl() : null}
+        browserSlot={backend ? (slot, visible) => backend.browserSlot(slot, visible) : null}
+        onHide={() => setPanelOpen(false)}
       />
       {showSettings && settings && backend && (
         <Settings

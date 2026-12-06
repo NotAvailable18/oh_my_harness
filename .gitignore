@@ -24,3 +24,6 @@ refs/
 .npm-cache/
 
 src-tauri/gen/
+
+# временный tauri-проект для проверки add_child/data-url
+probe/

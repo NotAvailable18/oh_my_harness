@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import Inspector from "./Inspector";
-import type { Block, BrowserPage, BrowserTab, ConsoleEntry, FileEntry, SlotRect, TurnStats } from "../types";
+import type { Block, FileEntry, SlotRect, TurnStats } from "../types";
 
 const blocks: Block[] = [
   {
@@ -174,85 +174,60 @@ describe("Inspector: панель вкладками", () => {
     expect(images[0].textContent).toContain("demo.png");
   });
 
-  it("браузер: адресная строка, вкладки CDP и рендер разметки страницы в iframe", async () => {
-    const tabs: BrowserTab[] = [{ id: "T1", title: "Страница теста", url: "https://example.com", ty: "page" }];
-    const page: BrowserPage = {
-      id: "T1",
-      title: "Страница теста",
-      url: "https://example.com",
-      text: "текст страницы по CDP",
-      links: [{ text: "дальше", href: "https://example.com/a" }],
-      html: "<html><head><title>Страница теста</title></head><body><p>текст страницы по CDP</p></body></html>",
-      srcdoc:
-        '<html><head><base href="https://example.com"><title>Страница теста</title></head><body><p>текст страницы по CDP</p></body></html>',
-    };
-    const read = async (id: string): Promise<BrowserPage | null> => (id === "T1" ? page : null);
-    const navigate = async (id: string, url: string) => {
-      if (id === "T1") {
-        tabs[0].url = url;
-        page.url = url;
-      }
-      return true;
-    };
+  it("встроенный браузер: адресная строка, навигация и скрытие слота при уходе с вкладки", async () => {
+    const navs: string[] = [];
+    const hist: string[] = [];
+    const slots: { rect: SlotRect; visible: boolean }[] = [];
     const { container } = render(
       <Inspector
         {...base}
-        browserTabs={async () => tabs.slice()}
-        browserRead={read}
-        browserNavigate={navigate}
-        browserEval={async () => "ok"}
+        browserCurrentUrl={async () => "about:blank"}
+        browserNavigate={async (url) => {
+          navs.push(url);
+        }}
+        browserBack={async () => {
+          hist.push("back");
+        }}
+        browserForward={async () => {
+          hist.push("forward");
+        }}
+        browserReload={async () => {
+          hist.push("reload");
+        }}
+        browserSlot={async (rect, visible) => {
+          slots.push({ rect, visible });
+        }}
       />,
     );
-    fireEvent.click(Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Браузер"))!);
-    await waitFor(() => expect(container.querySelector(".pageview")?.textContent).toContain("Страница теста"));
-    expect(container.querySelector(".browsernav")).toBeTruthy();
-    const frame = container.querySelector(".pageframe") as HTMLIFrameElement | null;
-    expect(frame).toBeTruthy();
-    expect(frame!.getAttribute("srcdoc")).toContain('<base href="https://example.com">');
-    expect(container.querySelector(".purl")?.textContent).toContain("https://example.com");
+    const browserTab = Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Браузер"))!;
+    fireEvent.click(browserTab);
 
-    // переход по ссылке из списка ведёт реальную вкладку
-    fireEvent.click(container.querySelector(".plink")!);
-    await waitFor(() => expect(container.querySelector(".purl")?.textContent).toContain("https://example.com/a"));
-  });
-
-  it("webview-окно: слот пристёгивается, история идёт в окно, console попадает в панель", async () => {
-    const calls: string[] = [];
-    const lastSlot: { current: SlotRect | null } = { current: null };
-    const open = async (url: string) => {
-      calls.push(`open:${url}`);
-      return { label: "browser", profile: "mock/browser-profile", url };
-    };
-    const history = async (dir: "back" | "forward") => {
-      calls.push(`history:${dir}`);
-      return true;
-    };
-    const slot = async (rect: SlotRect, doDock: boolean) => {
-      lastSlot.current = rect;
-      return doDock;
-    };
-    const onConsole = (cb: (e: ConsoleEntry) => void) => {
-      cb({ level: "warn", text: "mok: мока-предупреждение", at: 1 });
-      return () => {};
-    };
-    const { container } = render(
-      <Inspector {...base} browserWinOpen={open} browserWinHistory={history} browserWinSlot={slot} onConsole={onConsole} />,
+    // адресная строка показывает, что открыто в child webview
+    await waitFor(() =>
+      expect((container.querySelector(".browsernav input") as HTMLInputElement).value).toBe("about:blank"),
     );
-    fireEvent.click(Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Браузер"))!);
+    expect(container.querySelector(".slot")).toBeTruthy();
 
-    fireEvent.click(Array.from(container.querySelectorAll(".winrow button")).find((b) => b.textContent === "в окне")!);
-    await waitFor(() => expect(container.querySelector(".slot")).toBeTruthy());
-    expect(calls[0]).toBe("open:https://example.com");
-    // слот измерен в CSS px + dpr: по нему Rust приставляет окно к панели
-    expect(lastSlot.current).toBeTruthy();
-    expect(lastSlot.current!.dpr).toBeGreaterThan(0);
+    // переход по адресной строке: без схемы считаем https://
+    const input = container.querySelector(".browsernav input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "example.com" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(navs).toEqual(["https://example.com"]));
 
-    // история идёт в webview-окно, а не в CDP-вкладку
-    fireEvent.click(Array.from(container.querySelectorAll(".browsernav button")).find((b) => b.textContent === "←")!);
-    await waitFor(() => expect(calls).toContain("history:back"));
+    // история и перезагрузка идут в child webview
+    const navBtns = Array.from(container.querySelectorAll(".browsernav button"));
+    fireEvent.click(navBtns[0]);
+    fireEvent.click(navBtns[2]);
+    await waitFor(() => expect(hist).toEqual(["back", "reload"]));
 
-    // console.* из окна
-    await waitFor(() => expect(container.querySelector(".console")?.textContent).toContain("mok: мока-предупреждение"));
-    expect(container.querySelector(".cline.warn span")?.textContent).toBe("warn");
+    // уход с вкладки прячет слот; при возврате с непустым rect — снова показывает
+    const slot = container.querySelector(".slot") as HTMLElement;
+    slot.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.click(Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Файлы"))!);
+    await waitFor(() => expect(slots[slots.length - 1].visible).toBe(false));
+    fireEvent.click(browserTab);
+    await waitFor(() => expect(slots[slots.length - 1].visible).toBe(true));
+    expect(slots[slots.length - 1].rect.w).toBe(400);
   });
 });

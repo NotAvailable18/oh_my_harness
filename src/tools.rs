@@ -79,19 +79,29 @@ text_mode — e2e (с пунктуацией) или raw (без неё); по �
             }, "required": ["path"]}
         }},
         {"type": "function", "function": {
-            "name": "browser",
-            "description": "Браузер через CDP (порт 9222): action=tabs (список вкладок), open (url), \
-activate/close (id вкладки), read (текст страницы и ссылки), navigate (перейти по url во вкладке), \
-click (по CSS-selector), type (текст в фокусное поле), shot (снимок окна браузера в temp). \
-Команды страницы идут по CDP-WebSocket, который клиент собирает сам, без сторонних crates.",
+            "name": "self_test_browser",
+            "description": "Изолированный headless Chrome для самопроверки UI: регрессионные тесты, \
+проверка вёрстки и раскладок, скриншоты, сценарии кликов. Браузер пользователя не затрагивается — \
+отдельный процесс, временный профиль, headless-режим. action=open_url (url), click (CSS-селектор), \
+type_text (selector + text), screenshot (path — сохраняется в temp проекта), get_dom (HTML страницы), \
+close (закрыть браузер). Поднимается при первом вызове, живёт между вызовами; закрывается action close \
+или при выходе приложения.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["tabs", "open", "activate", "close", "read", "navigate", "click", "type", "shot"]},
+                "action": {"type": "string", "enum": ["open_url", "click", "type_text", "screenshot", "get_dom", "close"]},
                 "url": {"type": "string"},
-                "id": {"type": "string"},
                 "selector": {"type": "string"},
                 "text": {"type": "string"},
-                "title": {"type": "string"}
+                "path": {"type": "string"}
             }, "required": ["action"]}
+        }},
+        {"type": "function", "function": {
+            "name": "preview_html",
+            "description": "Мгновенно отрендерить HTML/CSS-сниппет в панели «Браузер» главного окна \
+(child webview): передай полный HTML-документ или фрагмент в html — он появится в панели сразу, \
+без сохранения на диск. Для демонстрации вёрстки, схем и стилизованных результатов работы.",
+            "parameters": {"type": "object", "properties": {
+                "html": {"type": "string"}
+            }, "required": ["html"]}
         }},
         {"type": "function", "function": {
             "name": "ask_user",
@@ -748,98 +758,17 @@ pub async fn execute_in_out_session(
                 stt.root()
             )))
         }
-        "browser" => {
-            let base = crate::browser::DEFAULT_CDP;
-            let action = arg_str(args, "action")?;
-            match action {
-                "tabs" => {
-                    let t = crate::browser::tabs(base).await?;
-                    if t.is_empty() {
-                        return Err(anyhow!("браузер не отвечает (нужен запуск с --remote-debugging-port=9222) или вкладок нет"));
-                    }
-                    Ok(ok_out(format!(
-                        "вкладки:\n{}",
-                        t.iter()
-                            .map(|x| format!("- {} · {} · id {}", x.title, x.url, x.id))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    )))
-                }
-                "open" => {
-                    let url = arg_str(args, "url")?;
-                    let t = crate::browser::open(base, url).await?;
-                    Ok(ok_out(format!("открыта вкладка: {} · {} · id {}", t.title, t.url, t.id)))
-                }
-                "activate" => {
-                    let id = arg_str(args, "id")?;
-                    crate::browser::call(base, &format!("json/activate/{id}")).await?;
-                    Ok(ok_out(format!("вкладка показана: {id}")))
-                }
-                "close" => {
-                    let id = arg_str(args, "id")?;
-                    crate::browser::call(base, &format!("json/close/{id}")).await?;
-                    Ok(ok_out(format!("вкладка закрыта: {id}")))
-                }
-                "read" => {
-                    let id = arg_str(args, "id")?;
-                    let page = crate::browser::read_page(base, id).await?;
-                    let links = if page.links.is_empty() {
-                        "ссылок нет".to_string()
-                    } else {
-                        page.links
-                            .iter()
-                            .map(|l| format!("- {} · {}", l.text, l.href))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    };
-                    Ok(ok_out(format!(
-                        "страница «{}» · {}\n{}\n\nссылки:\n{}",
-                        page.title, page.url, page.text, links
-                    )))
-                }
-                "navigate" => {
-                    let id = arg_str(args, "id")?;
-                    let url = arg_str(args, "url")?;
-                    crate::browser::navigate(base, id, url).await?;
-                    Ok(ok_out(format!("перешли к {url} (вкладка {id})")))
-                }
-                "click" => {
-                    let id = arg_str(args, "id")?;
-                    let sel = arg_str(args, "selector")?;
-                    let quoted = serde_json::to_string(sel)?;
-                    let expr = format!(
-                        "(el => el ? (el.click(), 'клик') : 'не найдено')(document.querySelector({quoted}))"
-                    );
-                    let out = crate::browser::eval_string(base, id, &expr).await?;
-                    Ok(ok_out(format!("browser click «{sel}» · {id}: {out}")))
-                }
-                "type" => {
-                    let id = arg_str(args, "id")?;
-                    let text = arg_str(args, "text")?;
-                    crate::browser::rpc(base, id, "Input.insertText", json!({"text": text})).await?;
-                    Ok(ok_out(format!(
-                        "browser type · {id}: {} симв. в фокусное поле",
-                        text.chars().count()
-                    )))
-                }
-                "shot" => {
-                    let title = args
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Chrome");
-                    let shot = crate::browser::screenshot(out_dir, out_prefix, title)?;
-                    Ok(ok_out(format!(
-                        "Снимок окна «{}»: {} · {}×{} · {} КБ",
-                        title,
-                        shot.rel,
-                        shot.width,
-                        shot.height,
-                        shot.bytes / 1024
-                    )))
-                }
-                other => Err(anyhow!("browser: неизвестный action «{other}»")),
-            }
+        "self_test_browser" => {
+            let action = arg_str(args, "action")?.to_string();
+            let out = crate::shell_bridge::self_test(action, args.clone(), out_dir.to_path_buf())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            Ok(ok_out(out))
+        }
+        "preview_html" => {
+            let html = arg_str(args, "html")?.to_string();
+            crate::shell_bridge::preview_html(html).map_err(anyhow::Error::msg)?;
+            Ok(ok_out("HTML отрендерен в панели «Браузер» главного окна".to_string()))
         }
         other => Err(anyhow!("unknown tool: {}", other)),
     }

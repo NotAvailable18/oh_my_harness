@@ -270,67 +270,12 @@ export interface UiPrefs {
   bg: string;
 }
 
-/** вкладка браузера через CDP */
-export interface BrowserTab {
-  id: string;
-  title: string;
-  url: string;
-  ty: string;
-}
-
-/** снимок окна браузера */
-export interface BrowserShot {
-  rel: string;
-  data: string;
-  width: number;
-  height: number;
-}
-
-/** снимок страницы по CDP: заголовок, текст и ссылки */
-export interface BrowserLink {
-  text: string;
-  href: string;
-}
-
-export interface BrowserPage {
-  id: string;
-  title: string;
-  url: string;
-  text: string;
-  links: BrowserLink[];
-  /** разметка страницы: панель рендерит её в iframe без JS */
-  html: string;
-  /** html + base href — готовое содержимое iframe */
-  srcdoc: string;
-}
-
-/** webview-окно браузера (wry): label, отдельный профиль, пристегнуто ли к панели */
-export interface BrowserWin {
-  label: string;
-  /** папка профиля: `<exe>/browser-profile` */
-  profile: string;
-  /** что сейчас открыто в окне */
-  url?: string;
-  title?: string;
-  /** окно уже было открыто */
-  existed?: boolean;
-  docked?: boolean;
-}
-
-/** строка console.* из webview-окна */
-export interface ConsoleEntry {
-  level: string;
-  text: string;
-  at: number;
-}
-
-/** слот панели в CSS px + dpr: куда приставить webview-окно */
+/** слот панели в CSS px: куда приставить child webview */
 export interface SlotRect {
   x: number;
   y: number;
   w: number;
   h: number;
-  dpr: number;
 }
 
 /** файл проекта для обзора в правой панели */export interface FileEntry {
