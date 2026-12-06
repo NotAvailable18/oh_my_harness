@@ -93,8 +93,15 @@ export function activeModel(s: GuiSettings | null): ModelInfo | null {
   return null;
 }
 
-/** Можно ли отправить эти вложения выбранной модели. */
-export function acceptedBy(model: ModelInfo | null, atts: Attachment[]): { ok: boolean; why?: string } {
+/** Можно ли отправить эти вложения выбранной модели. `stt` — если движок включён
+ * и режим не off, аудио обрабатывает харнесс (транскрипт ложится в сообщение,
+ * файл остаётся в сессии; в режиме tool расшифровывает агент) — тогда запись
+ * разрешена и модели без флага audio. */
+export function acceptedBy(
+  model: ModelInfo | null,
+  atts: Attachment[],
+  stt?: GuiSettings["stt"] | null,
+): { ok: boolean; why?: string } {
   if (atts.some((a) => a.kind === "image")) {
     if (model?.images !== true) {
       return {
@@ -108,7 +115,8 @@ export function acceptedBy(model: ModelInfo | null, atts: Attachment[]): { ok: b
     }
   }
   if (atts.some((a) => a.kind === "audio")) {
-    if (model?.audio !== true) {
+    const sttHandles = Boolean(stt?.enabled) && stt?.mode !== "off";
+    if (model?.audio !== true && !sttHandles) {
       return {
         ok: false,
         why: model

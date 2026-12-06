@@ -33,6 +33,14 @@ export function orderedProviders(s: GuiSettings): Provider[] {
   return active ? [active, ...s.providers.filter((x) => x.id !== active.id)] : s.providers;
 }
 
+/** Модель по умолчанию: глобальный выбор, иначе первая модель активного провайдера.
+    Именно её система берёт там, где модель не указана явно (чат, Todo, секретарь). */
+export function defaultModelId(s: GuiSettings | null): string | null {
+  if (!s) return null;
+  const active = s.providers.find((x) => x.id === s.active_provider);
+  return s.selected_model ?? active?.selected_model ?? active?.models[0]?.id ?? null;
+}
+
 export default function ModelPicker(p: Props) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");

@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, GuiSettings, PlanStep, PlanSummary, Profile, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
-import { insertsTranscript } from "../lib/stt";
+import type { Attachment, Block, ContextReport, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
+import { modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
 import type { MicApi } from "../lib/bridge";
+
+/** Что произойдёт с записью после отправки — подсказка в поле ввода. */
+function voiceHint(s: GuiSettings | null, model: ModelInfo | null): string {
+  if (modelHears(model)) return "модель слышит аудио — запись уйдёт как есть";
+  const m = s?.stt?.mode ?? "off";
+  if (!s?.stt?.enabled || m === "off") return "запись уйдёт вложением (STT выключен)";
+  return m === "insert"
+    ? "харнесс расшифрует запись и отправит транскрипт вместе с аудиофайлом в сессию"
+    : "агент расшифрует запись сам инструментом transcribe";
+}
 import ModelPicker from "./ModelPicker";
 import PlanWidget from "./PlanWidget";
 
@@ -25,6 +35,12 @@ interface Props {
   /** профиль меняется только до первого сообщения чата */
   profileLocked: boolean;
   onSend: (text: string, attachments: Attachment[]) => void;
+  /** очередь сообщений: ввод во время хода становится в очередь, а не блокировкой */
+  queue: QueuedMsg[];
+  onEnqueue: (text: string, attachments: Attachment[]) => void;
+  onQueueRemove: (id: string) => void;
+  /** принудительная отправка выбранного из очереди (остановить ход и отправить сейчас) */
+  onQueueForce: (id: string) => void;
   /** остановка текущего хода (локально: ядро может ещё дописывать) */
   onAbort: () => void;
   onOpenSettings: () => void;
@@ -60,6 +76,36 @@ interface Props {
   plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
 }
 
+/** очередь сообщений композера: ➤ — отправить принудительно, ✕ — убрать из очереди */
+export function QueueList({
+  queue,
+  onRemove,
+  onForce,
+}: {
+  queue: QueuedMsg[];
+  onRemove: (id: string) => void;
+  onForce: (id: string) => void;
+}) {
+  if (!queue.length) return null;
+  return (
+    <div className="queue-row" title="очередь сообщений: отправятся по порядку после текущего хода">
+      {queue.map((q, i) => (
+        <div key={q.id} className="queue-item">
+          <span className="qi">{i + 1}</span>
+          <span className="qt" title={q.text}>{oneLine(q.text)}</span>
+          {q.attachments.length > 0 && <span className="qa">📎 {q.attachments.length}</span>}
+          <button className="qf" title="отправить принудительно: остановить текущий ход и отправить это сообщение" onClick={() => onForce(q.id)}>
+            ➤
+          </button>
+          <button className="qx" title="убрать из очереди" onClick={() => onRemove(q.id)}>
+            ✕
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const HINTS = [
   "Объясни разницу между mutex и rwlock в Rust",
   "Напиши обработчик ошибок для async fn",
@@ -83,7 +129,6 @@ export default function Chat(p: Props) {
   );
   const [recMs, setRecMs] = useState<number | null>(null);
   const [asking, setAsking] = useState(false);
-  const [sttBusy, setSttBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -165,21 +210,36 @@ export default function Chat(p: Props) {
   }, [picker, profilePicker]);
 
   const model = activeModel(p.settings);
-  const gate = acceptedBy(model, voice ? [...attachments, voice.att] : attachments);
-  const voiceOk = acceptedBy(model, voice ? [voice.att] : []).ok;
+  const stt = p.settings?.stt ?? null;
+  const gate = acceptedBy(model, voice ? [...attachments, voice.att] : attachments, stt);
+  const voiceOk = acceptedBy(model, voice ? [voice.att] : [], stt).ok;
 
   function sendNow(extra: Attachment[] = []) {
     const list = [...attachments, ...extra];
     const text = draft.trim();
     if (p.running) {
-      setNote("агент ещё отвечает — дождись ответа или нажми ⏹");
+      // очередь: сообщение ждёт конца хода; принудительно — кнопкой ➤ в очереди
+      if (!text && list.length === 0) {
+        setNote("сообщение пустое");
+        return;
+      }
+      const g = acceptedBy(model, list, stt);
+      if (!g.ok) {
+        setNote(g.why ?? "модель не принимает эти вложения");
+        return;
+      }
+      p.onEnqueue(text, list);
+      setDraft("");
+      setNote("в очереди — отправлю после текущего хода (➤ — принудительно)");
+      setAttachments([]);
+      setVoice(null);
       return;
     }
     if (!text && list.length === 0) {
       setNote("сообщение пустое");
       return;
     }
-    const g = acceptedBy(model, list);
+    const g = acceptedBy(model, list, stt);
     if (!g.ok) {
       setNote(g.why ?? "модель не принимает эти вложения");
       return;
@@ -245,34 +305,13 @@ export default function Chat(p: Props) {
         size: Math.round((rec.wav_b64.length * 3) / 4),
         data: rec.wav_b64,
       };
-      // режим insert: запись в чат не идёт, её текст ложится в поле ввода —
-      // оттуда его можно править перед отправкой. Модель, которая слышит аудио,
-      // получает запись как есть (insert её не касается).
-      if (p.stt && insertsTranscript(p.settings, model)) {
-        setSttBusy(true);
-        const timeoutMs = ((p.settings?.stt?.timeout_s ?? 60) + 5) * 1000;
-        try {
-          const t = await Promise.race([
-            p.stt(rec.wav_b64),
-            new Promise<never>((_, rej) =>
-              setTimeout(() => rej(new Error(`таймаут ${Math.round(timeoutMs / 1000)} с`)), timeoutMs)
-            ),
-          ]);
-          setDraft((d) => (d.trim() ? `${d.trim()}\n${t.text}` : t.text));
-          setNote(`STT (${t.device || "stt"}, ${t.ms} мс): ${t.text}`);
-        } catch (e) {
-          // движок не ответил или таймаут: запись остаётся вложениями, агент расшифрует инструментом
-          setVoice({ att, ms: rec.ms });
-          setNote(`STT не ответил: ${(e as Error).message} — запись осталась вложением`);
-        } finally {
-          // разблокируем всегда: ответ, ошибка или таймаут
-          setSttBusy(false);
-        }
-        return;
-      }
-      // запись — не файл в списке: отдельная строка с «удалить» и «отправить»
+      // Запись всегда уходит вложением: если STT включён, харнесс сам расшифрует
+      // её и отправит в сессию транскрипт вместе с аудиофайлом (файл сохраняется
+      // в media/ и остаётся в истории). Модель, слышащая аудио, получает запись
+      // как есть; в режиме tool запись расшифрует агент инструментом transcribe.
       setVoice({ att, ms: rec.ms });
-      setNote(null);
+      setNote(voiceHint(p.settings, model));
+      if (p.settings?.stt?.auto_send) void sendNow([att]);
     } catch (e) {
       setNote(`запись не получилась: ${(e as Error).message}`);
     }
@@ -448,6 +487,7 @@ export default function Chat(p: Props) {
 
       <footer className="composer">
         <div className="pill-box">
+          <QueueList queue={p.queue} onRemove={p.onQueueRemove} onForce={p.onQueueForce} />
           {p.running && (
             <div className="runbar" title="ход агента">
               <span className="spin">⏳</span>
@@ -481,7 +521,7 @@ export default function Chat(p: Props) {
                 className="send"
                 onClick={() => sendNow([voice.att])}
                 disabled={p.running || !voiceOk}
-                title={voiceOk ? "отправить голосовое" : "модель не принимает аудио — включи галку «Аудио»"}
+                title={voiceOk ? "отправить голосовое" : "модель не принимает аудио — включи STT или галку «Аудио» у модели"}
               >
                 ↑
               </button>
@@ -583,20 +623,17 @@ export default function Chat(p: Props) {
             </div>
             <ModelPicker settings={p.settings} onPick={p.onPickModel} />
             <button
-              className={`icon mic ${recMs !== null ? "rec" : ""} ${sttBusy ? "busy" : ""}`}
+              className={`icon mic ${recMs !== null ? "rec" : ""}`}
               title={
-                sttBusy
-                  ? "STT расшифровывает запись — кнопка заблокирована до ответа или таймаута"
-                  : recMs !== null
-                    ? "остановить запись"
-                    : asking
-                      ? "запрашиваю доступ к микрофону…"
-                      : "записать голос"
+                recMs !== null
+                  ? "остановить запись"
+                  : asking
+                    ? "запрашиваю доступ к микрофону…"
+                    : "записать голос"
               }
-              disabled={sttBusy}
               onClick={() => (recMs !== null ? stopRec() : startRec())}
             >
-              {sttBusy ? "⏳" : recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
+              {recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
             </button>
             {p.running ? (
               <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">

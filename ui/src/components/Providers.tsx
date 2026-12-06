@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Backend } from "../lib/bridge";
 import type { GuiSettings, ModelInfo, Provider, ReasoningLevel } from "../types";
+import { defaultModelId } from "./ModelPicker";
 
 interface Props {
   draft: GuiSettings;
@@ -42,6 +43,12 @@ const newBlank = (): Provider => ({
   protocol: "openai",
   kind: "custom",
 });
+
+/** Правки провайдера не затирают глобальную «модель по умолчанию»:
+    чиним её, только если она «слетела» и больше нет ни у одного провайдера. */
+function fixDefault(s: GuiSettings) {
+  if (s.selected_model && !s.providers.some((x) => x.models.some((m) => m.id === s.selected_model))) s.selected_model = null;
+}
 
 /**
  * Один редактор на провайдера: поля подключения и карточки моделей вместе.
@@ -135,7 +142,7 @@ export default function Providers(p: Props) {
       if (i >= 0) s.providers[i] = entry;
       else s.providers.push(entry);
       if (!s.active_provider) s.active_provider = entry.id;
-      if (s.active_provider === entry.id && entry.selected_model) s.selected_model = entry.selected_model;
+      fixDefault(s);
     });
     setGhost(null);
     note(adding ? `провайдер «${form.name}» добавлен` : `провайдер «${form.name}» сохранён`, false);
@@ -158,7 +165,7 @@ export default function Providers(p: Props) {
     p.patch((s) => {
       s.providers = s.providers.filter((x) => x.id !== id);
       if (s.active_provider === id) s.active_provider = s.providers[0]?.id ?? "";
-      if (s.selected_model && !s.providers.some((x) => x.models.some((m) => m.id === s.selected_model))) s.selected_model = null;
+      fixDefault(s);
     });
     if (openForm === id) setOpenForm(null);
     await save();
@@ -212,9 +219,7 @@ export default function Providers(p: Props) {
         if (!s.providers[i].selected_model || !merged.some((m) => m.id === s.providers[i].selected_model)) {
           s.providers[i].selected_model = merged.find((m) => !m.missing)?.id ?? merged[0]?.id ?? null;
         }
-        if (s.active_provider === s.providers[i].id && s.providers[i].selected_model) {
-          s.selected_model = s.providers[i].selected_model;
-        }
+        fixDefault(s);
       });
       await save();
       note(`загружено моделей: ${merged.length}`, false);
@@ -593,9 +598,30 @@ export default function Providers(p: Props) {
   }
 
   /* ---------- список: карточки + раскрытый редактор под ними ---------- */
+  const allRows: { providerId: string; providerName: string; model: ModelInfo }[] = [];
+  for (const pr of p.draft.providers) for (const m of pr.models) allRows.push({ providerId: pr.id, providerName: pr.name, model: m });
+  const defId = defaultModelId(p.draft);
   return (
     <>
       <p className="set-sub">Ключи API, чтобы пользоваться моделями из этих провайдеров.</p>
+      <div className="field">
+        <label>Модель по умолчанию</label>
+        <select
+          value={p.draft.selected_model ?? ""}
+          onChange={(e) => p.patch((s) => (s.selected_model = e.target.value || null))}
+        >
+          <option value="">{defId ? `авто — ${defId}` : "авто — первая модель активного провайдера"}</option>
+          {allRows.map((r) => (
+            <option key={`${r.providerId}:${r.model.id}`} value={r.model.id}>
+              {r.model.display ?? r.model.id} · {r.providerName}
+            </option>
+          ))}
+        </select>
+        <p className="set-sub">
+          Берётся везде, где модель не указана явно: чат, задачи, секретарь.
+          {defId ? ` Сейчас по умолчанию: ${defId}.` : ""}
+        </p>
+      </div>
       {p.draft.providers.map((pr) => (
         <div key={pr.id} className="pblock">
           <div className={`prow ${pr.id === p.draft.active_provider ? "on" : ""}`}>

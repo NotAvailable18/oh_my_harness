@@ -1085,6 +1085,65 @@ select:focus {
   display: inline-block;
 }
 
+/* очередь сообщений композера: строки над полем ввода, ➤ — принудительно, ✕ — убрать */
+.queue-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 0.45rem;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font: 11px var(--mono);
+  color: var(--text-2, var(--text-3));
+  background: var(--hair);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+
+.queue-item .qi {
+  color: var(--text-3);
+  min-width: 1ch;
+}
+
+.queue-item .qt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-item .qa {
+  color: var(--text-3);
+}
+
+.queue-item .qf,
+.queue-item .qx {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.queue-item .qf:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.queue-item .qx:hover {
+  color: #ef4444;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

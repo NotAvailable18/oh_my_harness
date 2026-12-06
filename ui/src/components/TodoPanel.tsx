@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Backend } from "../lib/bridge";
 import type { GuiSettings, Task, TaskNew, TaskType, Workspace } from "../types";
+import { defaultModelId } from "./ModelPicker";
 
 interface Props {
   backend: Backend;
@@ -66,7 +67,7 @@ export default function TodoPanel(p: Props) {
   return (
     <section className="main todo-panel">
       <header className="head">
-        <h1>Глобальный Todo</h1>
+        <h1>Задачи</h1>
         <div className="right">
           <button className="pill on" onClick={() => setEditing("new")}>＋ Новая задача</button>
           <button className="pill" onClick={() => void act(p.backend.todoStartNext())}>▷ Запустить следующую</button>
@@ -76,7 +77,7 @@ export default function TodoPanel(p: Props) {
       {err && <div className="warn-note">⚠ {err}</div>}
       <div className="kanban">
         <Column
-          title="Todo"
+          title="Задачи"
           count={todo.length}
           onDrop={() => drop("todo")}
           cards={todo.map((t) => (
@@ -101,7 +102,7 @@ export default function TodoPanel(p: Props) {
           ))}
         />
         <Column
-          title="Doing"
+          title="В работе"
           count={doing.length}
           onDrop={() => drop("doing")}
           cards={doing.map((t) => (
@@ -121,7 +122,7 @@ export default function TodoPanel(p: Props) {
           ))}
         />
         <Column
-          title="Done"
+          title="Завершённые"
           count={done.length}
           onDrop={() => drop("done")}
           cards={done.map((t) => (
@@ -148,6 +149,7 @@ export default function TodoPanel(p: Props) {
           task={editing === "new" ? null : editing}
           workspaces={p.workspaces}
           models={allModels(p.settings)}
+          defaultModel={defaultModelId(p.settings)}
           types={types}
           onClose={() => setEditing(null)}
           onSaved={() => {
@@ -276,6 +278,7 @@ function TaskModal({
   task,
   workspaces,
   models,
+  defaultModel,
   types,
   onClose,
   onSaved,
@@ -284,6 +287,7 @@ function TaskModal({
   task: Task | null;
   workspaces: Workspace[];
   models: string[];
+  defaultModel: string | null;
   types: TaskType[];
   onClose: () => void;
   onSaved: () => void;
@@ -363,7 +367,7 @@ function TaskModal({
         <div className="row2">
           <label>Модель
             <select value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">по умолчанию</option>
+              <option value="">по умолчанию{defaultModel ? ` — ${defaultModel}` : ""}</option>
               {models.map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}

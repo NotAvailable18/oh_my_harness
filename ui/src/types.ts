@@ -88,6 +88,10 @@ export interface AppCfg {
   tts_voice: string | null;
   /** модель секретаря (id из любого провайдера); null — модель по умолчанию */
   secretary_model: string | null;
+  /** как секретарь обрабатывает голос: auto | insert | tool | off */
+  secretary_stt_mode: string;
+  /** после остановки записи сразу отправлять запись без кнопки «отправить» */
+  secretary_auto_send_voice?: boolean;
 }
 
 /** Движок TTS с сервера (GET {base}/engines/tts → backends[]). */
@@ -353,6 +357,8 @@ export interface SttSettings {
   language: string;
   /** e2e — с пунктуацией и заглавными; raw — без них */
   text_mode: string;
+  /** после остановки записи сразу отправлять запись без кнопки «отправить» */
+  auto_send?: boolean;
 }
 
 /** что ответил /health: движок и фактический исполнительный провайдер */
@@ -524,4 +530,14 @@ export interface Attachment {
   data?: string | null;
   /** содержимое текстового файла */
   text?: string | null;
+}
+
+/** сообщение в очереди композера: ввод во время хода не теряется,
+ *  а ждёт его конца (или принудительной отправки кнопкой ➤) */
+export interface QueuedMsg {
+  id: string;
+  text: string;
+  attachments: Attachment[];
+  /** сессия, в которую уйдёт сообщение */
+  sessionId: string | null;
 }

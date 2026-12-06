@@ -74,6 +74,25 @@ export default function ProjectPanel(p: Props) {
   const act = (fn: Promise<unknown>) => {
     void fn.then(() => p.onChanged?.()).catch(() => {});
   };
+  // ручные действия над задачей: завершить / удалить (как в TodoPanel)
+  const completeBtn = (t: Task) =>
+    p.backend && (
+      <button className="btn mini" title="отметить выполненной" onClick={() => act(p.backend!.todoComplete(t.id))}>
+        ✓ готово
+      </button>
+    );
+  const deleteBtn = (t: Task) =>
+    p.backend && (
+      <button
+        className="btn mini danger"
+        title="удалить задачу"
+        onClick={() => {
+          if (window.confirm(`Удалить задачу «${t.title}»?`)) act(p.backend!.todoDelete(t.id));
+        }}
+      >
+        🗑
+      </button>
+    );
   return (
     <div className="proj">
       <div className="proj-head">
@@ -126,6 +145,8 @@ export default function ProjectPanel(p: Props) {
                   </button>
                 )}
                 {p.backend && <button className="btn" onClick={() => act(p.backend!.todoStop(active.id))}>Остановить</button>}
+                {completeBtn(active)}
+                {deleteBtn(active)}
               </div>
             </section>
           )}
@@ -146,6 +167,8 @@ export default function ProjectPanel(p: Props) {
                         <button className="btn mini" onClick={() => act(p.backend!.todoStart(t.id))}>
                           запустить сейчас
                         </button>
+                        {completeBtn(t)}
+                        {deleteBtn(t)}
                       </>
                     )}
                   </li>
@@ -155,26 +178,42 @@ export default function ProjectPanel(p: Props) {
             </section>
           )}
           <section className="pcard proj-todo">
-            <h3>Todo проекта</h3>
+            <h3>Задачи проекта</h3>
             <div className="pt-cols">
               <div>
-                <b>Todo ({myTodo.length})</b>
+                <b>Задачи ({myTodo.length})</b>
                 {myTodo.map((t) => (
                   <div key={t.id} className="pt-row">
                     <span>{t.title}</span>
                     {p.backend && (
-                      <button className="btn mini" onClick={() => act(p.backend!.todoStart(t.id))}>
-                        запустить
-                      </button>
+                      <>
+                        <button className="btn mini" onClick={() => act(p.backend!.todoStart(t.id))}>
+                          запустить
+                        </button>
+                        {completeBtn(t)}
+                        {deleteBtn(t)}
+                      </>
                     )}
                   </div>
                 ))}
               </div>
               <div>
-                <b>Done ({myDone.length})</b>
+                <b>Завершённые ({myDone.length})</b>
                 {myDone.map((t) => (
                   <div key={t.id} className="pt-row muted">
                     <span>{t.title}</span>
+                    {p.backend && (
+                      <>
+                        <button
+                          className="btn mini"
+                          title="вернуть в «Задачи»"
+                          onClick={() => act(p.backend!.todoUpdate(t.id, { status: "todo" }))}
+                        >
+                          ↩
+                        </button>
+                        {deleteBtn(t)}
+                      </>
+                    )}
                   </div>
                 ))}
               </div>

@@ -44,14 +44,17 @@ const PLAN_INSTRUCTION: &str = "Если задача сложная (больш
 /// Секретарь: единый чат без сессий, только Todo и Заметки, без exec/file-инструментов.
 const SECRETARY_PROMPT: &str = "Ты — агент-секретарь харнесса «Moh». Ты ведёшь один непрерывный чат \
 с пользователем и помогаешь с его задачами и заметками. Ты НЕ пишешь код и НЕ трогаешь файлы: \
-твои инструменты — глобальный Todo (todo_list/todo_get/todo_add/todo_update/todo_delete/\
+твои инструменты — project_list (список проектов), глобальный Todo (todo_list/todo_get/todo_add/todo_update/todo_delete/\
 todo_start/todo_stop/todo_complete/todo_queue_list/todo_remove_from_queue) и Заметки \
 (note_list/note_get/note_create/note_update/note_delete). \
-Отвечай коротко по-русски. Запуская задачу (todo_start), сначала убедишись, что у неё есть \
-workspace_path (проект); если нет — спроси, в какой проект её ставить. \
+Отвечай коротко по-русски. Список проектов (имя и путь) — tool project_list. \
+Запуская задачу (todo_start), сначала убедишись, что у неё есть \
+workspace_path (проект): возьми путь из project_list; если непонятно, в какой проект \
+ставить — спроси. \
 Задаче, которую ты создаёшь для запуска, обязательно заполни prompt — «что надо сделать».";
 
 const SECRETARY_TOOLS: &[&str] = &[
+    "project_list",
     "todo_list",
     "todo_get",
     "todo_add",
@@ -67,6 +70,8 @@ const SECRETARY_TOOLS: &[&str] = &[
     "note_create",
     "note_update",
     "note_delete",
+    // голос: в режиме `tool` запись приходит вложением — агент расшифрует сам
+    "transcribe",
 ];
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
@@ -987,9 +992,9 @@ async fn secretary_clear_history(app: tauri::AppHandle) -> Result<usize, String>
 /// Один ход секретаря: журнал в SQLite, контекст — в secretary.jsonl рядом с exe.
 /// Ответы стримятся как `secretary://event`; в конце — TTS (если включён и не заглушен).
 #[tauri::command]
-async fn secretary_send(app: tauri::AppHandle, text: String) -> Result<(), String> {
+async fn secretary_send(app: tauri::AppHandle, text: String, attachments: Option<Vec<harness::attachments::Attachment>>) -> Result<(), String> {
     let state = app.state::<AppState>();
-    harness::db::secretary_append("user", &text).map_err(err)?;
+    let mut atts = attachments.unwrap_or_default();
     state.stop.reset();
     let path = state.app_data.join("secretary.jsonl");
     let mut session = Session::load(path.clone()).map_err(err)?;
@@ -1035,6 +1040,35 @@ async fn secretary_send(app: tauri::AppHandle, text: String) -> Result<(), Strin
         }
     }
 
+    // авто + модель не слышит аудио: СНАЧАЛА расшифровка (STT-сервер), потом в чат
+    // уходит транскрипт + закреплённый аудиофайл; агенту — транскрипт с вложением
+    let sec_stt_mode = harness::appcfg::load().secretary_stt_mode;
+    let mut echo = text.clone();
+    for a in atts.iter_mut() {
+        if a.is_audio() && sec_stt_mode == "auto" && !cfg.audio && cfg.stt.enabled && a.data.is_some() {
+            match harness::stt::transcribe_b64(&cfg.stt, a.data.as_deref().unwrap_or("")).await {
+                Ok(tr) => {
+                    let tr = tr.text.trim().to_string();
+                    if !tr.is_empty() {
+                        a.text = Some(tr.clone());
+                        echo.push('\n');
+                        echo.push_str(&tr);
+                    } else {
+                        echo.push_str("\n[расшифровка пуста — запись уходит вложением]");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[secretary] расшифровка не удалась: {e:#}");
+                    echo.push_str("\n[расшифровка не удалась — запись уходит вложением]");
+                }
+            }
+        }
+        if a.is_audio() || a.is_image() {
+            echo.push_str(&format!("\n[вложение: {}]", a.name));
+        }
+    }
+    harness::db::secretary_append("user", &echo).map_err(err)?;
+
     let answer: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
     let acc = answer.clone();
     let mut sink = |ev: StreamEvent<'_>| {
@@ -1043,7 +1077,7 @@ async fn secretary_send(app: tauri::AppHandle, text: String) -> Result<(), Strin
         }
         app.emit("secretary://event", event_payload(&ev)).ok();
     };
-    let result = agent::run_turn(&cfg, &mut session, &text, &[], &mut sink).await;
+    let result = agent::run_turn(&cfg, &mut session, &text, &atts, &mut sink).await;
     app.emit(
         "secretary://event",
         json!({"type": "done", "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
@@ -1130,6 +1164,8 @@ fn main() {
     migrate_gui(&root, &data);
     let conf = gui_dir(&root, &data);
     std::fs::create_dir_all(&conf).ok();
+    // реестр проектов для инструмента агента project_list (todo_add → workspace_path)
+    harness::workspaces::init(&conf);
     // задача 41226: `<exe>/data` — todo.db, notes.json, config.json (всё переносимо)
     let app_data = harness::config::app_data_dir(exe.as_deref());
     harness::appcfg::init(&app_data);
@@ -1257,6 +1293,8 @@ fn main() {
                 let app2 = app.clone();
                 let ws2 = ws.clone();
                 let sid = meta.id.clone();
+                let tid = task.id;
+                let ttitle = task.title.clone();
                 let prompt = task
                     .prompt
                     .clone()
@@ -1279,6 +1317,11 @@ fn main() {
                     .await
                     {
                         eprintln!("ход задачи Todo: {e}");
+                        // ошибка хода видна и в GUI: баннер сверху, не только в консоли
+                        harness::events::emit(
+                            "task_error",
+                            json!({"task_id": tid, "title": ttitle, "error": format!("{e:#}")}),
+                        );
                     }
                 });
                 Ok(meta.id)

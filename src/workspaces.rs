@@ -6,6 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Legacy: раньше сессии жили внутри папки проекта.
 pub const SESSIONS_DIR: &str = ".moh/sessions";
@@ -74,6 +75,35 @@ struct RegistryFile {
 /// ([`crate::config::gui_dir`]), а не папка проекта.
 pub fn registry_path(conf: &Path) -> PathBuf {
     conf.join("workspaces.json")
+}
+
+/// Каталог конфигурации GUI (`<exe>/.moh/gui`): инициализируется при старте
+/// (Tauri и CLI), чтобы инструмент агента `project_list` читал реестр проектов
+/// без доступа к состоянию Tauri. До инициализации инструмент отдаёт пустой список.
+static REGISTRY_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init(conf: &Path) {
+    let _ = REGISTRY_DIR.set(conf.to_path_buf());
+}
+
+/// Список проектов для инструмента агента `project_list`: JSON [{name, path, id}].
+/// Реестр не инициализирован или не читается — пустой массив (инструмент не роняет ход).
+pub fn list_for_agent() -> Result<String> {
+    let Some(conf) = REGISTRY_DIR.get() else {
+        return Ok("[]".to_string());
+    };
+    let items = load_workspaces(conf)?;
+    let arr: Vec<serde_json::Value> = items
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "name": w.name,
+                "path": w.path.to_string_lossy(),
+                "id": w.id,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&arr).context("serialize projects")
 }
 
 pub fn load_workspaces(conf: &Path) -> Result<Vec<Workspace>> {

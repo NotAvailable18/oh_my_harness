@@ -31,6 +31,20 @@ pub struct AppCfg {
     /// выбранная в основных настройках (active_provider/selected_model).
     #[serde(default)]
     pub secretary_model: Option<String>,
+    /// Как секретарь обрабатывает голосовые записи:
+    /// `auto` — модель слышит аудио → слать её модели как есть; иначе расшифровать
+    /// STT-сервером и вставить текст в поле; `insert` — всегда расшифровать и
+    /// вставить текст; `tool` — слать запись вложением, агент расшифрует сам
+    /// инструментом `transcribe`; `off` — не обрабатывать (только вложением).
+    #[serde(default = "default_sec_stt_mode")]
+    pub secretary_stt_mode: String,
+    /// после остановки записи сразу отправлять запись, не дожидаясь кнопки «отправить»
+    #[serde(default)]
+    pub secretary_auto_send_voice: bool,
+}
+
+fn default_sec_stt_mode() -> String {
+    "auto".to_string()
 }
 
 fn default_max() -> usize {
@@ -57,6 +71,8 @@ impl Default for AppCfg {
             tts_model: None,
             tts_voice: None,
             secretary_model: None,
+            secretary_stt_mode: default_sec_stt_mode(),
+            secretary_auto_send_voice: false,
         }
     }
 }

@@ -114,6 +114,13 @@ click (по CSS-selector), type (текст в фокусное поле), shot 
             }}
         }},
         {"type": "function", "function": {
+            "name": "project_list",
+            "description": "Список всех проектов (воркспейсов) из реестра: JSON-массив [{name, path, id}]. \
+Бери отсюда path как workspace_path при todo_add/todo_update — не выдумывай пути сам; \
+если нужного проекта в списке нет, спроси пользователя.",
+            "parameters": {"type": "object", "properties": {}}
+        }},
+        {"type": "function", "function": {
             "name": "todo_list",
             "description": "Глобальный Todo: список задач (не привязан к текущему workspace). \
 Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
@@ -130,7 +137,8 @@ click (по CSS-selector), type (текст в фокусное поле), shot 
         {"type": "function", "function": {
             "name": "todo_add",
             "description": "Новая задача в глобальный Todo: title обязательно; prompt — «что надо сделать» \
-(уходит агенту при запуске); workspace_path — проект (для запуска обязателен); task_type — имя типа \
+(уходит агенту при запуске); workspace_path — проект (для запуска обязателен; бери из project_list); \
+task_type — имя типа \
 (Баг/Доработка/… — создаётся, если нет); model_id — модель из настроек (пусто = активная); \
 priority low/normal/high.",
             "parameters": {"type": "object", "properties": {
@@ -356,9 +364,10 @@ fn canonical_or_nearest(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// Транскрипт читает файлы и из workspace, и из `temp/` папки данных проекта:
-/// WAV голосового вложения лежит там, а не в папке проекта.
-fn resolve_allowed(root: &Path, out_dir: &Path, rel: &str) -> Result<PathBuf> {
+/// Транскрипт читает файлы и из workspace, и из папок данных проекта
+/// (`temp/` и `media/`): WAV голосового вложения сохраняется в `media/`,
+/// а не в папку проекта, — иначе инструмент не находил запись.
+fn resolve_allowed(root: &Path, out_dir: &Path, media_dir: &Path, rel: &str) -> Result<PathBuf> {
     let p = PathBuf::from(rel);
     if !p.is_absolute() {
         return resolve(root, rel);
@@ -366,8 +375,9 @@ fn resolve_allowed(root: &Path, out_dir: &Path, rel: &str) -> Result<PathBuf> {
     let lex = normalize(&p);
     let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| normalize(root));
     let out_canon = std::fs::canonicalize(out_dir).unwrap_or_else(|_| normalize(out_dir));
+    let media_canon = std::fs::canonicalize(media_dir).unwrap_or_else(|_| normalize(media_dir));
     let target = canonical_or_nearest(&lex);
-    if target.starts_with(&root_canon) || target.starts_with(&out_canon) {
+    if target.starts_with(&root_canon) || target.starts_with(&out_canon) || target.starts_with(&media_canon) {
         return Ok(lex);
     }
     Err(anyhow!("path escapes the workspace: {}", rel))
@@ -401,19 +411,27 @@ pub async fn execute_in_out(
     args: &Value,
     stt: &crate::stt::SttSettings,
 ) -> Result<ToolOutcome> {
-    execute_in_out_session(root, out_dir, out_prefix, name, args, stt, None).await
+    // без отдельной media_dir: temp/ покрывает оба случая (тесты и старый вызов)
+    execute_in_out_session(root, out_dir, out_dir, out_prefix, name, args, stt, None).await
 }
 
 /// То же, но с id текущей сессии — нужно plan-инструментам (план принадлежит сессии).
+/// `media_dir` — папка данных проекта: `transcribe` читает оттуда `media/*.wav`.
 pub async fn execute_in_out_session(
     root: &Path,
     out_dir: &Path,
+    media_dir: &Path,
     out_prefix: &str,
     name: &str,
     args: &Value,
     stt: &crate::stt::SttSettings,
     session_id: Option<&str>,
 ) -> Result<ToolOutcome> {
+    // Список проектов (реестр GUI): для выбора workspace_path при создании задач.
+    if name == "project_list" {
+        let text = crate::workspaces::list_for_agent()?;
+        return Ok(ok_out(text));
+    }
     // Глобальные инструменты задачи 41226 (todo/notes/plan): не трогает файловую
     // систему workspace, бьёт в todo.db / notes.json рядом с exe.
     if name.starts_with("todo_") || name.starts_with("plan_") {
@@ -682,7 +700,7 @@ pub async fn execute_in_out_session(
             if !stt.enabled {
                 return Err(anyhow!("STT выключен: включи его в Settings → STT"));
             }
-            let path = resolve_allowed(root, out_dir, arg_str(args, "path")?)?;
+            let path = resolve_allowed(root, out_dir, media_dir, arg_str(args, "path")?)?;
             let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
             let mode = args
                 .get("text_mode")

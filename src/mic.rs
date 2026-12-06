@@ -52,12 +52,23 @@ pub fn start_with_vad(silence_ms: u64) -> Result<MicRecorder> {
     let channels = config.channels();
     let sample_rate = config.sample_rate();
 
+    // WASAPI shared mode: дефолтный ring-буфер маленький (период устройства, часто
+    // <10 мс) — если callback не успевает, драйвер перезаписывает буфер, и cpal
+    // рапортует ErrorKind::Xrun («buffer underrun or overrun»). Для записи буфер
+    // ~200 мс (в пределах диапазона устройства) ни на что не влияет, но xrun'ы
+    // в основном исчезают: данные при этом всё равно продолжают приходить.
+    let mut stream_config = config.config();
+    if let cpal::SupportedBufferSize::Range { min, max } = config.buffer_size() {
+        stream_config.buffer_size = cpal::BufferSize::Fixed((sample_rate / 5).clamp(*min, *max));
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
     let last_rms = Arc::new(AtomicU32::new(0));
-    let (s, st, rms) = (samples.clone(), stop.clone(), last_rms.clone());
+    let err_count = Arc::new(AtomicU32::new(0));
+    let (s, st, rms, errs) = (samples.clone(), stop.clone(), last_rms.clone(), err_count.clone());
     let stream = device.build_input_stream(
-        config.into(),
+        stream_config,
         move |data: &[f32], _| {
             if st.load(Ordering::Relaxed) {
                 return;
@@ -73,7 +84,16 @@ pub fn start_with_vad(silence_ms: u64) -> Result<MicRecorder> {
                 v.extend_from_slice(data);
             }
         },
-        |err| eprintln!("mic error: {err}"),
+        move |err: cpal::Error| {
+            // Xrun (buffer underrun/overrun) — штатное состояние shared-буфера:
+            // cpal рапортует discontinuity, но данные продолжают идти — не спамим
+            // консоль. Прочие ошибки (устройство пропало и т.п.) печатаем первую
+            // и каждую 100-ю, чтобы зациклившийся поток не забивал вывод.
+            let n = errs.fetch_add(1, Ordering::Relaxed) + 1;
+            if !matches!(err.kind(), cpal::ErrorKind::Xrun) && (n == 1 || n % 100 == 0) {
+                eprintln!("mic error: {err} (×{n})");
+            }
+        },
         None,
     )?;
     stream.play()?;

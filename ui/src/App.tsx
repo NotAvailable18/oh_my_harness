@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -167,6 +167,16 @@ export default function App() {
   // ── задача 41226: глобальные вкладки и план-события ──
   const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  /** ошибка хода задачи Todo — баннер сверху, чтобы не терять её в консоли */
+  const [taskError, setTaskError] = useState<{ title: string; error: string } | null>(null);
+  /** очередь сообщений чата: ввод во время хода становится в очередь, а не блокировкой */
+  const [queue, setQueue] = useState<QueuedMsg[]>([]);
+  const queueRef = useRef<QueuedMsg[]>([]);
+  queueRef.current = queue;
+  /** сообщение для немедленной отправки после конца текущего хода (кнопка ➤ в очереди) */
+  const forcePendingRef = useRef<QueuedMsg | null>(null);
+  /** свежая ссылка на send: обработчик событий подписан один раз и иначе замкнёт старую */
+  const sendRef = useRef<(text: string, attachments?: Attachment[], force?: boolean) => Promise<void>>(async () => {});
   /** план по session_id: приходит событием `plan_updated`, подтягивается planGet при открытии */
   const [planMap, setPlanMap] = useState<Record<string, { steps: PlanStep[]; summary: PlanSummary }>>({});
   const backendRef = useRef<Backend | null>(null);
@@ -247,6 +257,9 @@ export default function App() {
       b.onNamed("task_updated", () => refreshTasks(b));
       b.onNamed("task_started", () => refreshTasks(b));
       b.onNamed("queue_updated", () => refreshTasks(b));
+      b.onNamed("task_error", (e: any) =>
+        setTaskError({ title: e?.title ?? "задача", error: e?.error ?? "неизвестная ошибка" }),
+      );
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
       if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
@@ -571,6 +584,7 @@ export default function App() {
     if (runSidRef.current && runSidRef.current !== openSidRef.current) {
       if (e.type === "done") {
         setRunning(false);
+        const endedSid = runSidRef.current;
         runSidRef.current = null;
         if (e.error) setError(e.error);
         const w = wsIdRef.current;
@@ -580,6 +594,7 @@ export default function App() {
           setBuildingDocs(false);
           refreshProject(w);
         }
+        flushQueue(endedSid);
       }
       return;
     }
@@ -699,6 +714,7 @@ export default function App() {
       }
       case "done": {
         setRunning(false);
+        const endedSid = runSidRef.current;
         runSidRef.current = null;
         if (e.error) setError(e.error);
         const w = wsIdRef.current;
@@ -708,6 +724,7 @@ export default function App() {
           setBuildingDocs(false);
           refreshProject(w);
         }
+        flushQueue(endedSid);
         break;
       }
     }
@@ -756,7 +773,7 @@ export default function App() {
     }
   }
 
-  async function send(text: string, attachments: Attachment[] = []) {
+  async function send(text: string, attachments: Attachment[] = [], force = false) {
     if (!backend) {
       setError("нет соединения с ядром — перезапусти npm run tauri dev");
       return;
@@ -766,7 +783,7 @@ export default function App() {
       return;
     }
     if (!text.trim() && attachments.length === 0) return;
-    if (running) return;
+    if (running && !force) return;
 
     // `/compact` — служебная команда: сжимает контекст, ход не запускается
     if (text.trim() === "/compact" && attachments.length === 0) {
@@ -819,6 +836,49 @@ export default function App() {
       setRunning(false);
       runSidRef.current = null;
     }
+  }
+  sendRef.current = send;
+
+  /** ввод во время хода: сообщение становится в очередь (уедет после хода или принудительно) */
+  function enqueue(text: string, attachments: Attachment[]) {
+    if (!text.trim() && attachments.length === 0) return;
+    const item: QueuedMsg = { id: String(nid()), text, attachments, sessionId: sessionId ?? runSidRef.current };
+    const next = [...queueRef.current, item];
+    queueRef.current = next;
+    setQueue(next);
+  }
+
+  function queueRemove(id: string) {
+    const next = queueRef.current.filter((x) => x.id !== id);
+    queueRef.current = next;
+    setQueue(next);
+  }
+
+  /** принудительная отправка из очереди: остановить текущий ход и отправить выбранное сообщение */
+  function queueForce(id: string) {
+    const item = queueRef.current.find((x) => x.id === id);
+    if (!item) return;
+    queueRemove(id);
+    if (running) {
+      forcePendingRef.current = item;
+      void backend?.stopTurn();
+      setError("останавливаю текущий ход — выбранное сообщение уйдёт сразу после его конца");
+    } else {
+      void sendRef.current(item.text, item.attachments, true);
+    }
+  }
+
+  /** конец хода: разгребаем очередь — принудительное сообщение или первое, если оно для этой сессии */
+  function flushQueue(endedSid: string | null) {
+    const pend = forcePendingRef.current;
+    forcePendingRef.current = null;
+    const q = queueRef.current;
+    const head = pend ?? (q[0]?.sessionId === endedSid ? q[0] : undefined);
+    if (!head) return;
+    const rest = pend ? q : q.slice(1);
+    queueRef.current = rest;
+    setQueue(rest);
+    void sendRef.current(head.text, head.attachments, true);
   }
 
   const liveRate = useMemo(() => {
@@ -1024,6 +1084,30 @@ export default function App() {
       className={panelOpen ? "app panel" : "app"}
       style={{ "--sidebar": `${sidebarW}px`, "--inspector": `${inspShown}px` } as CSSProperties}
     >
+      {taskError && (
+        <div
+          className="warn-note"
+          role="alert"
+          style={{
+            position: "fixed",
+            top: 10,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 60,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            maxWidth: "82vw",
+          }}
+        >
+          <span>
+            ⚠ Задача «{taskError.title}» не выполнена: {taskError.error}
+          </span>
+          <button className="btn" onClick={() => setTaskError(null)}>
+            скрыть
+          </button>
+        </div>
+      )}
       <Sidebar
         workspaces={workspaces}
         activeId={wsId}
@@ -1069,7 +1153,7 @@ export default function App() {
       ) : globalView === "notes" && backend ? (
         <NotesPanel backend={backend} />
       ) : globalView === "secretary" && backend ? (
-        <SecretaryPanel backend={backend} onOpenSettings={() => setShowSettings(true)} />
+        <SecretaryPanel backend={backend} settings={settings} onOpenSettings={() => setShowSettings(true)} />
       ) : wsId && !sessionId && !draft ? (
         <ProjectPanel
           workspace={workspaces.find((w) => w.id === wsId) ?? null}
@@ -1104,6 +1188,10 @@ export default function App() {
         workspaces={workspaces}
         activeWorkspaceId={wsId}
         onSend={send}
+        queue={queue.filter((q) => q.sessionId === sessionId)}
+        onEnqueue={enqueue}
+        onQueueRemove={queueRemove}
+        onQueueForce={queueForce}
         onAbort={stop}
         mic={backend ? { start: backend.micStart, stop: backend.micStop } : null}
         stt={backend ? (wavB64: string) => backend.sttTranscribe(wavB64) : null}

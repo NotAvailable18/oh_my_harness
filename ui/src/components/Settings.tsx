@@ -3,7 +3,7 @@ import type { Backend } from "../lib/bridge";
 import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus, TtsVoicesResp } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
-import { orderedProviders } from "./ModelPicker";
+import { orderedProviders, defaultModelId } from "./ModelPicker";
 
 interface Props {
   settings: GuiSettings;
@@ -339,7 +339,7 @@ export default function Settings(p: Props) {
                 <select value={draft.stt.mode} onChange={(e) => patch((s) => (s.stt.mode = e.target.value))}>
                   <option value="off">не трогать — только input_audio, если модель слышит</option>
                   <option value="tool">файл уходит в чат, агент расшифрует инструментом transcribe</option>
-                  <option value="insert">расшифровать и вставить текст в поле ввода</option>
+                  <option value="insert">расшифровать: транскрипт и аудиофайл уходят в сессию</option>
                 </select>
               </div>
               <div className="field">
@@ -352,6 +352,10 @@ export default function Settings(p: Props) {
                   <option value="e2e">e2e — с пунктуацией и заглавными</option>
                   <option value="raw">raw — голый текст без пунктуации</option>
                 </select>
+              </div>
+              <div className="field">
+                <label>Автоотправка голосовой записи</label>
+                <input type="checkbox" checked={draft.stt.auto_send ?? false} onChange={(e) => patch((s) => (s.stt.auto_send = e.target.checked))} />
               </div>
               <div className="field">
                 <label>Таймаут запроса, с</label>
@@ -388,7 +392,7 @@ export default function Settings(p: Props) {
               <div className="field">
                 <label>Модель секретаря</label>
                 <select value={cfgDraft.secretary_model ?? ""} onChange={(e) => patchCfg((c) => (c.secretary_model = e.target.value || null))}>
-                  <option value="">по умолчанию — активная модель из «Провайдеры»</option>
+                  <option value="">по умолчанию — {defaultModelId(draft) ?? "первая модель активного провайдера"}</option>
                   {modelRows.map((r) => (
                     <option key={`${r.providerId}:${r.model.id}`} value={r.model.id}>
                       {r.model.display ?? r.model.id} · {r.providerName}
@@ -396,9 +400,32 @@ export default function Settings(p: Props) {
                   ))}
                 </select>
               </div>
+              <div className="field">
+                <label>Как секретарь понимает голосовые записи</label>
+                <select value={cfgDraft.secretary_stt_mode ?? "auto"} onChange={(e) => patchCfg((c) => (c.secretary_stt_mode = e.target.value))}>
+                  <option value="auto">авто</option>
+                  <option value="insert">в поле ввода</option>
+                  <option value="tool">через инструмент</option>
+                  <option value="off">выключено</option>
+                </select>
+                <p className="set-sub">
+                  {cfgDraft.secretary_stt_mode === "insert"
+                    ? "в поле ввода — STT-сервер расшифровывает запись, текст ложится в поле для правки перед отправкой."
+                    : cfgDraft.secretary_stt_mode === "tool"
+                      ? "через инструмент — запись уходит вложением, секретарь расшифровывает её сам инструментом transcribe."
+                      : cfgDraft.secretary_stt_mode === "off"
+                        ? "выключено — запись уходит вложением как есть, без обработки."
+                        : "авто — если модель поддерживает аудио, запись отдаётся ей; иначе бэкенд расшифровывает её и отправляет в сессию транскрипт с закреплённым аудиофайлом."}
+                </p>
+              </div>
+              <div className="field">
+                <label>Автоотправка голосовой записи</label>
+                <input type="checkbox" checked={cfgDraft.secretary_auto_send_voice ?? false} onChange={(e) => patchCfg((c) => (c.secretary_auto_send_voice = e.target.checked))} />
+              </div>
               <p className="set-sub">
-                Секретарь — единый чат без сессий (Todo + Заметки). Модель можно выбрать любую из
-                провайдеров; если не выбрана, секретарь берёт активную модель. Озвучка ответов — в разделе TTS.
+                Секретарь — единый чат без сессий (Задачи + Заметки). Модель — любая из провайдеров;
+                если не выбрана, берётся активная. Аудио сохраняется в сессию (data/media),
+                расшифровка — через STT-сервер из раздела «STT». Озвучка — в TTS.
               </p>
             </>
           )}

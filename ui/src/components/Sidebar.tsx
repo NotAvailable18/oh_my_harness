@@ -241,7 +241,7 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "todo" ? null : "todo")}
         >
           <span className="ico">☑</span>
-          <span>Todo</span>
+          <span>Задачи</span>
         </div>
         <div
           className={`nav-row ${p.globalView === "notes" ? "on" : ""}`}

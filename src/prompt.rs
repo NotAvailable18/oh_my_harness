@@ -46,6 +46,7 @@ pub fn build_system_prompt(cfg: &Config) -> String {
             grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
             next round so you can look at it; otherwise cite the path.\n\
              - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
+             - Создаёшь задачу через `todo_add`? `workspace_path` бери из `project_list`, не выдумывай путь.\n\
              - Если для решения не хватает данных — спроси (`ask_user`): 2-6 коротких вариантов, \
              «свой вариант» интерфейс добавляет последним сам; без вариантов — открытый вопрос. \
              Один вопрос на решение, не цепочка уточнений.\n\

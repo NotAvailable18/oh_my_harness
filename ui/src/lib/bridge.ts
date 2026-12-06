@@ -142,7 +142,7 @@ export interface Backend {
   planGet(sessionId: string): Promise<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>;
   // ── секретарь ──
   secretaryList(limit?: number | null): Promise<SecretaryMessage[]>;
-  secretarySend(text: string): Promise<void>;
+  secretarySend(text: string, attachments?: Attachment[]): Promise<void>;
   secretaryClear(): Promise<number>;
   // ── TTS / настройки data/config.json ──
   ttsSpeak(text: string): Promise<string | null>;
@@ -294,7 +294,7 @@ async function tauriBridge(): Promise<Backend> {
     notesDelete: (id) => invoke<boolean>("notes_delete", { id }),
     planGet: (sessionId) => invoke<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>("plan_get_cmd", { sessionId }),
     secretaryList: (limit) => invoke<SecretaryMessage[]>("secretary_messages_list", { limit: limit ?? null }),
-    secretarySend: (text) => invoke<void>("secretary_send", { text }),
+    secretarySend: (text, attachments) => invoke<void>("secretary_send", { text, attachments: attachments ?? [] }),
     secretaryClear: () => invoke<number>("secretary_clear_history"),
     ttsSpeak: (text) => invoke<string | null>("tts_speak", { text }),
     ttsSetMuted: (muted) => invoke<boolean>("tts_set_muted", { muted }),
@@ -350,6 +350,8 @@ let mockCfg: AppCfg = {
   max_concurrent_tasks: 1, tts_enabled: true, tts_muted: false, stt_auto_stop_ms: 700,
   tts_base_url: "http://127.0.0.1:8080", tts_model: null, tts_voice: null,
   secretary_model: null,
+  secretary_stt_mode: "auto",
+  secretary_auto_send_voice: false,
 };
 const mockPlans = new Map<string, PlanStep[]>();
 const namedBus = new Map<string, Set<(p: any) => void>>();
@@ -609,6 +611,7 @@ export function mockBackend(): Backend {
       mode: "insert",
       language: "ru",
       text_mode: "e2e",
+      auto_send: false,
     },
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
@@ -1488,8 +1491,9 @@ export function mockBackend(): Backend {
       return steps ? { plan: { id: 1, title: "План задачи", steps } } : { plan: null };
     },
     secretaryList: async () => [...mockSecretaryMsgs],
-    secretarySend: async (text) => {
-      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content: text, created_at: nowIso() });
+    secretarySend: async (text, attachments) => {
+      const attNote = attachments?.length ? ` [вложений: ${attachments.length}]` : "";
+      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content: text + attNote, created_at: nowIso() });
       const doing = mockTasks.filter((t) => t.status === "doing").length;
       const answer = `Принято. Задач в работе: ${doing}, в очереди: ${mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).length}, заметок: ${mockNotes.length}. (мок-секретарь)`;
       await sleep(120);

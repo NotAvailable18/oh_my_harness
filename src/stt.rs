@@ -53,6 +53,9 @@ pub struct SttSettings {
     /// e2e — с пунктуацией и заглавными; raw — без них
     #[serde(default = "default_text_mode")]
     pub text_mode: String,
+    /// после остановки записи сразу отправлять запись, не дожидаясь кнопки «отправить»
+    #[serde(default)]
+    pub auto_send: bool,
 }
 
 fn default_language() -> String {
@@ -72,6 +75,7 @@ impl Default for SttSettings {
             mode: default_mode(),
             language: default_language(),
             text_mode: default_text_mode(),
+            auto_send: false,
         }
     }
 }

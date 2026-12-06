@@ -1,6 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import type { Backend } from "../lib/bridge";
-import type { AppCfg, SecretaryMessage } from "../types";
+import type { Backend, MicRecording } from "../lib/bridge";
+import type { AppCfg, Attachment, GuiSettings, SecretaryMessage } from "../types";
+
+/** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
+function renderSecBody(content: string) {
+  const chips: string[] = [];
+  const lines = content.split("\n").filter((l) => {
+    const m = l.match(/^\[вложение: (.+)\]$/);
+    if (m) {
+      chips.push(m[1]);
+      return false;
+    }
+    return true;
+  });
+  return (
+    <>
+      {lines.join("\n").trimEnd()}
+      {chips.map((c) => (
+        <span key={c} className="att-media audio" title="закреплённый аудиофайл">
+          🎙 {c}
+        </span>
+      ))}
+    </>
+  );
+}
 
 /**
  * Агент-секретарь: единый чат без сессий. STT-ввод (микр. + VAD-авто-стоп),
@@ -9,13 +32,23 @@ import type { AppCfg, SecretaryMessage } from "../types";
  * (на стороне ядра). Модель секретаря и подключение TTS настраиваются в
  * Настройках («Секретарь», «TTS»), здесь только чат.
  */
-export default function SecretaryPanel({ backend, onOpenSettings }: { backend: Backend; onOpenSettings?: () => void }) {
+export default function SecretaryPanel({
+  backend,
+  settings,
+  onOpenSettings,
+}: {
+  backend: Backend;
+  settings: GuiSettings | null;
+  onOpenSettings?: () => void;
+}) {
   const [msgs, setMsgs] = useState<SecretaryMessage[]>([]);
   const [stream, setStream] = useState("");
   const [running, setRunning] = useState(false);
   const [text, setText] = useState("");
   const [cfg, setCfg] = useState<AppCfg | null>(null);
   const [recording, setRecording] = useState(false);
+  /** запись, готовая к отправке вложением (режимы tool/off/авто-с-audio) */
+  const [voice, setVoice] = useState<MicRecording | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -69,18 +102,36 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
   // перемотка вниз при новых сообщениях
   useEffect(scrollBottom, [msgs, stream]);
 
-  async function send() {
-    const t = text.trim();
-    if (!t || running) return;
+  /** ov — перезапись голоса/текста для автоотправки (state ещё не обновлён) */
+  async function send(ov?: { voice?: MicRecording | null; text?: string }) {
+    const t = (ov?.text ?? text).trim();
+    const v = ov && "voice" in ov ? ov.voice : voice;
+    if ((!t && !v) || running) return;
+    const atts: Attachment[] = v
+      ? [
+          {
+            kind: "audio",
+            name: `voice-${new Date().toISOString().replace(/[:.]/g, "-")}.wav`,
+            mime: "audio/wav",
+            size: Math.floor((v.wav_b64.length * 3) / 4),
+            data: v.wav_b64,
+            text: null,
+          },
+        ]
+      : [];
     setText("");
+    setVoice(null);
     setErr(null);
     setRunning(true);
     runT0.current = Date.now();
     setStream("");
-    setMsgs((m) => [...m, { id: Date.now(), role: "user", content: t, created_at: new Date().toISOString() }]);
+    setMsgs((m) => [
+      ...m,
+      { id: Date.now(), role: "user", content: t + (atts.length ? " 🎙 голосовая запись" : ""), created_at: new Date().toISOString() },
+    ]);
     scrollBottom();
     try {
-      await backend.secretarySend(t);
+      await backend.secretarySend(t, atts.length ? atts : undefined);
     } catch (e) {
       setErr(String(e));
       setRunning(false);
@@ -106,8 +157,23 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
     setRecording(false);
     try {
       const rec = await backend.micStop();
+      // cfg мог устареть (правили в настройках, не перезапуская панель) — берём свежий
+      const fresh = (await backend.appCfgGet().catch(() => null)) ?? cfg;
+      if (fresh) setCfg(fresh);
+      const autoSend = fresh?.secretary_auto_send_voice === true;
+      // insert: расшифровать сервером и положить текст в поле ввода.
+      // auto/tool/off: всегда вложением — слышащая модель получит запись как есть,
+      // иначе бэкенд расшифрует её (auto) или агент через инструмент transcribe.
+      const asAttachment = (fresh?.secretary_stt_mode ?? "auto") !== "insert";
+      if (asAttachment) {
+        setVoice(rec);
+        if (autoSend) void send({ voice: rec });
+        return;
+      }
       const tr = await backend.sttTranscribe(rec.wav_b64);
-      setText((s) => (s ? s + " " : "") + tr.text);
+      const next = (text ? text + " " : "") + tr.text;
+      setText(next);
+      if (autoSend) void send({ text: next });
     } catch (e) {
       setErr(String(e));
     }
@@ -124,6 +190,7 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
   }
 
   const ttsOn = !!cfg && cfg.tts_enabled && !cfg.tts_muted;
+  const secMode = cfg?.secretary_stt_mode ?? "auto";
 
   return (
     <section className="main sec-panel">
@@ -159,7 +226,7 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
         {msgs.map((m) => (
           <div key={m.id} className={`sec-msg ${m.role}`}>
             <div className="sec-role">{m.role === "user" ? "ты" : "секретарь"}</div>
-            <div className="sec-body">{m.content}</div>
+            <div className="sec-body">{renderSecBody(m.content)}</div>
           </div>
         ))}
         {stream && (
@@ -178,6 +245,16 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
               <span>секретарь думает…</span>
             </div>
           )}
+          {voice && (
+            <div className="att-row">
+              <span className="att-media audio" title="запись уйдёт вложением вместе с сообщением">
+                🎙 запись ≈{Math.max(1, Math.round(voice.ms / 1000))} с
+              </span>
+              <button className="btn mini danger" title="убрать запись" onClick={() => setVoice(null)}>
+                ✕
+              </button>
+            </div>
+          )}
           <textarea
             value={text}
             placeholder="Секретарю: «создай задачу … и запусти в проекте …» — Enter"
@@ -192,12 +269,18 @@ export default function SecretaryPanel({ backend, onOpenSettings }: { backend: B
           <div className="row2">
             <button
               className={`icon mic ${recording ? "rec" : ""}`}
-              title={recording ? "остановить запись (текст вставится в поле)" : "говорить (VAD-остановка по тишине)"}
+              title={
+                recording
+                  ? "остановить запись"
+                  : secMode === "insert"
+                    ? "говорить — текст расшифруется и вставится в поле"
+                    : "говорить — запись уйдёт вложением (расшифровка в чате)"
+              }
               onClick={() => void toggleMic()}
             >
               {recording ? "⏹" : "🎙"}
             </button>
-            <button className="send" disabled={running || !text.trim()} onClick={() => void send()}>
+            <button className="send" disabled={running || (!text.trim() && !voice)} onClick={() => void send()}>
               ↑
             </button>
           </div>

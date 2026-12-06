@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, stopText, toolIcon } from "./Chat";
+import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
 import type { Block } from "../types";
 
 describe("вывод инструмента в карточке", () => {
@@ -200,5 +200,34 @@ describe("карточка вопроса (ask_user)", () => {
     expect(answers[0]?.textContent).toContain("a");
     expect(answers[1]?.textContent).toContain("пропущено");
     expect(container.querySelector("button")).toBeNull();
+  });
+});
+
+describe("QueueList", () => {
+  const msg = (id: string, text: string) => ({ id, text, attachments: [], sessionId: "s1" });
+
+  it("пустая очередь ничего не рендерит", () => {
+    const { container } = render(<QueueList queue={[]} onRemove={() => {}} onForce={() => {}} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("показывает сообщения по порядку с номерами", () => {
+    const { container } = render(
+      <QueueList queue={[msg("a", "первое"), msg("b", "второе")]} onRemove={() => {}} onForce={() => {}} />,
+    );
+    const items = [...container.querySelectorAll(".queue-item .qt")];
+    expect(items.map((x) => x.textContent)).toEqual(["первое", "второе"]);
+  });
+
+  it("➤ зовёт onForce, ✕ — onRemove с id сообщения", () => {
+    const forced: string[] = [];
+    const removed: string[] = [];
+    const { container } = render(
+      <QueueList queue={[msg("a", "текст"), msg("b", "ещё")]} onRemove={(id) => removed.push(id)} onForce={(id) => forced.push(id)} />,
+    );
+    fireEvent.click(container.querySelectorAll(".qf")[1] as HTMLButtonElement);
+    fireEvent.click(container.querySelectorAll(".qx")[0] as HTMLButtonElement);
+    expect(forced).toEqual(["b"]);
+    expect(removed).toEqual(["a"]);
   });
 });

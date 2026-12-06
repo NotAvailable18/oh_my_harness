@@ -136,10 +136,33 @@ pub async fn run_turn(
         );
         sink(StreamEvent::Notice(&note));
     }
-    session.push(json!({ "role": "user", "content": content }))?;
-    // медиа (картинки/аудио) сохраняем в папке данных проекта: предпросмотр,
-    // воспроизведение, выгрузка. В запрос это не попадает — служебная строка типа `meta`.
+    // медиа сохраняем сразу: в режиме tool агент должен знать путь к файлу
     let saved = crate::attachments::save_media(&cfg.media_dir, &atts);
+    // аудио, которое модель не слышит и транскрипта нет (режим tool): путь к
+    // сохранённому файлу — агент расшифрует его инструментом transcribe
+    let mut content = content;
+    if !cfg.audio && cfg.stt.enabled && cfg.allowed_tools.iter().any(|t| t == "transcribe") {
+        let mut hints: Vec<String> = Vec::new();
+        for a in &atts {
+            if !a.is_audio() || a.text.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+                continue;
+            }
+            if let Some((rel, _)) = saved.iter().find(|(_, n)| *n == a.name) {
+                hints.push(format!(
+                    "Аудио «{}» сохранено в сессию: {} — расшифруй инструментом transcribe, если нужно",
+                    a.name,
+                    cfg.media_dir.join(rel).display()
+                ));
+            }
+        }
+        if !hints.is_empty() {
+            if let Some(arr) = content.as_array_mut() {
+                arr.extend(hints.into_iter().map(|h| json!({"type": "text", "text": h})));
+            }
+        }
+    }
+    session.push(json!({ "role": "user", "content": content }))?;
+    // служебная строка `meta` в запрос не попадает — только для GUI-истории
     if !saved.is_empty() {
         session.push(json!({
             "type": "meta",
@@ -292,7 +315,7 @@ pub async fn run_turn(
                     }
                 }
             } else {
-                match tools::execute_in_out_session(&cfg.workspace, &cfg.temp_dir, "temp", &call.name, &args, &cfg.stt, session_id.as_deref()).await {
+                match tools::execute_in_out_session(&cfg.workspace, &cfg.temp_dir, &cfg.media_dir, "temp", &call.name, &args, &cfg.stt, session_id.as_deref()).await {
                     Ok(v) => v,
                     Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
                 }
