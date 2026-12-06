@@ -166,9 +166,21 @@ pub async fn run_compact(
     let covered = start + cut;
     let dropped = &messages[start..covered];
     let count = dropped.iter().filter(|m| !is_service(m)).count();
-    let text = summarize(cfg, dropped).await.ok()?;
+    let mut text = summarize(cfg, dropped).await.ok()?;
     if text.is_empty() {
         return None;
+    }
+    // Постфикс скилов: загруженные скилы перечисляются в конспекте, чтобы после
+    // сжатия модель знала, что они загружены, и могла перечитать тело через
+    // load_skill. Старый блок <compacted_skills> из прежнего конспекта не входит
+    // в транскрипт (compact-строка служебная) — новая строка его полностью заменяет.
+    if let Some(lock) = &cfg.skills {
+        if let Ok(reg) = lock.read() {
+            let loaded = crate::session::skills_loaded(messages);
+            if let Some(header) = crate::skills::build_compacted_skills_header(&loaded, &reg) {
+                text = format!("{text}\n\n{header}");
+            }
+        }
     }
     Some(Summary {
         text,

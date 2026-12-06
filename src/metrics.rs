@@ -83,6 +83,12 @@ pub struct TurnStats {
     pub turn_id: usize,
     /// Метрики написаны посреди хода (панель показывает их живыми), ход ещё не закрыт.
     pub partial: bool,
+    /// Скилов загружено в сессию (разрешимых текущим реестром на момент хода).
+    #[serde(default)]
+    pub skills_loaded: usize,
+    /// Оценка токенов тел загруженных скилов (для строки «скилы: N загружено, X токенов»).
+    #[serde(default)]
+    pub skills_tokens: usize,
 }
 
 impl TurnStats {

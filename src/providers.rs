@@ -500,6 +500,8 @@ impl GuiSettings {
             extra_system: None,
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
+            // реестр скилов подставляет оболочка (session_ctx/run_text)
+            skills: None,
         }
     }
 }

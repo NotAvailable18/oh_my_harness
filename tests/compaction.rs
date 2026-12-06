@@ -50,6 +50,7 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         mcp_servers: Vec::new(),
         ask: harness::ask::AskRegistry::new(),
         responder: harness::ask::Responder::Event,
+        skills: None,
     }
 }
 

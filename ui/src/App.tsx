@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, SessionMeta, SessionMetrics, SttStatus, Task, TurnStats, Workspace } from "./types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -16,6 +16,7 @@ import Settings from "./components/Settings";
 import TodoPanel from "./components/TodoPanel";
 import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
+import SkillsPanel from "./components/SkillsPanel";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -99,6 +100,8 @@ function turnMeta(s: TurnStats) {
     capped: Boolean(s.capped),
     partial: Boolean(s.partial),
     turn_id: s.turn_id ?? 0,
+    skills_loaded: s.skills_loaded ?? 0,
+    skills_tokens: s.skills_tokens ?? 0,
   };
 }
 
@@ -125,6 +128,13 @@ export default function App() {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
+  /** скилы для автодополнения `/` в композере (менеджер грузит свой список сам) */
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void refreshSkills();
+  }, [backend, wsId]);
   /** сводка по сессии для нижней панели метрик */
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   /** структура контекста (системный промпт / тулы / история / конспект) от ядра */
@@ -712,6 +722,11 @@ export default function App() {
         refreshReport(wsIdRef.current, openSidRef.current);
         break;
       }
+      case "skills_changed": {
+        // ядро пересканировало папки скилов (watcher): обновить список для автодополнения
+        void refreshSkills();
+        break;
+      }
       case "done": {
         setRunning(false);
         const endedSid = runSidRef.current;
@@ -738,6 +753,19 @@ export default function App() {
     setRunning(false);
     runSidRef.current = null;
     setError("ход остановлен: ядро прекращает чтение потока (то, что уже пришло, остаётся в сессии)");
+  }
+
+  /** список скилов для автодополнения: при смене проекта и событии skills_changed */
+  async function refreshSkills() {
+    if (!backend || !wsId) {
+      setSkills([]);
+      return;
+    }
+    try {
+      setSkills(await backend.skillsList(wsId));
+    } catch {
+      setSkills([]);
+    }
   }
 
   /** ручное сжатие контекста: `/compact` в поле ввода */
@@ -788,6 +816,33 @@ export default function App() {
     // `/compact` — служебная команда: сжимает контекст, ход не запускается
     if (text.trim() === "/compact" && attachments.length === 0) {
       await manualCompact();
+      return;
+    }
+
+    // `/skills` — менеджер скилов: открываем панель, ход не запускается
+    if (text.trim() === "/skills" && attachments.length === 0) {
+      setSkillsOpen(true);
+      return;
+    }
+
+    // `/help` — список слэш-команд (фронтенд)
+    if (text.trim() === "/help" && attachments.length === 0) {
+      setBlocks((b) => [
+        ...b,
+        {
+          kind: "notice",
+          id: nid(),
+          text: "/compact — сжать контекст · /clear — очистить чат · /help — этот список · /skill NAME — загрузить скил · /skills — менеджер скилов",
+        },
+      ]);
+      return;
+    }
+
+    // `/clear` — очистить ленту (сессия остаётся)
+    if (text.trim() === "/clear" && attachments.length === 0) {
+      setBlocks([]);
+      setMetrics(null);
+      setStats(null);
       return;
     }
 
@@ -1188,6 +1243,7 @@ export default function App() {
         workspaces={workspaces}
         activeWorkspaceId={wsId}
         onSend={send}
+        filesSearch={backend ? (query, workspaceId) => backend.filesSearch(query, workspaceId) : undefined}
         queue={queue.filter((q) => q.sessionId === sessionId)}
         onEnqueue={enqueue}
         onQueueRemove={queueRemove}
@@ -1204,6 +1260,8 @@ export default function App() {
         report={ctxReport}
         onReport={() => refreshReport(wsId, sessionId)}
         onCompact={() => void manualCompact()}
+        skills={skills}
+        onOpenSkills={() => setSkillsOpen(true)}
         onAnswer={(id, answer) => void answerQuestion(id, answer)}
         onOpenSettings={openSettings}
         onTogglePanel={() => setPanelOpen((v) => !v)}
@@ -1240,6 +1298,14 @@ export default function App() {
         onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
         onPickProfile={(id) => void pickProfile(id)}
           onPickModel={(providerId, modelId) => void bindSessionModel(providerId, modelId)}
+        />
+      )}
+      {skillsOpen && backend && (
+        <SkillsPanel
+          backend={backend}
+          workspaceId={wsId}
+          workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
+          onClose={() => setSkillsOpen(false)}
         />
       )}
       <div

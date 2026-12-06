@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SttTranscript, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, FileHit, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
 import { modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
+import { slashCandidates, slashTail, type SlashCandidate } from "../lib/skills";
+import { atTail, midLabel, type AtTail } from "../lib/completion";
+import { CompletionPopup } from "./CompletionPopup";
 import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
@@ -35,6 +38,8 @@ interface Props {
   /** профиль меняется только до первого сообщения чата */
   profileLocked: boolean;
   onSend: (text: string, attachments: Attachment[]) => void;
+  /** `@`-автодополнение: поиск файлов workspace (обёртка над backend.filesSearch) */
+  filesSearch?: (query: string, workspaceId: string) => Promise<FileHit[]>;
   /** очередь сообщений: ввод во время хода становится в очередь, а не блокировкой */
   queue: QueuedMsg[];
   onEnqueue: (text: string, attachments: Attachment[]) => void;
@@ -70,6 +75,10 @@ interface Props {
   onReport: () => void;
   /** ручное сжатие контекста (кнопка в меню и `/compact`) */
   onCompact: () => void;
+  /** скилы проекта для автодополнения `/` в поле ввода */
+  skills?: SkillEntry[];
+  /** открыть менеджер скилов (кнопка 📚) */
+  onOpenSkills?: () => void;
   /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
   onAnswer?: (id: string, answers: Record<string, string>) => void;
   /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
@@ -114,6 +123,88 @@ const HINTS = [
 
 export default function Chat(p: Props) {
   const [draft, setDraft] = useState("");
+  /** автодополнение `/`: текущий токен + позиция `/` в строке, и индекс выбранного */
+  const [slash, setSlash] = useState<{ token: string; start: number } | null>(null);
+  const [slashIdx, setSlashIdx] = useState(0);
+  const slashCands = useMemo(
+    () => (slash ? slashCandidates(slash.token, p.skills ?? []) : []),
+    [slash, p.skills],
+  );
+  /** вставка выбранного кандидата: заменяем `/токен` на команду + пробел */
+  const applySlash = (c: SlashCandidate) => {
+    const t = slash;
+    setSlash(null);
+    setSlashIdx(0);
+    if (!t) return;
+    const before = draft.slice(0, t.start);
+    const after = draft.slice(t.start + t.token.length + 1);
+    setDraft(`${before}${c.cmd} ${after}`);
+  };
+  // ── `@`-автодополнение файлов: попап с тем же механическим набором, что и у `/` ──
+  const [fileTok, setFileTok] = useState<AtTail | null>(null);
+  const [fileHits, setFileHits] = useState<FileHit[]>([]);
+  const [fileIdx, setFileIdx] = useState(0);
+  const [fileLoading, setFileLoading] = useState(false);
+  /** requestId: ответ устаревших запросов (быстрый набор) отбрасывается */
+  const fileReq = useRef(0);
+  /** кеш последних запросов (до 50, LRU): повторный тот же токен не дёргает бэкенд */
+  const fileCache = useRef<Map<string, FileHit[]>>(new Map());
+
+  /** вставка выбранного файла: `@токен` → `@путь ` (хвостовой пробел) */
+  const applyFile = (hit: FileHit) => {
+    const t = fileTok;
+    setFileTok(null);
+    setFileHits([]);
+    setFileIdx(0);
+    if (!t) return;
+    const before = draft.slice(0, t.start);
+    const after = draft.slice(t.start + t.token.length + 1);
+    setDraft(`${before}@${hit.path} ${after}`);
+  };
+
+  useEffect(() => {
+    if (!fileTok) return;
+    const wsId = p.activeWorkspaceId;
+    if (!wsId || !p.filesSearch) {
+      setFileHits([]);
+      return;
+    }
+    const key = `${wsId}|${fileTok.token.toLowerCase()}`;
+    const cached = fileCache.current.get(key);
+    if (cached) {
+      setFileHits(cached);
+      setFileIdx(0);
+      return;
+    }
+    const req = ++fileReq.current;
+    const timer = window.setTimeout(async () => {
+      setFileLoading(true);
+      try {
+        const hits = await p.filesSearch!(fileTok.token, wsId);
+        if (req !== fileReq.current) return; // пришёл устаревший ответ — не трогаем UI
+        fileCache.current.delete(key); // LRU: свежие — в конце
+        fileCache.current.set(key, hits);
+        if (fileCache.current.size > 50) {
+          const oldest = fileCache.current.keys().next().value;
+          if (oldest !== undefined) fileCache.current.delete(oldest);
+        }
+        setFileHits(hits);
+        setFileIdx(0);
+      } catch {
+        if (req === fileReq.current) setFileHits([]);
+      } finally {
+        if (req === fileReq.current) setFileLoading(false);
+      }
+    }, 120); // дебаунс: не дёргаем бэкенд на каждый символ
+    return () => window.clearTimeout(timer);
+  }, [fileTok, p.activeWorkspaceId, p.filesSearch]);
+
+  // смена workspace: попап закрывается, кеш сбрасывается (индекс пересоберётся в Rust)
+  useEffect(() => {
+    setFileTok(null);
+    setFileHits([]);
+    fileCache.current.clear();
+  }, [p.activeWorkspaceId]);
   const [picker, setPicker] = useState(false);
   const [profilePicker, setProfilePicker] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(() => demoImages());
@@ -528,33 +619,157 @@ export default function Chat(p: Props) {
             </div>
           )}
           {(note || !gate.ok) && <div className={`att-note ${gate.ok ? "" : "bad"}`}>⚠ {note ?? gate.why}</div>}
-          <textarea
-            value={draft}
-            placeholder="Написать сообщение… — Enter"
-            onChange={(e) => setDraft(e.target.value)}
-            onPaste={(e) => {
-              const items = Array.from(e.clipboardData?.items ?? []);
-              const files = Array.from(e.clipboardData?.files ?? []);
-              // картинка из буфера приходит как item без files — берём её оттуда
-              const imgs = items
-                .filter((i) => i.kind === "file" && i.type.startsWith("image/"))
-                .map((i) => i.getAsFile())
-                .filter((f): f is File => !!f);
-              const targets = files.length ? files : imgs;
-              if (!targets.length) return;   // просто текст — обычная вставка
-              void addFiles(targets);
-              if (!e.clipboardData?.getData("text")) e.preventDefault();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
+          <div className="composer-wrap">
+            {slash && slashCands.length > 0 && (
+              <CompletionPopup
+                ariaLabel="слэш-команды"
+                idx={slashIdx}
+                onHover={setSlashIdx}
+                onPick={(i) => applySlash(slashCands[i])}
+                items={slashCands.slice(0, 9).map((c, i) => ({
+                  key: `${c.cmd}#${i}`,
+                  label: c.cmd,
+                  detail: c.desc,
+                  badge: c.kind === "skill" ? "скил" : "команда",
+                }))}
+              />
+            )}
+            {fileTok && (
+              <CompletionPopup
+                ariaLabel="файлы проекта"
+                idx={fileIdx}
+                onHover={setFileIdx}
+                onPick={(i) => applyFile(fileHits[Math.min(i, fileHits.length - 1)])}
+                empty={
+                  <div className="slash-empty">
+                    {fileLoading ? "индекс ещё строится…" : "ничего не найдено"}
+                  </div>
+                }
+                items={fileHits.slice(0, 9).map((h, i) => ({
+                  key: `${h.path}#${i}`,
+                  label: midLabel(h.path),
+                  detail: h.is_dir ? "папка" : "файл",
+                  title: h.path,
+                }))}
+              />
+            )}
+            <textarea
+              value={draft}
+              placeholder="Написать сообщение… — Enter"
+              onChange={(e) => {
+                const v = e.target.value;
+                setDraft(v);
+                const t = slashTail(v);
+                setSlash(t);
+                setSlashIdx(0);
+                // `@`-триггер: внутри слов и e-mail не срабатывает (см. atTail)
+                const ft = atTail(v);
+                setFileTok(ft);
+                if (ft) setFileIdx(0);
+              }}
+              onBlur={() => {
+                // клик вне попапа закрывает его; кнопки попапа не теряют фокус
+                // благодаря preventDefault на mousedown
+                setSlash(null);
+                setFileTok(null);
+                setFileHits([]);
+              }}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const files = Array.from(e.clipboardData?.files ?? []);
+                // картинка из буфера приходит как item без files — берём её оттуда
+                const imgs = items
+                  .filter((i) => i.kind === "file" && i.type.startsWith("image/"))
+                  .map((i) => i.getAsFile())
+                  .filter((f): f is File => !!f);
+                const targets = files.length ? files : imgs;
+                if (!targets.length) return;   // просто текст — обычная вставка
+                void addFiles(targets);
+                if (!e.clipboardData?.getData("text")) e.preventDefault();
+              }}
+              onKeyDown={(e) => {
+                if (fileTok) {
+                  // попап `@` открыт: Esc закрывает, Enter/Tab при непустом
+                  // списке выбирают файл и НЕ отправляют сообщение
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setFileTok(null);
+                    setFileHits([]);
+                    return;
+                  }
+                  if (fileHits.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setFileIdx((i) => (i + 1) % fileHits.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setFileIdx((i) => (i - 1 + fileHits.length) % fileHits.length);
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      applyFile(fileHits[Math.min(fileIdx, fileHits.length - 1)]);
+                      return;
+                    }
+                    if (e.key === "Tab") {
+                      e.preventDefault();
+                      applyFile(fileHits[Math.min(fileIdx, fileHits.length - 1)]);
+                      return;
+                    }
+                  }
+                  // попап открыт, но список пуст: Enter/Tab всё равно не отправляют
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    return;
+                  }
+                  if (e.key === "Tab") {
+                    e.preventDefault();
+                    return;
+                  }
+                }
+                if (slash && slashCands.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIdx((i) => (i + 1) % slashCands.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIdx((i) => (i - 1 + slashCands.length) % slashCands.length);
+                    return;
+                  }
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    // при открытом попапе Enter выбирает кандидата, а не отправляет
+                    e.preventDefault();
+                    applySlash(slashCands[Math.min(slashIdx, slashCands.length - 1)]);
+                    return;
+                  }
+                  if (e.key === "Tab") {
+                    e.preventDefault();
+                    applySlash(slashCands[Math.min(slashIdx, slashCands.length - 1)]);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setSlash(null);
+                    return;
+                  }
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+          </div>
           <div className="row2">
             <button className="icon" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
               📎
+            </button>
+            <button className="icon" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
+              📚
             </button>
             <div className="pickwrap lvl">
               <button
@@ -844,6 +1059,11 @@ export function BlockView({
         <span>⏱ {fmtMs(Number(mm.total_ms ?? 0))}</span>
         {rate > 0 && <span>⚡ {rate.toFixed(2)} ток/с</span>}
         <span>▣ {tok} токенов</span>
+        {Number(mm.skills_loaded ?? 0) > 0 && (
+          <span className="sb-skills" title="скилы, загруженные в этот ход (тела SKILL.md)">
+            📚 {Number(mm.skills_loaded)} загр. · {Number(mm.skills_tokens ?? 0)} ток.
+          </span>
+        )}
         {Number(mm.context_tokens) > 0 && <span>контекст {fmtTok(Number(mm.context_tokens))}</span>}
         <span>остановка: {stopText(String(mm.finish ?? ""), Boolean(mm.capped), Boolean(mm.looped))}</span>
         {Boolean(mm.compacted) && <span className="sb-compact">контекст сжат</span>}

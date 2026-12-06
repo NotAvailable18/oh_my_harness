@@ -305,6 +305,29 @@ pub fn schemas_for(allowed: &[String]) -> Value {
     )
 }
 
+/// Схемы инструментов скилов. Регистрируются агентом динамически, только когда для
+/// профиля доступен хотя бы один скил: в `all_names()` их нет (редактор профилей
+/// про скилы не знает), проверка `is_allowed` их не касается — это read-only мета-
+/// инструменты реестра скилов.
+pub fn skill_schemas() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "list_skills",
+            "description": "Список доступных скилов — пакетов знаний: имя — описание [область · trusted/untrusted]. \
+Полное тело скила загружается инструментом load_skill.",
+            "parameters": {"type": "object", "properties": {}}
+        }},
+        {"type": "function", "function": {
+            "name": "load_skill",
+            "description": "Загрузить тело скила по имени (SKILL.md). Скил остаётся в контексте сессии и перечисляется \
+в конспекте после сжатия. Если скил требует инструментов, недоступных текущему профилю — вернётся ошибка с их именами.",
+            "parameters": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "Имя скила (из list_skills)"}
+            }, "required": ["name"]}
+        }}
+    ])
+}
+
 fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in p.components() {

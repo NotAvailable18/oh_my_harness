@@ -109,6 +109,13 @@ pub async fn run_turn(
     attachments: &[crate::attachments::Attachment],
     sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
+    // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
+    // ведёт команду сюда: единая точка для REPL и оболочки).
+    let trimmed = user_text.trim();
+    if trimmed == "/skill" || trimmed.starts_with("/skill ") {
+        let name = trimmed.trim_start_matches("/skill").trim().to_string();
+        return skill_command(cfg, session, &name, sink).await;
+    }
     // STT: если модель аудио не принимает и режим insert — расшифровываем заранее.
     // Транскрипт ложится в текст вложения, media-файл при этом остаётся в сессии.
     let mut atts: Vec<crate::attachments::Attachment> = attachments.to_vec();
@@ -161,6 +168,26 @@ pub async fn run_turn(
             }
         }
     }
+    // Скилы: синхронизируем загруженный набор с реестром — смена проекта или
+    // удаление файла скила выгружает всё, что больше не resolve'ится.
+    if let Some(lock) = &cfg.skills {
+        let reg = lock
+            .read()
+            .map_err(|_| anyhow::anyhow!("реестр скилов отравлен"))?;
+        let loaded = crate::session::skills_loaded(&session.messages);
+        let kept: Vec<String> = loaded
+            .iter()
+            .filter(|n| reg.resolve(n).is_some())
+            .cloned()
+            .collect();
+        if kept.len() != loaded.len() {
+            for g in loaded.iter().filter(|n| !kept.contains(n)) {
+                let note = format!("скил «{g}» выгружен: недоступен в текущем проекте");
+                sink(StreamEvent::Notice(&note));
+            }
+            session.push(crate::session::skills_line(&kept))?;
+        }
+    }
     session.push(json!({ "role": "user", "content": content }))?;
     // служебная строка `meta` в запрос не попадает — только для GUI-истории
     if !saved.is_empty() {
@@ -187,8 +214,43 @@ pub async fn run_turn(
     let mut guard = crate::loopguard::LoopGuard::new(cfg.loop_repeats);
     let mut looped = false;
 
+    // Скилы: снапшот реестра (клон — не держим lock через await'ы раундов).
+    // list_skills/load_skill регистрируются только когда для профиля есть хотя бы
+    // один скил: в системном промпте и schemas() их нет — нулевая цена always-on.
+    let reg_snap: Option<crate::skills::SkillRegistry> = match &cfg.skills {
+        Some(lock) => lock.read().map(|r| r.clone()).ok(),
+        None => None,
+    };
+    let mut tool_schemas =
+        crate::mcp::merged(&tools::schemas_for(&cfg.allowed_tools), &cfg.mcp_servers);
+    let skills_available = reg_snap
+        .as_ref()
+        .is_some_and(|r| !r.list_for_profile(&cfg.allowed_tools).is_empty());
+    if skills_available {
+        if let Some(arr) = tool_schemas.as_array_mut() {
+            arr.extend(
+                tools::skill_schemas()
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    let loaded_names = crate::session::skills_loaded(&session.messages);
+    stats.skills_loaded = reg_snap
+        .as_ref()
+        .map(|r| {
+            loaded_names
+                .iter()
+                .filter(|n| r.resolve(n).is_some())
+                .count()
+        })
+        .unwrap_or(0);
+    stats.skills_tokens = reg_snap
+        .as_ref()
+        .map(|r| r.loaded_tokens(&loaded_names))
+        .unwrap_or(0);
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
-    let tool_schemas = crate::mcp::merged(&tools::schemas_for(&cfg.allowed_tools), &cfg.mcp_servers);
     let existing = crate::session::read_summary(&session.messages);
     if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages) {
         let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
@@ -280,6 +342,36 @@ pub async fn run_turn(
                 match crate::mcp::call_by_name(&cfg.mcp_servers, &call.name, &args).await {
                     Ok(text) => tools::ToolOutcome { text, truncated: false },
                     Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                }
+            } else if call.name == "list_skills" || call.name == "load_skill" {
+                // Скилы: read-only мета-инструменты реестра — проверка профиля
+                // (is_allowed) их не касается; видимость фильтрует requires_tools.
+                match &reg_snap {
+                    None => tools::ToolOutcome {
+                        text: "ERROR: скилы недоступны в этой сборке".into(),
+                        truncated: false,
+                    },
+                    Some(reg) => {
+                        if call.name == "list_skills" {
+                            tools::ToolOutcome {
+                                text: crate::skills::call_list(reg, &cfg.allowed_tools),
+                                truncated: false,
+                            }
+                        } else {
+                            let name = args
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            let mut loaded = crate::session::skills_loaded(&session.messages);
+                            let before = loaded.clone();
+                            let text = crate::skills::call_load(reg, &cfg.allowed_tools, &name, &mut loaded);
+                            if loaded != before {
+                                session.push(crate::session::skills_line(&loaded))?;
+                            }
+                            tools::ToolOutcome { text, truncated: false }
+                        }
+                    }
                 }
             } else if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
                 tools::ToolOutcome {
@@ -461,6 +553,74 @@ pub async fn run_turn(
     session.push(assistant_message(&res))?;
 
     finish_turn(session, &mut stats, turn_started, sink)?;
+    Ok(())
+}
+
+/// `/skill <name>`: резолвим скил, проверяем совместимость с профилем и кладем
+/// тело в контекст. Вызова модели нет: тело становится частью истории (сообщение
+/// пользователя), со следующего хода модель его видит. Набор загруженных скилов
+/// хранится служебной строкой `skills` — переживает рестарт через JSONL-replay.
+async fn skill_command(
+    cfg: &Config,
+    session: &mut Session,
+    name: &str,
+    sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
+) -> Result<()> {
+    let Some(lock) = &cfg.skills else {
+        sink(StreamEvent::Notice("скилы недоступны в этой сборке"));
+        return Ok(());
+    };
+    let reg = lock
+        .read()
+        .map_err(|_| anyhow::anyhow!("реестр скилов отравлен"))?;
+    if name.is_empty() {
+        sink(StreamEvent::Notice(
+            "использование: /skill <имя> — список скилов: /skills или инструмент list_skills",
+        ));
+        return Ok(());
+    }
+    let Some(meta) = reg.resolve(name) else {
+        let note = format!("скил «{name}» не найден или недоступен в текущем проекте");
+        sink(StreamEvent::Notice(&note));
+        return Ok(());
+    };
+    if !meta.visible_for(&cfg.allowed_tools) {
+        let missing: Vec<String> = meta
+            .requires_tools
+            .iter()
+            .filter(|t| !crate::tools::is_allowed(&cfg.allowed_tools, t))
+            .cloned()
+            .collect();
+        let note = format!(
+            "скил «{name}» несовместим с профилем «{}»: не хватает инструментов: {}",
+            cfg.profile_id,
+            missing.join(", ")
+        );
+        sink(StreamEvent::Notice(&note));
+        return Ok(());
+    }
+    match reg.load_body(name) {
+        Err(e) => {
+            let note = format!("не удалось загрузить скил «{name}»: {e}");
+            sink(StreamEvent::Notice(&note));
+        }
+        Ok(body) => {
+            let mut loaded = crate::session::skills_loaded(&session.messages);
+            if !loaded.iter().any(|n| n == name) {
+                loaded.push(name.to_string());
+                session.push(crate::session::skills_line(&loaded))?;
+            }
+            let tokens = crate::session::estimate_tokens(&body);
+            session.push(json!({
+                "role": "user",
+                "content": format!("[Скил «{name}» — тело SKILL.md загружено в контекст]\n\n{body}")
+            }))?;
+            let note = format!(
+                "скил «{name}» загружен (~{tokens} токенов); после сжатия будет перечислен в конспекте"
+            );
+            sink(StreamEvent::Notice(&note));
+        }
+    }
     Ok(())
 }
 

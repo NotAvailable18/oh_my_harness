@@ -51,6 +51,7 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         mcp_servers: Vec::new(),
         ask,
         responder: Responder::Event,
+        skills: None,
     }
 }
 

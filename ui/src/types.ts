@@ -432,6 +432,46 @@ export interface TurnStats {
   turn_id?: number;
   /** метрики написаны посреди хода (живая панель), ход ещё не закрыт */
   partial?: boolean;
+  /** скилов загружено в этот ход (тело SKILL.md в контексте) */
+  skills_loaded?: number;
+  /** сколько токенов занимают тела загруженных скилов */
+  skills_tokens?: number;
+}
+
+/** Скилл-менеджер: запись из `skills_list` (глобальные + скилы активного проекта). */
+export interface SkillEntry {
+  name: string;
+  description: string;
+  requiresTools: string[];
+  requiresMcp: string[];
+  /** `global` или имя проекта (слаг папки `.moh/projects/<slug>`) */
+  scope: "global" | string;
+  /** человекочитаемая область: «глобальный» / «проект «X»» */
+  scopeLabel: string;
+  /** глобальные — доверенные; проектные — нет (метка в UI) */
+  trusted: boolean;
+  /** проектный скил с тем же именем перекрывает этот глобальный */
+  superseded: boolean;
+  /** путь к SKILL.md на диске */
+  path: string;
+  /** ошибка разбора/валидации: в менеджере виден, агенту не виден */
+  error?: string;
+}
+
+/** Замечание валидатора SKILL.md (поле + сообщение). */
+export interface ValidationIssue {
+  field: string;
+  message: string;
+}
+
+/** Результат `@`-автодополнения: запись из `files_search` (индекс в Rust). */
+export interface FileHit {
+  /** относительный путь от корня workspace, через `/` на всех платформах */
+  path: string;
+  /** оценка совпадения (пустой запрос — 0); больше = лучше */
+  score: number;
+  /** каталог */
+  is_dir: boolean;
 }
 
 /** Что занимает контекст (оценка ядра, ~3 символа на токен). */
@@ -492,6 +532,8 @@ export type MohEvent =
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
   | { type: "round_end"; round: number; stats: TurnStats }
   | { type: "turn_end"; stats: TurnStats }
+  /** папки скилов изменились на диске: реестр пересканирован, UI можно обновить */
+  | { type: "skills_changed" }
   | { type: "done"; error: string | null };
 
 export interface ToolCallView {

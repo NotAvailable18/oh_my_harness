@@ -4496,3 +4496,320 @@ input[type="color"] {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text, #eee);
 }
+
+/* ── скилы ─────────────────────────────────────────────────────────── */
+
+/* обёртка композера: нужна для позиционирования popup-меню `/` */
+.composer-wrap {
+  position: relative;
+  width: 100%;
+}
+.composer-wrap textarea {
+  width: 100%;
+}
+
+/* popup автодополнения `/`: команды + скилы */
+.slash-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 0.4rem);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.3rem;
+  background: var(--panel-3);
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  box-shadow: 0 0.5rem 1.6rem rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.slash-menu button {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) 1fr auto;
+  align-items: baseline;
+  gap: 0.6rem;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: 0.82rem var(--ui);
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.slash-menu button b {
+  font-family: var(--mono);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.slash-menu button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-menu button i {
+  font-style: normal;
+  font-size: 0.7rem;
+  color: var(--text-3);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+}
+.slash-menu button.on {
+  background: rgba(139, 92, 246, 0.22);
+  color: var(--text);
+}
+/* пустое состояние попапа: «индекс ещё строится…» / «ничего не найдено» */
+.slash-menu .slash-empty {
+  padding: 0.4rem 0.6rem;
+  font: 0.78rem var(--ui);
+  color: var(--text-3);
+}
+
+/* строка метрик хода: скилы */
+.turnline .sb-skills {
+  color: var(--accent);
+}
+
+/* менеджер скилов: модальный оверлей поверх чата */
+.sk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2vh 2vw;
+}
+.sk-panel {
+  width: min(64rem, 96vw);
+  height: min(42rem, 92vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-2);
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-lg);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(18px);
+  overflow: hidden;
+}
+.sk-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--hair);
+}
+.sk-head .sub {
+  flex: 1;
+  color: var(--text-3);
+  font-size: 0.76rem;
+}
+.sk-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) 2fr;
+  min-height: 0;
+}
+.sk-left {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--hair);
+  min-height: 0;
+}
+.sk-tools {
+  display: flex;
+  gap: 0.3rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--hair);
+}
+.sk-tools input {
+  flex: 1;
+  min-width: 0;
+}
+.sk-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--hair);
+}
+.sk-new input {
+  flex: 1;
+  min-width: 8rem;
+}
+.sk-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.sk-note {
+  color: var(--text-3);
+  font-size: 0.8rem;
+  padding: 0.6rem;
+}
+.sk-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  border-radius: var(--r-sm);
+  padding: 0.45rem 0.55rem;
+  cursor: pointer;
+}
+.sk-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.sk-item.active {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(139, 92, 246, 0.45);
+}
+.sk-name {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.sk-desc {
+  color: var(--text-2);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sk-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+.sk-badge {
+  font-size: 0.66rem;
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--hair);
+  color: var(--text-2);
+}
+.sk-badge.trust {
+  color: var(--ok);
+  border-color: rgba(89, 217, 140, 0.4);
+}
+.sk-badge.untrust {
+  color: var(--warn);
+  border-color: rgba(224, 179, 82, 0.4);
+}
+.sk-badge.err {
+  color: var(--err);
+  border-color: rgba(239, 106, 106, 0.5);
+}
+.sk-badge.sup {
+  color: var(--text-3);
+}
+.sk-scope {
+  font-size: 0.68rem;
+  color: var(--text-3);
+}
+.sk-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.5rem 0.7rem;
+  gap: 0.4rem;
+}
+.sk-edit-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sk-edit-head b {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+}
+.sk-editor {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  font: 0.82rem/1.45 var(--mono);
+}
+.sk-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  padding: 0.6rem 0.8rem;
+}
+.sk-md h1, .sk-md h2, .sk-md h3, .sk-md h4, .sk-md h5, .sk-md h6 {
+  margin: 0.6rem 0 0.3rem;
+  color: var(--text);
+}
+.sk-md p {
+  margin: 0.3rem 0;
+  color: var(--text-2);
+}
+.sk-md ul {
+  margin: 0.3rem 0;
+  padding-left: 1.2rem;
+  color: var(--text-2);
+}
+.sk-md code {
+  font-family: var(--mono);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 0.3rem;
+  padding: 0 0.3rem;
+}
+.sk-md pre {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  padding: 0.5rem 0.7rem;
+  overflow-x: auto;
+}
+.sk-md pre code {
+  background: transparent;
+  padding: 0;
+}
+.sk-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.sk-issue {
+  font-size: 0.78rem;
+  color: var(--err);
+}
+.sk-warn {
+  font-size: 0.78rem;
+  color: var(--warn);
+}
+.sk-edit-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.sk-edit-foot .grow,
+.sk-edit-head .grow {
+  flex: 1;
+}
+.sk-err {
+  color: var(--err);
+  font-size: 0.78rem;
+}
+button.danger,
+button.danger-text:hover {
+  color: var(--err);
+  border-color: rgba(239, 106, 106, 0.5);
+}

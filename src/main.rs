@@ -121,6 +121,11 @@ async fn main() -> Result<()> {
         cfg.mcp_servers = harness::mcp::enabled_servers(&servers, &p.mcp);
     }
     let mut session = session::Session::load(cfg.session_path.clone())?;
+    // Реестр скилов: в REPL только глобальные (`<data>/skills`); проектные скилы —
+    // концепция GUI-оболочки (активный проект).
+    cfg.skills = Some(std::sync::Arc::new(std::sync::RwLock::new(
+        harness::skills::SkillRegistry::scan(&data, None),
+    )));
 
     println!(
         "{} · model {} · {}",
@@ -171,8 +176,32 @@ async fn main() -> Result<()> {
                 println!("/pretty    toggle ANSI colour (currently {})",
                     if renderer.color_enabled() { "on" } else { "off" });
                 println!("/compact   сжать старую часть разговора в конспект (чат остаётся полным)");
+                println!("/skills    список доступных скилов");
+                println!("/skill NAME загрузить тело скила в контекст");
                 println!("/reset     clear the session");
                 println!("/exit      quit");
+                continue;
+            }
+            "/skills" => {
+                if let Some(lock) = &cfg.skills {
+                    if let Ok(reg) = lock.read() {
+                        let list = reg.list_for_profile(&cfg.allowed_tools);
+                        if list.is_empty() {
+                            println!("доступных скилов нет (.moh/skills/<name>/SKILL.md)");
+                        } else {
+                            for m in &list {
+                                println!(
+                                    "{} — {} [{}]{}",
+                                    m.name,
+                                    m.description,
+                                    m.scope.label(),
+                                    if m.trusted { " · trusted" } else { " · untrusted" }
+                                );
+                            }
+                            println!("загрузить тело: /skill <имя>");
+                        }
+                    }
+                }
                 continue;
             }
             "/reasoning" => {

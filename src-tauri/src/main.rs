@@ -6,10 +6,11 @@ use harness::config::{data_root, discover_root, gui_dir, migrate_gui, Config};
 use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
 use harness::session::{Session, session_model, session_profile, session_provider};
+use harness::skills::{SkillRegistry, SkillScope};
 use harness::tools;
 use harness::workspaces::{self, ArchivedWorkspace, ProjectDirs, SessionMeta, Workspace};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -32,6 +33,21 @@ struct AppState {
     stop: harness::cancel::StopRef,
     /// открытые вопросы `ask_user`: GUI отвечает командой answer_question
     ask: harness::ask::AskRegistry,
+    /// реестр скилов: `<exe>/.moh/skills` (глобальные, trusted) +
+    /// `<exe>/.moh/projects/<проект>/skills` (проектные, untrusted);
+    /// обновляется watcher'ом и при смене проекта, читается агентом через `cfg.skills`
+    skills: std::sync::Arc<std::sync::RwLock<SkillRegistry>>,
+    /// активный проект (имя папки в `<data>/projects`) — для перечитывания скилов watcher'ом
+    active_project: std::sync::RwLock<Option<String>>,
+    /// индекс файлов активного workspace для `@`-автодополнения: пересобирается
+    /// при смене workspace (внутри `files_search`) и по изменению файловой системы (watcher)
+    file_index: std::sync::RwLock<FileIndexState>,
+}
+
+/// Текущий файловый индекс: id workspace + сам индекс (None — ещё не строился).
+struct FileIndexState {
+    workspace_id: Option<String>,
+    index: Option<harness::fileindex::FileIndex>,
 }
 
 /// Инструкция про план сессии — добавляется в системный промпт сессий,
@@ -99,6 +115,29 @@ fn find_ws(state: &AppState, id: &str) -> Result<Workspace, String> {
         .into_iter()
         .find(|w| w.id == id)
         .ok_or_else(|| format!("workspace not found: {id}"))
+}
+
+/// Перескан реестра скилов под активный проект (смена проекта, правки файлов).
+/// `None` — только глобальные скилы.
+fn refresh_skills(state: &AppState, active_project: Option<&str>) {
+    if let Ok(mut reg) = state.skills.write() {
+        reg.refresh(&state.data, active_project);
+    }
+    if let Ok(mut cur) = state.active_project.write() {
+        *cur = active_project.map(String::from);
+    }
+}
+
+/// Имя папки проекта (`<data>/projects/<slug>`) по workspace'у.
+fn project_slug(state: &AppState, workspace_id: Option<&str>) -> Result<Option<String>, String> {
+    match workspace_id {
+        None => Ok(None),
+        Some(id) => {
+            let ws = find_ws(state, id)?;
+            let dirs = project(state, &ws);
+            Ok(dirs.root.file_name().and_then(|s| s.to_str()).map(String::from))
+        }
+    }
 }
 
 fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -557,6 +596,11 @@ fn session_ctx(
     cfg.ask = state.ask.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
+    // скилы: активный проект — папка данных этой сессии; реестр пересканируется
+    // и инжектится в конфиг (агент регистрирует list_skills/load_skill динамически)
+    let slug = dirs.root.file_name().and_then(|s| s.to_str()).map(String::from);
+    refresh_skills(state, slug.as_deref());
+    cfg.skills = Some(state.skills.clone());
     Ok((cfg, session))
 }
 
@@ -707,6 +751,10 @@ async fn run_text(
     if let Some(r) = max_rounds {
         cfg.max_tool_rounds = r.max(cfg.max_tool_rounds);
     }
+    // скилы: активный проект — папка данных проекта этого хода
+    let slug = dirs.root.file_name().and_then(|s| s.to_str()).map(String::from);
+    refresh_skills(&state, slug.as_deref());
+    cfg.skills = Some(state.skills.clone());
 
     let emit = |ev: &StreamEvent<'_>| {
         app.emit("moh://event", event_payload(ev)).ok();
@@ -1152,6 +1200,313 @@ fn app_cfg_set(cfg: harness::appcfg::AppCfg) -> Result<harness::appcfg::AppCfg, 
     Ok(cfg)
 }
 
+// ---------- Менеджер скилов ----------
+
+/// Базовая папка скилов области: `global` → `<data>/skills`,
+/// `project` → `<data>/projects/<slug>/skills` (нужен workspace_id).
+fn skill_base(state: &AppState, scope: &str, workspace_id: Option<&str>) -> Result<PathBuf, String> {
+    match scope {
+        "global" => Ok(state.data.join("skills")),
+        "project" => {
+            let slug = project_slug(state, workspace_id)?
+                .ok_or_else(|| "для проектного скила нужен workspace_id".to_string())?;
+            Ok(state.data.join("projects").join(slug).join("skills"))
+        }
+        other => Err(format!("неизвестная область скила: {other}")),
+    }
+}
+
+/// Список скилов для менеджера: все записи, включая битые и перекрытые проектом.
+#[tauri::command]
+fn skills_list(state: State<AppState>, workspace_id: Option<String>) -> Result<Value, String> {
+    let slug = project_slug(&state, workspace_id.as_deref())?;
+    refresh_skills(&state, slug.as_deref());
+    let reg = state.skills.read().map_err(|_| "реестр скилов отравлен".to_string())?;
+    let items: Vec<Value> = reg
+        .all()
+        .iter()
+        .map(|m| {
+            let mut v = json!({
+                "name": m.name,
+                "description": m.description,
+                "requiresTools": m.requires_tools,
+                "requiresMcp": m.requires_mcp,
+                "scope": match &m.scope {
+                    SkillScope::Global => "global",
+                    SkillScope::Project(p) => p.as_str(),
+                },
+                "scopeLabel": m.scope.label(),
+                "trusted": m.trusted,
+                "superseded": reg.is_superseded(m),
+                "path": m.path.display().to_string(),
+            });
+            if let Some(e) = &m.error {
+                v["error"] = json!(e);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "items": items }))
+}
+
+/// Прочитать SKILL.md скила.
+#[tauri::command]
+fn skill_read(
+    state: State<AppState>,
+    name: String,
+    scope: String,
+    workspace_id: Option<String>,
+) -> Result<Value, String> {
+    if !harness::skills::valid_name(&name) {
+        return Err(format!("недопустимое имя скила: {name}"));
+    }
+    let base = skill_base(&state, &scope, workspace_id.as_deref())?;
+    let path = base.join(&name).join("SKILL.md");
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("не удалось прочитать SKILL.md: {e}"))?;
+    Ok(json!({ "content": content }))
+}
+
+/// Сохранить SKILL.md (папка создаётся, если скил новый).
+#[tauri::command]
+fn skill_save(
+    state: State<AppState>,
+    name: String,
+    scope: String,
+    workspace_id: Option<String>,
+    content: String,
+) -> Result<Value, String> {
+    if !harness::skills::valid_name(&name) {
+        return Err(format!("недопустимое имя скила: {name}"));
+    }
+    let base = skill_base(&state, &scope, workspace_id.as_deref())?;
+    let dir = base.join(&name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("не удалось создать папку: {e}"))?;
+    std::fs::write(dir.join("SKILL.md"), content)
+        .map_err(|e| format!("не удалось записать SKILL.md: {e}"))?;
+    let slug = project_slug(&state, workspace_id.as_deref())?;
+    refresh_skills(&state, slug.as_deref());
+    Ok(json!({ "saved": true }))
+}
+
+/// Создать скил с пустым шаблоном SKILL.md.
+#[tauri::command]
+fn skill_create(
+    state: State<AppState>,
+    name: String,
+    scope: String,
+    workspace_id: Option<String>,
+) -> Result<Value, String> {
+    if !harness::skills::valid_name(&name) {
+        return Err(format!("недопустимое имя скила: {name}"));
+    }
+    let base = skill_base(&state, &scope, workspace_id.as_deref())?;
+    let dir = base.join(&name);
+    if dir.join("SKILL.md").exists() {
+        return Err(format!("скил «{name}» уже существует"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("не удалось создать папку: {e}"))?;
+    let template = format!(
+        "---\nname: {name}\ndescription: \nrequires_tools: []\n---\n\n# {name}\n\nОпишите, что делает скил и как его применять.\n"
+    );
+    std::fs::write(dir.join("SKILL.md"), template)
+        .map_err(|e| format!("не удалось записать SKILL.md: {e}"))?;
+    let slug = project_slug(&state, workspace_id.as_deref())?;
+    refresh_skills(&state, slug.as_deref());
+    Ok(json!({ "created": true }))
+}
+
+/// Удалить скил вместе с папкой (ресурсы SKILL.md удаляются безвозвратно).
+#[tauri::command]
+fn skill_delete(
+    state: State<AppState>,
+    name: String,
+    scope: String,
+    workspace_id: Option<String>,
+) -> Result<Value, String> {
+    if !harness::skills::valid_name(&name) {
+        return Err(format!("недопустимое имя скила: {name}"));
+    }
+    let base = skill_base(&state, &scope, workspace_id.as_deref())?;
+    let dir = base.join(&name);
+    if !dir.exists() {
+        return Err(format!("скил «{name}» не найден"));
+    }
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("не удалось удалить: {e}"))?;
+    let slug = project_slug(&state, workspace_id.as_deref())?;
+    refresh_skills(&state, slug.as_deref());
+    Ok(json!({ "deleted": true }))
+}
+
+/// Валидация текста SKILL.md: замечания парсера/валидатора для кнопки «Валидировать».
+#[tauri::command]
+fn skill_validate(content: String) -> Vec<Value> {
+    harness::skills::validate(&content)
+        .into_iter()
+        .map(|i| json!({ "field": i.field, "message": i.message }))
+        .collect()
+}
+
+/// `@`-автодополнение: fuzzy-поиск (подпоследовательность) по относительным
+/// путям файлов активного workspace. Индекс строится в Rust — фронтенд к ФС
+/// не прикасается. При смене workspace индекс пересобирается автоматически.
+/// Ошибки — `Err(String)`, паники нет: пустой индекс/нет workspace — понятный текст.
+#[tauri::command]
+async fn files_search(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    limit: Option<usize>,
+    workspace_id: Option<String>,
+) -> Result<Vec<harness::fileindex::FileHit>, String> {
+    let limit = limit.unwrap_or(30).clamp(1, 200);
+    let ws_id = workspace_id.ok_or_else(|| "workspace не выбран".to_string())?;
+    let ws = find_ws(&state, &ws_id)?;
+    let mut cur = state
+        .file_index
+        .write()
+        .map_err(|_| "файловый индекс занят, попробуйте ещё раз".to_string())?;
+    if cur.index.is_none() || cur.workspace_id.as_deref() != Some(ws_id.as_str()) {
+        // смена workspace (или первый запрос) — пересборка под новый корень
+        let idx = harness::fileindex::FileIndex::rebuild(&ws.path)?;
+        cur.workspace_id = Some(ws_id);
+        cur.index = Some(idx);
+    }
+    let idx = cur
+        .index
+        .as_ref()
+        .ok_or_else(|| "файловый индекс недоступен".to_string())?;
+    Ok(idx.search(&query, limit))
+}
+
+/// Отпечаток состояния папок скилов: имена папок + mtime/размер каждого файла под
+/// `<data>/skills` и `<data>/projects/*/skills`. Изменился — реестр устарел.
+fn skills_fingerprint(data: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    fn walk(dir: &Path, h: &mut impl Hasher) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<(String, std::time::SystemTime)> = rd
+            .flatten()
+            .map(|e| {
+                let mtime = e
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                (e.file_name().to_string_lossy().into_owned(), mtime)
+            })
+            .collect();
+        entries.sort();
+        for (name, mtime) in entries {
+            name.hash(h);
+            mtime.hash(h);
+            let p = dir.join(&name);
+            if p.is_dir() {
+                walk(&p, h);
+            } else if let Ok(m) = std::fs::metadata(&p) {
+                m.len().hash(h);
+            }
+        }
+    }
+    walk(&data.join("skills"), &mut h);
+    if let Ok(rd) = std::fs::read_dir(data.join("projects")) {
+        for e in rd.flatten() {
+            let sub = e.path().join("skills");
+            if sub.is_dir() {
+                walk(&sub, &mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Отпечаток файловой системы workspace: имена + mtime/размер каждого файла,
+/// ignore-каталоги пропускаются. Изменился — файловый индекс устарел.
+fn files_fingerprint(root: &Path) -> u64 {
+    use harness::fileindex::IGNORE_DIRS;
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    fn walk(dir: &Path, h: &mut impl Hasher) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<(String, std::time::SystemTime, u64)> = Vec::new();
+        let mut dirs: Vec<String> = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                dirs.push(name);
+            } else {
+                entries.push((name, m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()));
+            }
+        }
+        entries.sort();
+        dirs.sort();
+        for (name, mtime, size) in entries {
+            name.hash(h);
+            mtime.hash(h);
+            size.hash(h);
+        }
+        for d in dirs {
+            if IGNORE_DIRS.contains(&d.as_str()) {
+                continue;
+            }
+            walk(&dir.join(&d), h);
+        }
+    }
+    walk(root, &mut h);
+    h.finish()
+}
+
+/// Watcher скилов и файлового индекса: опрос отпечатка раз в ~700 мс
+/// (notify-крейт недоступен офлайн), при изменении — перескан реестра,
+/// событие `skills_changed` в GUI и пересборка индекса файлов workspace.
+fn skills_watcher(app: tauri::AppHandle) {
+    let data = app.state::<AppState>().data.clone();
+    std::fs::create_dir_all(data.join("skills")).ok();
+    std::fs::create_dir_all(data.join("projects")).ok();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut last = skills_fingerprint(&data);
+        let mut last_files: u64 = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let now = skills_fingerprint(&data);
+            if now == last {
+                continue;
+            }
+            last = now;
+            let active = state.active_project.read().ok().and_then(|v| v.clone());
+            if let Ok(mut reg) = state.skills.write() {
+                reg.refresh(&state.data, active.as_deref());
+            }
+            let _ = app.emit("moh://event", json!({ "type": "skills_changed" })).ok();
+            // файловый индекс: если он уже построен — сверяем отпечаток корня
+            // workspace и пересобираем при изменениях (опрос ~700 мс ≈ дебаунс).
+            let root = {
+                let cur = state.file_index.read().ok();
+                cur.as_ref()
+                    .and_then(|c| c.index.as_ref())
+                    .map(|idx| idx.root().to_path_buf())
+            };
+            if let Some(root) = root {
+                let fp = files_fingerprint(&root);
+                if fp != last_files {
+                    last_files = fp;
+                    if let Ok(mut cur) = state.file_index.write() {
+                        if let Ok(new_idx) = harness::fileindex::FileIndex::rebuild(&root) {
+                            cur.index = Some(new_idx);
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn main() {
     let exe = std::env::current_exe().ok();
     let root = discover_root(
@@ -1173,6 +1528,8 @@ fn main() {
     if let Err(e) = harness::db::init(&app_data.join("todo.db")) {
         eprintln!("todo.db не открылся: {e:#}");
     }
+    // реестр скилов: стартовый скан (глобальные; активный проект подставится при первом ходе)
+    let skills = std::sync::Arc::new(std::sync::RwLock::new(SkillRegistry::scan(&data, None)));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
@@ -1183,6 +1540,12 @@ fn main() {
             mic: std::sync::Mutex::new(None),
             stop: harness::cancel::stop_ref(),
             ask: harness::ask::AskRegistry::new(),
+            skills,
+            active_project: std::sync::RwLock::new(None),
+            file_index: std::sync::RwLock::new(FileIndexState {
+                workspace_id: None,
+                index: None,
+            }),
         })
         // закрытие окна = спрятать в трей, приложение остаётся живым;
         // браузерное окно пристёгнуто к панели и закрывается как обычное
@@ -1202,6 +1565,8 @@ fn main() {
             }
         })
         .setup(|app| {
+            // watcher скилов: правки SKILL.md обновляют реестр без перезапуска
+            skills_watcher(app.handle().clone());
             let toggle = MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -1420,7 +1785,14 @@ fn main() {
             tts_fetch_models,
             tts_fetch_voices,
             app_cfg_get,
-            app_cfg_set
+            app_cfg_set,
+            skills_list,
+            skill_read,
+            skill_save,
+            skill_create,
+            skill_delete,
+            skill_validate,
+            files_search
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");

@@ -1,8 +1,9 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, BrowserPage, BrowserShot, BrowserTab, BrowserWin, ConsoleEntry, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
+import { parseSkillFrontmatter } from "./skills";
 
 /** блок таймлайна без id: id назначает App */
 export type TimelineBlock = Omit<Block, "id">;
@@ -96,6 +97,18 @@ export interface Backend {
   sessionStats(workspaceId: string, sessionId: string): Promise<SessionMetrics | null>;
   /** ручное сжатие контекста (`/compact`); null — сжимать нечего */
   compactNow(workspaceId: string, sessionId: string): Promise<{ covered: number; count: number; summaryTokens: number } | null>;
+  // ── скилы ──
+  /** список скилов менеджера: глобальные + скилы активного проекта (включая ошибочные) */
+  skillsList(workspaceId?: string | null): Promise<SkillEntry[]>;
+  /** тело SKILL.md: scope `global` | `project` (для проектного нужен workspaceId) */
+  skillRead(name: string, scope: "global" | "project", workspaceId?: string | null): Promise<string>;
+  skillSave(name: string, scope: "global" | "project", workspaceId: string | null | undefined, content: string): Promise<boolean>;
+  skillCreate(name: string, scope: "global" | "project", workspaceId?: string | null): Promise<boolean>;
+  skillDelete(name: string, scope: "global" | "project", workspaceId?: string | null): Promise<boolean>;
+  /** валидация SKILL.md до сохранения: список замечаний (пусто = всё чисто) */
+  skillValidate(content: string): Promise<ValidationIssue[]>;
+  /** `@`-автодополнение файлов: fuzzy-поиск по путям workspace (индекс в Rust) */
+  filesSearch(query: string, workspaceId: string | null, limit?: number): Promise<FileHit[]>;
   /** что известно о проекте: README-фрагмент, стек, карта, команды, скриншоты, Project_Docs */
   projectInfo(workspaceId: string): Promise<ProjectInfo | null>;
   /** «собрать информацию о проекте»: ход агента пишет Project_Docs/; модель — выбранная в панели */
@@ -241,6 +254,21 @@ async function tauriBridge(): Promise<Backend> {
       invoke<SessionMetrics>("session_stats", { workspaceId, sessionId }),
     compactNow: (workspaceId, sessionId) =>
       invoke<{ covered: number; count: number; summaryTokens: number }>("compact_now", { workspaceId, sessionId }),
+    skillsList: async (workspaceId) => {
+      const r = await invoke<{ items: SkillEntry[] }>("skills_list", { workspaceId: workspaceId ?? null });
+      return r.items;
+    },
+    skillRead: (name, scope, workspaceId) =>
+      invoke<{ content: string }>("skill_read", { name, scope, workspaceId: workspaceId ?? null }).then((r) => r.content),
+    skillSave: (name, scope, workspaceId, content) =>
+      invoke<{ saved: boolean }>("skill_save", { name, scope, workspaceId: workspaceId ?? null, content }).then((r) => r.saved),
+    skillCreate: (name, scope, workspaceId) =>
+      invoke<{ created: boolean }>("skill_create", { name, scope, workspaceId: workspaceId ?? null }).then((r) => r.created),
+    skillDelete: (name, scope, workspaceId) =>
+      invoke<{ deleted: boolean }>("skill_delete", { name, scope, workspaceId: workspaceId ?? null }).then((r) => r.deleted),
+    skillValidate: (content) => invoke<ValidationIssue[]>("skill_validate", { content }),
+    filesSearch: (query, workspaceId, limit) =>
+      invoke<FileHit[]>("files_search", { query, workspaceId: workspaceId ?? null, limit: limit ?? null }),
     projectInfo: (workspaceId) => invoke<ProjectInfo | null>("project_info", { workspaceId }),
     buildProjectDocs: (workspaceId, sessionId, providerId, modelId) =>
       invoke<void>("build_project_docs", { workspaceId, sessionId, providerId: providerId ?? null, modelId: modelId ?? null }),
@@ -427,6 +455,18 @@ const MOCK_TURN: TurnStats = {
 };
 
 const LEVELS = ["off", "low", "medium", "high"].map((l) => ({ level: l, api_value: l }));
+
+/** mock-хранилище скилов: ключ `scope|name` (scope = `global` или id проекта) → тело SKILL.md */
+const MOCK_SKILLS = new Map<string, string>([
+  [
+    "global|git-workflow",
+    "---\nname: git-workflow\ndescription: как вести ветки и коммиты в этом проекте\nrequires_tools:\n- exec\n---\n\n# git-workflow\n\nВсегда отдельная ветка `feat/<кратко>`; коммит атомарный.\n",
+  ],
+  [
+    "mock|rust-style",
+    "---\nname: rust-style\ndescription: стиль кода для Rust-ядра oh_my_harness\n---\n\n# rust-style\n\nОшибки — через `anyhow`, публичные API — с доками.\n",
+  ],
+]);
 
 /** открытые вопросы mock-хода: id → функция, которая завершает ожидание */
 const pendingAnswers = new Map<string, (answer: string) => void>();
@@ -868,6 +908,108 @@ export function mockBackend(): Backend {
       const used = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId)?.messages ?? 0;
       if (used < 6) throw new Error("сжимать нечего: история короткая");
       return { covered: used - 2, count: used - 2, summaryTokens: 120 };
+    },
+    skillsList: async (workspaceId) => {
+      await sleep(40);
+      const out: SkillEntry[] = [];
+      for (const [key, content] of MOCK_SKILLS) {
+        const [scope, name] = key.split("|");
+        const inProject = scope !== "global";
+        // в mock проектные скилы показываем только у активного проекта — как в ядре
+        if (inProject && !workspaceId) continue;
+        const fm = parseSkillFrontmatter(content);
+        out.push({
+          name,
+          description: fm.description ?? "",
+          requiresTools: fm.requires_tools ?? [],
+          requiresMcp: fm.requires_mcp ?? [],
+          scope: inProject ? workspaceId! : "global",
+          scopeLabel: inProject ? "проект «mock»" : "глобальный",
+          trusted: !inProject,
+          superseded: false,
+          path: `mock://${key.replace("|", "/")}/SKILL.md`,
+          ...(fm.error ? { error: fm.error } : {}),
+        });
+      }
+      return out;
+    },
+    skillRead: async (name, scope, workspaceId) => {
+      await sleep(30);
+      const key = `${scope === "global" ? "global" : workspaceId ?? "mock"}|${name}`;
+      const v = MOCK_SKILLS.get(key);
+      if (!v) throw new Error(`скил «${name}» не найден в mock`);
+      return v;
+    },
+    skillSave: async (name, scope, workspaceId, content) => {
+      await sleep(30);
+      MOCK_SKILLS.set(`${scope === "global" ? "global" : workspaceId ?? "mock"}|${name}`, content);
+      return true;
+    },
+    skillCreate: async (name, scope, workspaceId) => {
+      await sleep(30);
+      const key = `${scope === "global" ? "global" : workspaceId ?? "mock"}|${name}`;
+      MOCK_SKILLS.set(key, `---\nname: ${name}\ndescription: черновик скила «${name}»\n---\n\n# ${name}\n\nОпиши скил.\n`);
+      return true;
+    },
+    skillDelete: async (name, scope, workspaceId) => {
+      await sleep(30);
+      MOCK_SKILLS.delete(`${scope === "global" ? "global" : workspaceId ?? "mock"}|${name}`);
+      return true;
+    },
+    skillValidate: async (content) => {
+      await sleep(30);
+      const fm = parseSkillFrontmatter(content);
+      const issues: ValidationIssue[] = [];
+      if (fm.error) issues.push({ field: "frontmatter", message: fm.error });
+      if (!fm.name) issues.push({ field: "name", message: "нет поля name" });
+      if (!fm.description) issues.push({ field: "description", message: "нет поля description" });
+      if (fm.name && !/^[a-z0-9][a-z0-9._-]*$/.test(fm.name))
+        issues.push({ field: "name", message: `недопустимое имя: «${fm.name}»` });
+      return issues;
+    },
+    filesSearch: async (query) => {
+      await sleep(20);
+      // mock-дерево с «мусором»: target/node_modules/локи/бинарники не должны находиться
+      const tree = [
+        "src/session.rs", "src/agent.rs", "src/tools.rs", "src/skills.rs",
+        "src-tauri/src/main.rs", "ui/src/App.tsx", "ui/src/components/Chat.tsx",
+        "ui/src/lib/bridge.ts", "docs/guide.md", "README.md", "Cargo.toml",
+        "target/debug/app.exe", "node_modules/pkg/index.js", "Cargo.lock",
+        "ui/src/logo.png",
+      ];
+      const visible = tree.filter(
+        (p) =>
+          !p.startsWith("target/") &&
+          !p.startsWith("node_modules/") &&
+          !p.endsWith(".lock") &&
+          !p.endsWith(".png"),
+      );
+      const q = query.trim().toLowerCase();
+      if (!q) {
+        return visible
+          .slice()
+          .sort()
+          .slice(0, 30)
+          .map((path) => ({ path, score: 0, is_dir: false }));
+      }
+      const hits: FileHit[] = [];
+      for (const path of visible) {
+        const pl = path.toLowerCase();
+        let at = 0;
+        let ok = true;
+        for (const c of q) {
+          const i = pl.indexOf(c, at);
+          if (i < 0) {
+            ok = false;
+            break;
+          }
+          at = i + 1;
+        }
+        if (ok) hits.push({ path, score: 10, is_dir: false });
+      }
+      // короткие пути выше, при равенстве — по алфавиту (как в Rust-индексе)
+      hits.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
+      return hits.slice(0, 30);
     },
     projectInfo: async (workspaceId) => {
       await sleep(60);

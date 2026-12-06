@@ -248,6 +248,30 @@ pub fn turn_stats_line(stats: &crate::metrics::TurnStats) -> Value {
     v
 }
 
+/// Служебная строка загруженных скилов сессии: модель её не видит (`is_service`),
+/// но при replay из JSONL состояние восстанавливается. Последняя строка побеждает.
+pub fn skills_line(loaded: &[String]) -> Value {
+    json!({ "type": "skills", "loaded": loaded })
+}
+
+/// Загруженные скилы сессии (последняя skills-строка).
+pub fn skills_loaded(messages: &[Value]) -> Vec<String> {
+    messages.iter().rev().find_map(|m| {
+        if m.get("type").and_then(Value::as_str) != Some("skills") {
+            return None;
+        }
+        m.get("loaded")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect::<Vec<String>>()
+            })
+    })
+    .unwrap_or_default()
+}
+
 /// Observability: одна JSONL-строка на вызов инструмента. Сервисная (её `type`
 /// excluded из запроса модели через `is_service`), args как есть (без секретной
 /// чистки), при ошибке — `ok:false` + краткий `error`.

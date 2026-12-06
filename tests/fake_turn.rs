@@ -52,6 +52,7 @@ async fn fake_turn_streams_everything() {
         mcp_servers: Vec::new(),
         ask: harness::ask::AskRegistry::new(),
         responder: harness::ask::Responder::Event,
+        skills: None,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

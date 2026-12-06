@@ -69,6 +69,10 @@ pub struct Config {
     pub ask: crate::ask::AskRegistry,
     /// Где ждать ответ на вопрос.
     pub responder: crate::ask::Responder,
+    /// Реестр скилов (общий Arc<RwLock>): оболочка/GUI передаёт настоящий реестр;
+    /// `None` — скилы выключены (тесты). Архитектурное решение: список скилов не
+    /// попадает в системный промпт — модель видит их только через list_skills/load_skill.
+    pub skills: Option<std::sync::Arc<std::sync::RwLock<crate::skills::SkillRegistry>>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -254,6 +258,7 @@ impl Config {
             extra_system: None,
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
+            skills: None,
         })
     }
 }
