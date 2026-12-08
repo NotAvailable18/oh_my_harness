@@ -41,6 +41,11 @@ pub struct AppCfg {
     /// после остановки записи сразу отправлять запись, не дожидаясь кнопки «отправить»
     #[serde(default)]
     pub secretary_auto_send_voice: bool,
+    /// Автовыполнение todo-списка: по завершении задачи следующая запускается
+    /// автоматически из всего списка (сначала «вне очереди», затем приоритет,
+    /// затем время создания). Выключено — автозапуск только из очереди.
+    #[serde(default)]
+    pub auto_run_tasks: bool,
 }
 
 fn default_sec_stt_mode() -> String {
@@ -73,6 +78,7 @@ impl Default for AppCfg {
             secretary_model: None,
             secretary_stt_mode: default_sec_stt_mode(),
             secretary_auto_send_voice: false,
+            auto_run_tasks: false,
         }
     }
 }

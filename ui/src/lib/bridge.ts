@@ -125,6 +125,8 @@ export interface Backend {
   todoReorderQueue(ids: number[]): Promise<void>;
   todoStartNext(): Promise<unknown>;
   todoRemoveFromQueue(id: number): Promise<boolean>;
+  /** «вне очереди»: перетащить задачу в верх списка — она запускается первой */
+  todoPin(id: number, pinned: boolean): Promise<Task | null>;
   taskTypesList(): Promise<TaskType[]>;
   taskTypesUpsert(name: string): Promise<TaskType>;
   taskTypesDelete(id: number): Promise<boolean>;
@@ -275,6 +277,7 @@ async function tauriBridge(): Promise<Backend> {
     todoReorderQueue: (ids) => invoke<void>("todo_reorder_queue", { ids }),
     todoStartNext: () => invoke<unknown>("todo_start_next"),
     todoRemoveFromQueue: (id) => invoke<boolean>("todo_remove_from_queue", { id }),
+    todoPin: (id, pinned) => invoke<Task | null>("todo_pin", { id, pinned }),
     taskTypesList: () => invoke<TaskType[]>("task_types_list"),
     taskTypesUpsert: (name) => invoke<TaskType>("task_types_upsert", { name }),
     taskTypesDelete: (id) => invoke<boolean>("task_types_delete", { id }),
@@ -343,6 +346,7 @@ let mockCfg: AppCfg = {
   secretary_model: null,
   secretary_stt_mode: "auto",
   secretary_auto_send_voice: false,
+  auto_run_tasks: false,
 };
 const mockPlans = new Map<string, PlanStep[]>();
 const namedBus = new Map<string, Set<(p: any) => void>>();
@@ -356,6 +360,31 @@ function mockQueueEvent() {
   emitNamedMock("queue_updated", {
     queue: mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0)),
   });
+}
+const MOCK_PRIO_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
+/** кандидат на запуск как в Rust: при «автовыполнении» — весь список
+ *  (pinned → приоритет → время), иначе — очередь (мин. queue_position) */
+function mockNextCandidate(): Task | null {
+  const todo = mockTasks.filter((t) => t.status === "todo");
+  if (mockCfg.auto_run_tasks) {
+    return (
+      [...todo].sort((a, b) => {
+        const pa = a.pinned ? 1 : 0;
+        const pb = b.pinned ? 1 : 0;
+        if (pa !== pb) return pb - pa;
+        if (pa) return (b.pinned_at ?? "").localeCompare(a.pinned_at ?? "");
+        const ra = MOCK_PRIO_RANK[a.priority ?? "normal"] ?? 1;
+        const rb = MOCK_PRIO_RANK[b.priority ?? "normal"] ?? 1;
+        if (ra !== rb) return ra - rb;
+        return a.created_at.localeCompare(b.created_at) || a.id - b.id;
+      })[0] ?? null
+    );
+  }
+  return (
+    todo
+      .filter((t) => t.queue_position != null)
+      .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0))[0] ?? null
+  );
 }
 function mockStartTaskMock(id: number): unknown {
   const t = mockTasks.find((x) => x.id === id);
@@ -377,6 +406,8 @@ function mockStartTaskMock(id: number): unknown {
   t.session_id = `mock-task-${t.id}`;
   t.queued_at = null;
   t.queue_position = null;
+  t.pinned = false;
+  t.pinned_at = null;
   t.updated_at = nowIso();
   if (!mockPlans.has(t.session_id)) {
     mockPlans.set(t.session_id, [
@@ -1388,9 +1419,7 @@ export function mockBackend(): Backend {
       t.updated_at = nowIso();
       mockTaskEvent(t);
       mockQueueEvent();
-      const next = mockTasks
-        .filter((x) => x.status === "todo" && x.queue_position != null)
-        .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0))[0];
+      const next = mockNextCandidate();
       let auto = null;
       if (next) {
         const r = mockStartTaskMock(next.id) as { started?: boolean; session_id?: string };
@@ -1408,10 +1437,8 @@ export function mockBackend(): Backend {
       mockQueueEvent();
     },
     todoStartNext: async () => {
-      const next = mockTasks
-        .filter((t) => t.status === "todo" && t.queue_position != null)
-        .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0))[0];
-      if (!next) return { queued: false, error: "очередь пуста" };
+      const next = mockNextCandidate();
+      if (!next) return { queued: false, error: "нет задач для запуска" };
       return { task_id: next.id, result: mockStartTaskMock(next.id) };
     },
     todoRemoveFromQueue: async (id) => {
@@ -1421,6 +1448,15 @@ export function mockBackend(): Backend {
       t.queued_at = null;
       mockQueueEvent();
       return true;
+    },
+    todoPin: async (id, pinned) => {
+      const t = mockTasks.find((x) => x.id === id && x.status === "todo");
+      if (!t) return null;
+      t.pinned = pinned;
+      t.pinned_at = pinned ? nowIso() : null;
+      t.updated_at = nowIso();
+      mockTaskEvent(t);
+      return t;
     },
     taskTypesList: async () => [...mockTypes],
     taskTypesUpsert: async (name) => {

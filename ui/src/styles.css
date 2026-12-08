@@ -4018,12 +4018,112 @@ input[type="color"] {
   gap: 0.5rem;
 }
 .task-card {
+  position: relative;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--hair-2);
   border-left: 3px solid transparent;
   border-radius: 10px;
   padding: 0.55rem 0.65rem;
   cursor: grab;
+}
+/* перетаскивание: карточка приподнимается поверх соседей */
+.task-card.dragging {
+  opacity: 0.45;
+  z-index: 60;
+  cursor: grabbing;
+  outline: 1px dashed var(--accent);
+}
+/* во время перетаскивания текст не выделяется */
+.todo-panel.dnd-active {
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* собственный «призрак» перетаскивания (position:fixed поверх всего окна):
+   рисуется сами, а не нативным drag-image — в прозрачном WebView2 он не теряется */
+.drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 12rem;
+  max-width: 18rem;
+  background: rgba(38, 34, 50, 0.92);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 0.5rem 0.65rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: rotate(1.5deg);
+}
+.drag-ghost .task-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drag-ghost .task-meta {
+  margin: 0.25rem 0 0;
+}
+/* колонка, над которой сейчас перетаскивание */
+.kan-col.dragover {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: rgba(139, 92, 246, 0.07);
+}
+.kan-col.dragover .kan-col-head {
+  color: var(--accent);
+}
+/* подсказка «вне очереди» — фикс. оверлей над карточкой-целью; в поток списка
+   не входит, поэтому карточки не прыгают и подсказка не мерцает */
+.pin-hint {
+  position: fixed;
+  z-index: 9998;
+  pointer-events: none;
+  font-size: 0.72rem;
+  color: var(--accent);
+  padding: 0.12rem 0.45rem;
+  border: 1px dashed rgba(139, 92, 246, 0.6);
+  border-radius: 8px;
+  background: rgba(30, 27, 40, 0.95);
+  white-space: nowrap;
+}
+.badge.offq {
+  color: var(--accent);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+.badge.def {
+  opacity: 0.85;
+}
+/* живой ход задачи: индикатор «модель думает/пишет/инструмент» на карточке */
+.badge.live {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: livepulse 1.2s ease-in-out infinite;
+}
+@keyframes livepulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+/* галочка «автовыполнение» в шапке доски */
+.auto-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--text-2, #9aa);
+  cursor: pointer;
+  user-select: none;
+  padding: 0 0.2rem;
+}
+.auto-run input {
+  accent-color: var(--accent);
+  width: 0.95rem;
+  height: 0.95rem;
+  cursor: pointer;
 }
 .task-card.pr-high {
   border-left-color: #e0655f;

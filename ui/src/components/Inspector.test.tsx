@@ -3,6 +3,15 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import Inspector from "./Inspector";
 import type { Block, FileEntry, SlotRect, TurnStats } from "../types";
 
+// в jsdom нет ResizeObserver — им пользуется вкладка «Браузер» панели
+if (typeof (globalThis as any).ResizeObserver === "undefined") {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 const blocks: Block[] = [
   {
     id: 1,
@@ -222,11 +231,16 @@ describe("Inspector: панель вкладками", () => {
 
     // уход с вкладки прячет слот; при возврате с непустым rect — снова показывает
     const slot = container.querySelector(".slot") as HTMLElement;
-    slot.getBoundingClientRect = () =>
+    const rect400 = () =>
       ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    slot.getBoundingClientRect = rect400;
     fireEvent.click(Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Файлы"))!);
     await waitFor(() => expect(slots[slots.length - 1].visible).toBe(false));
     fireEvent.click(browserTab);
+    // слот смонтирован заново (узел новый) — снова задаём ему rect; повторная
+    // передача слота приходит по таймеру эффекта (~320 мс)
+    const slot2 = container.querySelector(".slot") as HTMLElement;
+    slot2.getBoundingClientRect = rect400;
     await waitFor(() => expect(slots[slots.length - 1].visible).toBe(true));
     expect(slots[slots.length - 1].rect.w).toBe(400);
   });

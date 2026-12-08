@@ -6,7 +6,10 @@
 //!   есть слот → новая сессия в workspace проекта (через зарегистрированный
 //!   «starter» оболочки), нет → в очередь (`queue_position = max+1`).
 //! - `todo_stop`: обратно в `todo`, прогресс сброшен, автозапуск НЕ происходит.
-//! - `todo_complete`: `done` + автозапуск следующей из очереди (мин. queue_position).
+//! - `todo_complete`: `done` + автозапуск следующей: при включённом
+//!   «автовыполнении» (`config.json: auto_run_tasks`) — из всего списка
+//!   (`next_todo`: pinned → приоритет → время), иначе из очереди (мин. queue_position).
+//! - `set_pinned`: «вне очереди» — перетащенную в верх задачу запускают первой.
 //!
 //! Все мутации шлют события GUI через `crate::events` (`task_updated`,
 //! `queue_updated`, `plan_updated`, `task_started`).
@@ -39,6 +42,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   session_id TEXT,
   queued_at TEXT,
   queue_position INTEGER,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  pinned_at TEXT,
   current_stage TEXT,
   plan_progress TEXT,
   created_at TEXT NOT NULL,
@@ -89,6 +94,21 @@ pub fn init(db_path: &Path) -> anyhow::Result<()> {
     }
     let conn = Connection::open(db_path)?;
     conn.execute_batch(DDL)?;
+    // Миграция старых todo.db: колонки «вне очереди» (pinned/pinned_at)
+    let has_pinned: bool = {
+        let mut st = conn.prepare("PRAGMA table_info(tasks)")?;
+        let names: Vec<String> = st
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|r| r.ok())
+            .collect();
+        names.iter().any(|name| name == "pinned")
+    };
+    if !has_pinned {
+        conn.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0; \
+             ALTER TABLE tasks ADD COLUMN pinned_at TEXT;",
+        )?;
+    }
     // Начальное наполнение справочника типов
     for name in ["Баг", "Доработка", "Новая функция"] {
         conn.execute(
@@ -122,6 +142,10 @@ pub struct Task {
     pub session_id: Option<String>,
     pub queued_at: Option<String>,
     pub queue_position: Option<i64>,
+    /// «вне очереди»: перетащена в верх списка — запускается первой
+    pub pinned: bool,
+    /// время последнего перетаскивания в верх (сортировка внутри pinned)
+    pub pinned_at: Option<String>,
     pub current_stage: Option<String>,
     pub plan_progress: Option<String>,
     pub created_at: String,
@@ -146,18 +170,21 @@ fn map_task(r: &rusqlite::Row) -> rusqlite::Result<Task> {
         session_id: r.get(9)?,
         queued_at: r.get(10)?,
         queue_position: r.get(11)?,
-        current_stage: r.get(12)?,
-        plan_progress: r.get(13)?,
-        created_at: r.get(14)?,
-        updated_at: r.get(15)?,
-        started_at: r.get(16)?,
-        finished_at: r.get(17)?,
-        task_type_name: r.get(18)?,
+        pinned: r.get::<_, i64>(12)? != 0,
+        pinned_at: r.get(13)?,
+        current_stage: r.get(14)?,
+        plan_progress: r.get(15)?,
+        created_at: r.get(16)?,
+        updated_at: r.get(17)?,
+        started_at: r.get(18)?,
+        finished_at: r.get(19)?,
+        task_type_name: r.get(20)?,
     })
 }
 
 const TASK_SELECT: &str = "SELECT t.id, t.title, t.description, t.prompt, t.workspace_path, \
 t.task_type_id, t.model_id, t.status, t.priority, t.session_id, t.queued_at, t.queue_position, \
+t.pinned, t.pinned_at, \
 t.current_stage, t.plan_progress, t.created_at, t.updated_at, t.started_at, t.finished_at, \
 tt.name FROM tasks t LEFT JOIN task_types tt ON tt.id = t.task_type_id";
 
@@ -391,7 +418,7 @@ pub fn start(id: i64) -> anyhow::Result<Value> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     c.execute(
         "UPDATE tasks SET status='doing', started_at=?1, session_id=?2, queued_at=NULL, \
-queue_position=NULL, updated_at=?1 WHERE id=?3",
+queue_position=NULL, pinned=0, pinned_at=NULL, updated_at=?1 WHERE id=?3",
         params![now(), session_id, id],
     )?;
     drop(c);
@@ -429,7 +456,7 @@ pub fn complete(id: i64) -> anyhow::Result<Value> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let n = c.execute(
         "UPDATE tasks SET status='done', finished_at=?1, current_stage=NULL, plan_progress=NULL, \
-queued_at=NULL, queue_position=NULL, updated_at=?1 WHERE id=?2",
+queued_at=NULL, queue_position=NULL, pinned=0, pinned_at=NULL, updated_at=?1 WHERE id=?2",
         params![now(), id],
     )?;
     drop(c);
@@ -438,8 +465,9 @@ queued_at=NULL, queue_position=NULL, updated_at=?1 WHERE id=?2",
     }
     emit_task(id);
     emit_queue();
-    // автозапуск следующей из очереди (минимальная queue_position)
-    let next = next_queued()?;
+    // автозапуск следующей: «автовыполнение» — из всего списка (pinned → приоритет
+    // → время), иначе старое поведение — из очереди (минимальная queue_position)
+    let next = next_candidate()?;
     let mut auto: Option<Value> = None;
     if let Some(nid) = next {
         if let Some(starter) = STARTER.get() {
@@ -452,7 +480,7 @@ queued_at=NULL, queue_position=NULL, updated_at=?1 WHERE id=?2",
                         .flatten();
                     c.execute(
                         "UPDATE tasks SET status='doing', started_at=?1, session_id=?2, queued_at=NULL, \
-queue_position=NULL, updated_at=?1 WHERE id=?3",
+queue_position=NULL, pinned=0, pinned_at=NULL, updated_at=?1 WHERE id=?3",
                         params![now(), sid, nid],
                     )?;
                     drop(c);
@@ -484,10 +512,11 @@ ORDER BY queue_position ASC LIMIT 1",
     Ok(id)
 }
 
-/// Запустить следующую из очереди (если есть слот). Снимает с очереди.
+/// Запустить следующую (если есть слот): при «автовыполнении» — первая из всего
+/// списка (pinned → приоритет → время), иначе — из очереди. Снимает с очереди.
 pub fn start_next() -> anyhow::Result<Value> {
-    let Some(id) = next_queued()? else {
-        return Ok(json!({ "queued": false, "error": "очередь пуста" }));
+    let Some(id) = next_candidate()? else {
+        return Ok(json!({ "queued": false, "error": "нет задач для запуска" }));
     };
     let v = start(id)?;
     Ok(json!({ "task_id": id, "result": v }))
@@ -517,6 +546,54 @@ WHERE id=?2 AND status='todo'",
     drop(c);
     emit_queue();
     Ok(n > 0)
+}
+
+/// «Вне очереди»: перетащить задачу в верх списка (UI) — она запускается первой.
+/// Повторный вызов `false` снимает метку. Только для задач в статусе `todo`.
+pub fn set_pinned(id: i64, pinned: bool) -> anyhow::Result<Option<Task>> {
+    let c = conn().lock().unwrap_or_else(|e| e.into_inner());
+    let ts = now();
+    let n = c.execute(
+        "UPDATE tasks SET pinned=?1, pinned_at=?2, updated_at=?3 \
+WHERE id=?4 AND status='todo'",
+        params![pinned as i64, if pinned { Some(ts) } else { None::<String> }, now(), id],
+    )?;
+    drop(c);
+    if n == 0 {
+        return Ok(None);
+    }
+    emit_task(id);
+    get(id)
+}
+
+/// Следующая задача для автозапуска: весь список `todo` — сначала «вне очереди»
+/// (свежие перетаскивания в верх — первыми), затем по приоритету (high → normal → low),
+/// затем по времени создания. Задачи без проекта пропускаются: их всё равно
+/// нельзя запустить (нет workspace_path).
+pub fn next_todo() -> anyhow::Result<Option<i64>> {
+    let c = conn().lock().unwrap_or_else(|e| e.into_inner());
+    let id: Option<i64> = c
+        .query_row(
+            "SELECT id FROM tasks WHERE status='todo' \
+AND workspace_path IS NOT NULL AND workspace_path != '' \
+ORDER BY pinned DESC, pinned_at DESC, \
+CASE priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END, \
+created_at ASC, id ASC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(id)
+}
+
+/// Кандидат на запуск: при включённом «автовыполнении» — из всего списка
+/// (next_todo), иначе старое поведение — из очереди (мин. queue_position).
+fn next_candidate() -> anyhow::Result<Option<i64>> {
+    if appcfg::load().auto_run_tasks {
+        next_todo()
+    } else {
+        next_queued()
+    }
 }
 
 // ── справочник типов ──────────────────────────────────────────────
@@ -999,6 +1076,43 @@ mod tests {
         delete(a.id).ok();
         delete(b.id).ok();
         delete(c.id).ok();
+    }
+
+    /// «Вне очереди» и порядок автозапуска: pinned первым, затем приоритет
+    /// (high → normal → low), затем время создания; задачи без проекта пропускаются.
+    #[test]
+    fn pin_and_todo_order() {
+        fresh("db_pin");
+        let a = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-a"), None, None, Some("high")).unwrap();
+        let b = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-b"), None, None, Some("low")).unwrap();
+        let c = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-c"), None, None, None).unwrap();
+        let nows = add(&unique_title(), None, Some("p"), None, None, None, Some("high")).unwrap();
+
+        // по умолчанию первым идёт high (A); задачи без проекта исключены
+        assert_eq!(next_todo().unwrap(), Some(a.id));
+
+        // pin B → B первый, метка на месте
+        let tb = set_pinned(b.id, true).unwrap().expect("задача есть");
+        assert!(tb.pinned && tb.pinned_at.is_some());
+        assert_eq!(next_todo().unwrap(), Some(b.id));
+
+        // второй pinned (C) свежее → он первый; между pinned — свежие первыми
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        set_pinned(c.id, true).unwrap();
+        assert_eq!(next_todo().unwrap(), Some(c.id));
+
+        // снять pin с C → первым снова B (единственный pinned)
+        set_pinned(c.id, false).unwrap();
+        assert_eq!(next_todo().unwrap(), Some(b.id));
+
+        // снять всё → порядок по приоритету: A (high), затем C (normal)
+        set_pinned(b.id, false).unwrap();
+        assert_eq!(next_todo().unwrap(), Some(a.id));
+
+        delete(a.id).ok();
+        delete(b.id).ok();
+        delete(c.id).ok();
+        delete(nows.id).ok();
     }
 
     #[test]

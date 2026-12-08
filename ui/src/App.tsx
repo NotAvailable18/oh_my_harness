@@ -20,6 +20,28 @@ import SkillsPanel from "./components/SkillsPanel";
 
 let nextId = 1;
 const nid = () => nextId++;
+
+/** человекочитаемая фаза хода для индикаторов «что делает модель» (карточки задач, runbar) */
+function phaseOf(e: MohEvent): string | null {
+  switch (e.type) {
+    case "round":
+      return `раунд ${e.round}${e.max ? `/${e.max}` : ""}`;
+    case "reasoning":
+      return "думает";
+    case "delta":
+      return "пишет ответ";
+    case "tool_start":
+      return `инструмент: ${e.name}`;
+    case "tool_end":
+      return `инструмент «${e.name}» готов`;
+    case "question":
+      return "ждёт ответа";
+    case "compact_start":
+      return "сжимает контекст";
+    default:
+      return null;
+  }
+}
 const demoWanted = new URLSearchParams(window.location.search).get("demo") === "1";
 
 /** пределы ручек: правая панель раскрывается широко (там статистика, инструменты, файлы) */
@@ -177,6 +199,16 @@ export default function App() {
   // ── задача 41226: глобальные вкладки и план-события ──
   const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  /** живая активность по сессиям: sid → фаза хода. Обновляется из moh://event
+   *  даже когда пользователь на другом экране — карточки задач показывают,
+   *  что именно сейчас делает модель; на `done` запись снимается */
+  const [activity, setActivity] = useState<Record<string, { phase: string; at: number }>>({});
+  const [, setActivityTick] = useState(0);
+  useEffect(() => {
+    // раз в 5 секунд перерисовываем, чтобы протухшие индикаторы гаслись сами
+    const t = window.setInterval(() => setActivityTick((x) => x + 1), 5000);
+    return () => window.clearInterval(t);
+  }, []);
   /** ошибка хода задачи Todo — баннер сверху, чтобы не терять её в консоли */
   const [taskError, setTaskError] = useState<{ title: string; error: string } | null>(null);
   /** очередь сообщений чата: ввод во время хода становится в очередь, а не блокировкой */
@@ -589,6 +621,22 @@ export default function App() {
   }
 
   function applyEvent(e: MohEvent) {
+    // живая активность сессии: sid есть у всех событий хода (ядро кладёт его в payload);
+    // обновляем и когда открыт другой экран — индикатор «что делает модель» живёт в карточках
+    if (e.sid) {
+      const sid = e.sid;
+      if (e.type === "done") {
+        setActivity((a) => {
+          if (!(sid in a)) return a;
+          const n = { ...a };
+          delete n[sid];
+          return n;
+        });
+      } else {
+        const phase = phaseOf(e);
+        if (phase) setActivity((a) => ({ ...a, [sid]: { phase, at: Date.now() } }));
+      }
+    }
     // события относятся к ходу в ОДНОЙ сессии. Если сейчас открыта другая —
     // не льём чужой ответ/метрики в открытый чат; статус гасим только на done
     if (runSidRef.current && runSidRef.current !== openSidRef.current) {
@@ -743,6 +791,21 @@ export default function App() {
         break;
       }
     }
+  }
+
+  /** ход задачи (status=doing + session_id) идёт в этой сессии: чат обязан
+   *  показывать «сессия активна» и кнопку остановки, иначе из GUI его не отменить */
+  const taskRun = !!sessionId && tasks.some((t) => t.status === "doing" && t.session_id === sessionId);
+
+  /** кнопка «стоп»: в сессии задачи гасим именно её ход (бэкенд поднимает её флаг
+   *  и возвращает задачу в «Задачи»), в обычном чате — текущий ход */
+  function abort() {
+    const t = tasks.find((x) => x.status === "doing" && x.session_id === sessionId);
+    if (t && backend) {
+      void backend.todoStop(t.id);
+      return;
+    }
+    stop();
   }
 
   /** остановка хода: поднимаем флаг в ядре, оно прекращает чтение потока
@@ -1203,9 +1266,12 @@ export default function App() {
           backend={backend}
           workspaces={workspaces}
           settings={settings}
+          appCfg={appCfg}
           tasks={tasks}
           onChanged={() => refreshTasks()}
           onOpenSession={openTaskSession}
+          onAppCfg={setAppCfg}
+          activity={activity}
         />
       ) : globalView === "notes" && backend ? (
         <NotesPanel backend={backend} />
@@ -1228,12 +1294,14 @@ export default function App() {
           plan={sessionId ? planMap[sessionId] ?? null : null}
           onOpenSession={openTaskSession}
           onChanged={() => refreshTasks()}
+          backend={backend}
+          activity={activity}
         />
       ) : (
         <Chat
           plan={sessionId ? planMap[sessionId] ?? null : null}
           blocks={blocks}
-        running={running}
+        running={running || taskRun}
         settings={viewSettings}
         error={error}
         workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
@@ -1250,7 +1318,7 @@ export default function App() {
         onEnqueue={enqueue}
         onQueueRemove={queueRemove}
         onQueueForce={queueForce}
-        onAbort={stop}
+        onAbort={abort}
         mic={backend ? { start: backend.micStart, stop: backend.micStop } : null}
         stt={backend ? (wavB64: string) => backend.sttTranscribe(wavB64) : null}
         readImage={

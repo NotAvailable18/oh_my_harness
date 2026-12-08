@@ -32,6 +32,9 @@ struct AppState {
     /// отмена хода: «стоп» в GUI поднимает этот флаг, цикл смотрит на него
     /// на каждом фрагменте потока, а не только между раундами
     stop: harness::cancel::StopRef,
+    /// отмена хода отдельной задачи: task_id → её флаг. «Остановить» на карточке
+    /// задачи гасит именно её ход, не трогая чат и другие задачи
+    task_stops: std::sync::Mutex<std::collections::HashMap<i64, harness::cancel::StopRef>>,
     /// открытые вопросы `ask_user`: GUI отвечает командой answer_question
     ask: harness::ask::AskRegistry,
     /// реестр скилов: `<exe>/.moh/skills` (глобальные, trusted) +
@@ -660,6 +663,8 @@ async fn run_text(
     model_id: Option<String>,
     max_rounds: Option<usize>,
     extra_system: Option<String>,
+    // флаг отмены именно этого хода: задачи несут свой (task_stops), чат — общий state.stop
+    stop: Option<harness::cancel::StopRef>,
 ) -> Result<(), String> {
     // новый ход: прошлый «стоп» не должен переноситься на этот
     state.stop.reset();
@@ -677,7 +682,12 @@ async fn run_text(
         settings.selected_model = Some(m);
     }
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    let mut cfg = settings.effective_config(
+        ws.path.clone(),
+        session_path,
+        &profiles,
+        stop.unwrap_or_else(|| state.stop.clone()),
+    );
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
     // все файлы хода — в папке данных проекта рядом с exe
@@ -692,15 +702,18 @@ async fn run_text(
     refresh_skills(&state, slug.as_deref());
     cfg.skills = Some(state.skills.clone());
 
+    // sid в каждом событии: GUI различает ходы разных сессий (задачи в фоне и чат)
     let emit = |ev: &StreamEvent<'_>| {
-        app.emit("moh://event", event_payload(ev)).ok();
+        let mut payload = event_payload(ev);
+        payload["sid"] = json!(session_id);
+        app.emit("moh://event", payload).ok();
     };
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
     let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
     app.emit(
         "moh://event",
-        json!({"type": "done", "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
+        json!({"type": "done", "sid": session_id, "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
     )
     .ok();
     result.map_err(err)
@@ -775,6 +788,7 @@ async fn run_turn(
         None,
         max_rounds,
         None,
+        None,
     )
     .await
 }
@@ -812,6 +826,7 @@ async fn build_project_docs(
         provider_id,
         model_id,
         Some(harness::projectinfo::DOCS_ROUNDS),
+        None,
         None,
     )
     .await
@@ -880,8 +895,13 @@ async fn todo_start(id: i64) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn todo_stop(id: i64) -> Result<Value, String> {
-    blocking_db(move || harness::db::stop(id)).await
+async fn todo_stop(id: i64, state: State<'_, AppState>) -> Result<Value, String> {
+    let out = blocking_db(move || harness::db::stop(id)).await?;
+    // гасим и сам ход задачи: db-стоп только помечает статус, генерация жила бы дальше
+    if let Some(flag) = state.task_stops.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+        flag.stop();
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -907,6 +927,12 @@ async fn todo_start_next() -> Result<Value, String> {
 #[tauri::command]
 async fn todo_remove_from_queue(id: i64) -> Result<bool, String> {
     blocking_db(move || harness::db::remove_from_queue(id)).await
+}
+
+/// «Вне очереди»: перетащить задачу в верх списка — она запускается первой
+#[tauri::command]
+async fn todo_pin(id: i64, pinned: bool) -> Result<Option<harness::db::Task>, String> {
+    blocking_db(move || harness::db::set_pinned(id, pinned)).await
 }
 
 #[tauri::command]
@@ -1475,6 +1501,7 @@ fn main() {
             conf,
             mic: std::sync::Mutex::new(None),
             stop: harness::cancel::stop_ref(),
+            task_stops: std::sync::Mutex::new(std::collections::HashMap::new()),
             ask: harness::ask::AskRegistry::new(),
             skills,
             active_project: std::sync::RwLock::new(None),
@@ -1598,6 +1625,14 @@ fn main() {
                 let sid = meta.id.clone();
                 let tid = task.id;
                 let ttitle = task.title.clone();
+                // отдельный флаг отмены хода задачи: «Остановить» на карточке гасит
+                // именно этот ход, не трогая чат и другие задачи
+                let task_stop = harness::cancel::stop_ref();
+                state
+                    .task_stops
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(tid, task_stop.clone());
                 let prompt = task
                     .prompt
                     .clone()
@@ -1616,6 +1651,7 @@ fn main() {
                         None,
                         None,
                         Some(PLAN_INSTRUCTION.to_string()),
+                        Some(task_stop),
                     )
                     .await
                     {
@@ -1697,6 +1733,7 @@ fn main() {
             todo_reorder_queue,
             todo_start_next,
             todo_remove_from_queue,
+            todo_pin,
             task_types_list,
             task_types_upsert,
             task_types_delete,

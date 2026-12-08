@@ -27,6 +27,10 @@ export interface Task {
   session_id: string | null;
   queued_at: string | null;
   queue_position: number | null;
+  /** «вне очереди»: перетащена в верх списка — запускается первой */
+  pinned?: boolean;
+  /** время последнего перетаскивания в верх */
+  pinned_at?: string | null;
   current_stage: string | null;
   plan_progress: string | null;
   created_at: string;
@@ -92,6 +96,9 @@ export interface AppCfg {
   secretary_stt_mode: string;
   /** после остановки записи сразу отправлять запись без кнопки «отправить» */
   secretary_auto_send_voice?: boolean;
+  /** автовыполнение todo-списка: после завершения следующая запускается
+   *  из всего списка (вне очереди → приоритет → время создания) */
+  auto_run_tasks?: boolean;
 }
 
 /** Движок TTS с сервера (GET {base}/engines/tts → backends[]). */
@@ -462,24 +469,24 @@ export interface SessionMetrics {
 }
 
 export type MohEvent =
-  | { type: "round"; round: number; max?: number; last?: boolean }
-  | { type: "reasoning"; text: string }
-  | { type: "reasoning_end"; chars: number; ms: number }
-  | { type: "delta"; text: string }
-  | { type: "tool_start"; name: string; arguments: string }
-  | { type: "tool_end"; name: string; ok: boolean; ms: number; output: string }
-  | { type: "notice"; text: string }
+  | { type: "round"; round: number; max?: number; last?: boolean; sid?: string }
+  | { type: "reasoning"; text: string; sid?: string }
+  | { type: "reasoning_end"; chars: number; ms: number; sid?: string }
+  | { type: "delta"; text: string; sid?: string }
+  | { type: "tool_start"; name: string; arguments: string; sid?: string }
+  | { type: "tool_end"; name: string; ok: boolean; ms: number; output: string; sid?: string }
+  | { type: "notice"; text: string; sid?: string }
   /** вопрос (или несколько сразу) от инструмента `ask_user`: id вызова и вопросы,
    * по которым приходит ответ; «свой вариант» добавляет интерфейс */
-  | { type: "question"; id: string; items: QuestionItem[] }
-  | { type: "compact_start"; messages: number }
-  | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number }
+  | { type: "question"; id: string; items: QuestionItem[]; sid?: string }
+  | { type: "compact_start"; messages: number; sid?: string }
+  | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number; sid?: string }
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
-  | { type: "round_end"; round: number; stats: TurnStats }
-  | { type: "turn_end"; stats: TurnStats }
+  | { type: "round_end"; round: number; stats: TurnStats; sid?: string }
+  | { type: "turn_end"; stats: TurnStats; sid?: string }
   /** папки скилов изменились на диске: реестр пересканирован, UI можно обновить */
-  | { type: "skills_changed" }
-  | { type: "done"; error: string | null };
+  | { type: "skills_changed"; sid?: string }
+  | { type: "done"; error: string | null; sid?: string };
 
 export interface ToolCallView {
   kind: "tool";

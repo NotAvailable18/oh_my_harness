@@ -29,6 +29,8 @@ interface Props {
   onOpenSession?: (task: Task) => void;
   onChanged?: () => void;
   backend?: Backend | null;
+  /** sid сессии → фаза хода: «🧠 думает» на активной задаче */
+  activity?: Record<string, { phase: string; at: number }>;
 }
 
 /** Панель проекта: открыт проект, чат ещё не выбран. */
@@ -129,6 +131,15 @@ export default function ProjectPanel(p: Props) {
               <div className="task-meta">
                 {active.task_type_name && <span className="badge">{active.task_type_name}</span>}
                 {active.model_id && <span className="badge">🧠 {active.model_id}</span>}
+                {(() => {
+                  const a = active.session_id ? p.activity?.[active.session_id] : undefined;
+                  if (!a || Date.now() - a.at > 30000) return null;
+                  return (
+                    <span className="badge live" title="ход задачи идёт: модель сейчас делает это">
+                      🧠 {a.phase}
+                    </span>
+                  );
+                })()}
                 {active.current_stage && (
                   <span className="badge stage">
                     ▸ {active.current_stage}
