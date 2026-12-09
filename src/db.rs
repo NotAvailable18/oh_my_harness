@@ -1135,13 +1135,18 @@ mod tests {
     #[test]
     fn secretary_journal() {
         fresh("db_sec");
-        secretary_append("user", "привет").unwrap();
-        secretary_append("assistant", "здравствуйте").unwrap();
-        let msgs = secretary_list(None).unwrap();
+        secretary_append("user", "привет", "desktop").unwrap();
+        secretary_append("assistant", "здравствуйте", "desktop").unwrap();
+        let msgs = secretary_list(None, "desktop").unwrap();
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, "user");
-        let n = secretary_clear().unwrap();
+        // журнал разделён: мобильные сообщения не видны десктопу и наоборот
+        assert!(secretary_list(None, "mobile").unwrap().is_empty());
+        secretary_append("user", "привет с телефона", "mobile").unwrap();
+        assert_eq!(secretary_list(None, "mobile").unwrap().len(), 1);
+        let n = secretary_clear("desktop").unwrap();
         assert_eq!(n, 2);
-        assert!(secretary_list(None).unwrap().is_empty());
+        assert!(secretary_list(None, "desktop").unwrap().is_empty());
+        secretary_clear("mobile").ok();
     }
 }

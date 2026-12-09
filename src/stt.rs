@@ -157,11 +157,14 @@ pub fn form_fields(s: &SttSettings) -> Value {
 }
 
 /// Разбор ответа. Терпит и упрощённый вариант (только `text`).
+/// Ведущие пробелы и переносы отрезaются: движок склеивает сегменты с хвостами
+/// пробелов/\\n, а сообщение должно начинаться сразу с текста расшифровки.
 pub fn parse_transcript(v: &Value, ms: u64) -> Result<Transcript> {
     let text = v
         .get("text")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("в ответе нет поля text: {v}"))?
+        .trim_start_matches(char::is_whitespace)
         .to_string();
     let mut out = Transcript {
         text,
@@ -386,6 +389,16 @@ mod tests {
         let v = json!({"text": "просто текст", "segments": [{"start": 0.0, "end": 1.2, "text": "просто"}]});
         let t = parse_transcript(&v, 0).unwrap();
         assert_eq!(t.segments.len(), 1);
+    }
+
+    #[test]
+    fn leading_spaces_and_newlines_are_cut_off() {
+        // движок склеивает сегменты с ведущими пробелами и \n — сообщение
+        // должно начинаться сразу с текста расшифровки
+        let v = json!({"text": " \n\t Привет, мир\n"});
+        let t = parse_transcript(&v, 5).unwrap();
+        assert_eq!(t.text, "Привет, мир\n", "отрезаются только ведущие пробелы и \\n");
+        assert!(t.raw_text.is_empty(), "raw_text остаётся как есть");
     }
 
     #[test]

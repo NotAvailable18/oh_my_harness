@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
+import { composerInsert } from "../lib/stt";
 import type { AppCfg, Attachment, GuiSettings, SecretaryMessage } from "../types";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
@@ -175,7 +176,7 @@ export default function SecretaryPanel({
         return;
       }
       const tr = await backend.sttTranscribe(rec.wav_b64);
-      const next = (text ? text + " " : "") + tr.text;
+      const next = composerInsert(text, tr.text);
       setText(next);
       if (autoSend) void send({ text: next });
     } catch (e) {

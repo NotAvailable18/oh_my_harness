@@ -41,3 +41,14 @@ export function sttTitle(s: GuiSettings | null, status: SttStatus | null): strin
 export function alreadyTranscribed(a: Attachment): boolean {
   return a.kind === "audio" && Boolean(a.text?.trim());
 }
+
+/**
+ * Транскрипт в поле ввода: сообщение начинается сразу с текста расшифровки —
+ * без ведущих пробелов и переносов строки; дописываем к существующему тексту
+ * через один пробел. Пустой транскрипт поле не трогает.
+ */
+export function composerInsert(existing: string, trText: string): string {
+  const ins = trText.trim();
+  if (!ins) return existing;
+  return existing.trim() ? `${existing} ${ins}` : ins;
+}

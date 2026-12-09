@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alreadyTranscribed, insertsTranscript, modelHears, sttDot, sttTitle, sttMode } from "./stt";
+import { alreadyTranscribed, composerInsert, insertsTranscript, modelHears, sttDot, sttTitle, sttMode } from "./stt";
 import type { Attachment, GuiSettings, ModelInfo, SttStatus } from "../types";
 
 function settings(patch: Partial<GuiSettings["stt"]> = {}): GuiSettings {
@@ -51,5 +51,14 @@ describe("stt", () => {
     const att = (text?: string | null): Attachment => ({ kind: "audio", name: "v.wav", mime: "audio/wav", size: 10, text });
     expect(alreadyTranscribed(att("привет"))).toBe(true);
     expect(alreadyTranscribed(att("  "))).toBe(false);
+  });
+
+  it("composerInsert: сообщение начинается сразу с текста расшифровки", () => {
+    // пустое поле — транскрипт без ведущих пробелов и переносов
+    expect(composerInsert("", " \nПривет, мир")).toBe("Привет, мир");
+    // дописываем к существующему тексту через один пробел
+    expect(composerInsert("текст в поле", " \nпродолжение")).toBe("текст в поле продолжение");
+    // пустой транскрипт поле не трогает
+    expect(composerInsert("текст", "   ")).toBe("текст");
   });
 });
