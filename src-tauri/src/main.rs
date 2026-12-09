@@ -817,12 +817,21 @@ async fn build_project_docs(
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
     let harness_path = ws.path.join("harness.md");
+    let mut prompt = harness::projectinfo::BUILD_PROMPT.to_string();
+    // повторная сборка: отпечатки источников совпали — не перечитываем их
+    if harness::projectinfo::sources_fingerprint_status(&ws.path, &harness_path) == Some(true) {
+        prompt.push_str(
+            "\n\nОтметка: отпечатки источников (Cargo.toml / package.json / Makefile) в harness.md \
+             совпадают с текущими на диске — с прошлой сборки документации они не менялись: \
+             не перечитывай их, проверь только полноту 04_zapusk.md по карте документов.",
+        );
+    }
     let res = run_text(
         app,
         state,
         ws,
         session_id,
-        harness::projectinfo::BUILD_PROMPT.to_string(),
+        prompt,
         Vec::new(),
         provider_id,
         model_id,
@@ -831,9 +840,10 @@ async fn build_project_docs(
         None,
     )
     .await;
-    // карта документов в harness.md — после успешной сборки и не затирая остальной текст
+    // карта документов и отпечатки — после успешной сборки, не затирая остальной текст
     if res.is_ok() {
         let _ = harness::projectinfo::update_harness_docs_map(&harness_path);
+        let _ = harness::projectinfo::update_source_fingerprints(&harness_path);
     }
     res
 }

@@ -647,6 +647,16 @@ export function mockBackend(): Backend {
       text_mode: "e2e",
       auto_send: false,
     },
+    web: {
+      enabled: true,
+      engines: ["duckduckgo", "bing", "mojeek", "searxng"],
+      searxng_url: "",
+      timeout_s: 15,
+      max_results: 5,
+      fetch_max_chars: 20000,
+      blocked_domains: [],
+      allow_private: false,
+    },
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
   };

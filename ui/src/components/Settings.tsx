@@ -15,13 +15,30 @@ interface Props {
   onAppCfgSaved: (cfg: AppCfg) => void;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp";
+type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
+/** движки поиска: порядок в цепочке задаётся в секции, список фиксирован */
+const WEB_ENGINES = ["duckduckgo", "bing", "mojeek", "searxng"];
+const WEB_DEFAULT = {
+  enabled: true,
+  engines: [...WEB_ENGINES],
+  searxng_url: "",
+  timeout_s: 15,
+  max_results: 5,
+  fetch_max_chars: 20_000,
+  blocked_domains: [],
+  allow_private: false,
+};
+
 export default function Settings(p: Props) {
-  const [draft, setDraft] = useState<GuiSettings>(() => ({ ...structuredClone(p.settings), ui: { ...DEFAULT_UI, ...p.settings.ui } }));
+  const [draft, setDraft] = useState<GuiSettings>(() => ({
+    ...structuredClone(p.settings),
+    ui: { ...DEFAULT_UI, ...p.settings.ui },
+    web: { ...WEB_DEFAULT, ...p.settings.web },
+  }));
   const [tab, setTab] = useState<Tab>("providers");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -199,6 +216,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "mcp" ? "on" : ""} onClick={() => setTab("mcp")}>
             ⧉ MCP
+          </button>
+          <button className={tab === "web" ? "on" : ""} onClick={() => setTab("web")}>
+            🌐 Поиск в сети
           </button>
         </nav>
 
@@ -583,6 +603,166 @@ export default function Settings(p: Props) {
                 <label>Fake-провайдер (без сети)</label>
                 <input type="checkbox" checked={draft.fake} onChange={(e) => patch((s) => (s.fake = e.target.checked))} />
               </div>
+            </>
+          )}
+
+          {tab === "web" && (
+            <>
+              <div className="field">
+                <label>Поиск в сети (инструменты web_search / web_fetch)</label>
+                <input
+                  type="checkbox"
+                  checked={draft.web.enabled}
+                  onChange={(e) => patch((s) => (s.web.enabled = e.target.checked))}
+                />
+                <p className="hint-inline">Выключено — оба инструмента отвечают, что поиск выключен.</p>
+              </div>
+
+              <div className="field">
+                <label>Приоритет движков (сверху — первый пробный)</label>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {draft.web.engines.map((e, i) => (
+                    <span
+                      key={e}
+                      className="badge"
+                      style={{ display: "inline-flex", gap: 6, alignItems: "center" }}
+                    >
+                      {e}
+                      <button
+                        title="выше"
+                        disabled={i === 0 || busy}
+                        onClick={() =>
+                          patch((s) => {
+                            const a = s.web.engines;
+                            [a[i - 1], a[i]] = [a[i], a[i - 1]];
+                          })
+                        }
+                      >
+                        ↑
+                      </button>
+                      <button
+                        title="ниже"
+                        disabled={i === draft.web.engines.length - 1 || busy}
+                        onClick={() =>
+                          patch((s) => {
+                            const a = s.web.engines;
+                            [a[i], a[i + 1]] = [a[i + 1], a[i]];
+                          })
+                        }
+                      >
+                        ↓
+                      </button>
+                      <button
+                        title="убрать"
+                        disabled={busy}
+                        onClick={() =>
+                          patch((s) => (s.web.engines = s.web.engines.filter((x) => x !== e)))
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                  {WEB_ENGINES.filter((e) => !draft.web.engines.includes(e)).map((e) => (
+                    <button
+                      key={e}
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => patch((s) => (s.web.engines.push(e)))}
+                    >
+                      + {e}
+                    </button>
+                  ))}
+                </div>
+                <p className="hint-inline">
+                  При отказе или пустой выдаче движка цепочка переходит к следующему.
+                </p>
+              </div>
+
+              {draft.web.engines.includes("searxng") && (
+                <div className="field">
+                  <label>URL инстанса SearXNG</label>
+                  <input
+                    type="text"
+                    value={draft.web.searxng_url}
+                    placeholder="https://searx.example.org"
+                    onChange={(e) => patch((s) => (s.web.searxng_url = e.target.value.trim()))}
+                  />
+                  <p className="hint-inline">
+                    Без URL движок searxng будет падать в цепочке — укажи инстанс или убери движок.
+                  </p>
+                </div>
+              )}
+
+              <div className="grid2">
+                <div className="field">
+                  <label>Таймаут запроса, с</label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={120}
+                    value={draft.web.timeout_s}
+                    onChange={(e) => patch((s) => (s.web.timeout_s = Number(e.target.value) || 15))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Результатов поиска (потолок)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={draft.web.max_results}
+                    onChange={(e) => patch((s) => (s.web.max_results = Number(e.target.value) || 5))}
+                  />
+                </div>
+                <div className="field">
+                  <label>web_fetch: потолок символов</label>
+                  <input
+                    type="number"
+                    min={500}
+                    max={200000}
+                    step={1000}
+                    value={draft.web.fetch_max_chars}
+                    onChange={(e) => patch((s) => (s.web.fetch_max_chars = Number(e.target.value) || 20000))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Разрешить локальные адреса (web_fetch)</label>
+                  <input
+                    type="checkbox"
+                    checked={draft.web.allow_private}
+                    onChange={(e) => patch((s) => (s.web.allow_private = e.target.checked))}
+                  />
+                  <p className="hint-inline">
+                    По умолчанию localhost и приватные диапазоны отвергаются (SSRF-защита).
+                  </p>
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Забаненные домены (через запятую)</label>
+                <input
+                  type="text"
+                  value={draft.web.blocked_domains.join(", ")}
+                  onChange={(e) =>
+                    patch(
+                      (s) =>
+                        (s.web.blocked_domains = e.target.value
+                          .split(",")
+                          .map((x) => x.trim().toLowerCase())
+                          .filter(Boolean)),
+                    )
+                  }
+                />
+                <p className="hint-inline">Поддомены забаненного домена тоже вычёркиваются.</p>
+              </div>
+
+              <p className="hint-inline">
+                Инструменты web_search и web_fetch выдаются профилям как все остальные: в разделе
+                «Профили» им можно снять галочки.
+              </p>
             </>
           )}
 

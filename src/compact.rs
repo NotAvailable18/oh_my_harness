@@ -124,6 +124,15 @@ pub async fn summarize(cfg: &Config, dropped: &[Value]) -> Result<String> {
     Ok(res.text.trim().to_string())
 }
 
+/// Есть ли что сжимать: хвост длиннее «держать»-групп и бюджета удержания.
+/// Нужно, чтобы порог, превышенный только фиксированным оверхедом (системный
+/// промпт + схемы инструментов), не рождал CompactStart на пустом чате.
+pub fn can_cut(cfg: &Config, messages: &[Value], current: Option<&Summary>) -> bool {
+    let start = current.map(|s| s.covered).unwrap_or(0);
+    let keep_budget = (cfg.context_budget_tokens.max(1) as f64 * 0.45) as usize;
+    cut_index(&messages[start..], KEEP_GROUPS, keep_budget).is_some()
+}
+
 /// Пора ли сжимать (авто): запрос занял больше `cfg.compact_trigger` бюджета.
 pub fn should_compact(cfg: &Config, system: &str, tools: &Value, messages: &[Value]) -> bool {
     if !cfg.auto_compact {

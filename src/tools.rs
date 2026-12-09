@@ -53,6 +53,42 @@ pub fn schemas() -> Value {
             }}
         }},
         {"type": "function", "function": {
+            "name": "search",
+            "description": "Поиск подстроки (без учёта регистра) по содержимому файлов workspace. \
+    Возвращает строки вида path:line: текст; вокруг совпадений — context_lines строк контекста \
+    (по умолчанию 2), группы разделены «--». query обязателен; path — папка/файл (по умолчанию корень); \
+    glob — фильтр по имени файла или относительному пути (примеры: *.rs, src/*.rs). \
+    Вместо read_file на весь файл: один search находит нужное место, read_file читает только фрагмент.",
+            "parameters": {"type": "object", "properties": {
+                "query": {"type": "string"},
+                "path": {"type": "string"},
+                "glob": {"type": "string"},
+                "context_lines": {"type": "integer"}
+            }, "required": ["query"]}
+        }},
+        {"type": "function", "function": {
+            "name": "web_search",
+            "description": "Поиск в сети по keyless-движкам (DuckDuckGo, Bing, Mojeek, SearXNG). \
+    Параметры: query (обязателен), engine (конкретный движок или пропуск — тогда цепочка по приоритету \
+    из настроек), count (число результатов, по умолчанию из настроек). При отказе или пустой выдаче \
+    движка цепочка переходит к следующему. Движки, лимиты и блок-лист — в Настройках → Поиск в сети.",
+            "parameters": {"type": "object", "properties": {
+                "query": {"type": "string"},
+                "engine": {"type": "string", "enum": ["auto", "duckduckgo", "bing", "mojeek", "searxng"]},
+                "count": {"type": "integer"}
+            }, "required": ["query"]}
+        }},
+        {"type": "function", "function": {
+            "name": "web_fetch",
+            "description": "Загрузить страницу по URL и вернуть её текст: script/style/теги вырезаны, \
+    пробелы схлопнуты, потолок символов — max_chars (по умолчанию из настроек). Параметры: url (http/https), \
+    max_chars. Локальные/приватные адреса и домены из блок-листа отвергаются.",
+            "parameters": {"type": "object", "properties": {
+                "url": {"type": "string"},
+                "max_chars": {"type": "integer"}
+            }, "required": ["url"]}
+        }},
+        {"type": "function", "function": {
             "name": "screenshot",
             "description": "Capture the screen or a window as PNG into the project's temp folder \
     (temp/<file>.png in the reply). \
@@ -456,13 +492,18 @@ pub async fn execute_in_out(
     name: &str,
     args: &Value,
     stt: &crate::stt::SttSettings,
+    web: &crate::websearch::WebSettings,
 ) -> Result<ToolOutcome> {
     // без отдельной media_dir: temp/ покрывает оба случая (тесты и старый вызов)
-    execute_in_out_session(root, out_dir, out_dir, out_prefix, name, args, stt, None).await
+    execute_in_out_session(
+        root, out_dir, out_dir, out_prefix, name, args, stt, web, None,
+    )
+    .await
 }
 
 /// То же, но с id текущей сессии — нужно plan-инструментам (план принадлежит сессии).
 /// `media_dir` — папка данных проекта: `transcribe` читает оттуда `media/*.wav`.
+#[allow(clippy::too_many_arguments)] // настройки STT и поиска идут параметрами, как в agent.rs
 pub async fn execute_in_out_session(
     root: &Path,
     out_dir: &Path,
@@ -471,6 +512,7 @@ pub async fn execute_in_out_session(
     name: &str,
     args: &Value,
     stt: &crate::stt::SttSettings,
+    web: &crate::websearch::WebSettings,
     session_id: Option<&str>,
 ) -> Result<ToolOutcome> {
     // Список проектов (реестр GUI): для выбора workspace_path при создании задач.
@@ -501,24 +543,33 @@ pub async fn execute_in_out_session(
                 .and_then(Value::as_i64)
                 .unwrap_or(400)
                 .clamp(1, 2000) as usize;
-            let size = std::fs::metadata(&path)
-                .with_context(|| format!("stat {}", path.display()))?
-                .len();
+            let meta =
+                std::fs::metadata(&path).with_context(|| format!("stat {}", path.display()))?;
+            let size = meta.len();
             if size > READ_CAP {
                 return Ok(ok_out(format!(
                     "файл {} MiB целиком не читаю: возьми частями — read_file(path, offset, limit)",
                     size / (1024 * 1024)
                 )));
             }
-            // потоково: не держим весь файл и не отдаём больше limit строк за раз
-            let file =
-                std::fs::File::open(&path).with_context(|| format!("read {}", path.display()))?;
-            let mut reader = std::io::BufReader::new(file);
+            // кэш в памяти: файл не менялся с прошлого чтения (mtime+size) — отдаём
+            // содержимое из кэша и помечаем ответ «(cached)»
+            let mtime = meta.modified().ok();
+            let cached = cache_get(&path, mtime, size);
+            let from_cache = cached.is_some();
+            let mut reader: Box<dyn std::io::BufRead> = match cached {
+                Some(content) => Box::new(std::io::BufReader::new(std::io::Cursor::new(content))),
+                None => Box::new(std::io::BufReader::new(
+                    std::fs::File::open(&path)
+                        .with_context(|| format!("read {}", path.display()))?,
+                )),
+            };
             let mut out = String::new();
             let mut total = 0usize;
             let mut shown = 0usize;
             let mut chars = 0usize;
             let mut raw: Vec<u8> = Vec::new();
+            let mut full: Vec<u8> = Vec::new();
             loop {
                 raw.clear();
                 let n = std::io::BufRead::read_until(&mut reader, b'\n', &mut raw)
@@ -527,6 +578,9 @@ pub async fn execute_in_out_session(
                     break;
                 }
                 total += 1;
+                if full.len() <= CACHE_CAP as usize {
+                    full.extend_from_slice(&raw);
+                }
                 if total < offset || shown >= limit {
                     continue;
                 }
@@ -553,6 +607,15 @@ pub async fn execute_in_out_session(
                     offset + shown
                 ));
             }
+            // кладём прочитанное в кэш (только с диска и только если файл влез в CAP)
+            if !from_cache && full.len() <= CACHE_CAP as usize {
+                if let Some(m) = mtime {
+                    cache_put(&path, m, size, String::from_utf8_lossy(&full).into_owned());
+                }
+            }
+            if from_cache {
+                out = format!("(cached)\n{out}");
+            }
             Ok(ok_out(out))
         }
         "write_file" => {
@@ -569,6 +632,7 @@ pub async fn execute_in_out_session(
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&path, content.as_bytes())?;
+            cache_drop(&path);
             Ok(ok_out(format!(
                 "wrote {} ({} bytes)",
                 path.display(),
@@ -631,6 +695,7 @@ pub async fn execute_in_out_session(
                 updated.clone()
             };
             std::fs::write(&path, write_back)?;
+            cache_drop(&path);
             Ok(ok_out(format!(
                 "правка {}: заменено {} (строки {}–{}), было {} строк → стало {}",
                 path.display(),
@@ -848,6 +913,56 @@ pub async fn execute_in_out_session(
                 "HTML отрендерен в панели «Браузер» главного окна".to_string(),
             ))
         }
+        "search" => {
+            let query = arg_str(args, "query")?;
+            if query.trim().is_empty() {
+                return Err(anyhow!("query пуст — искать что?"));
+            }
+            let base = match args.get("path").and_then(Value::as_str) {
+                Some(p) => resolve(root, p)?,
+                None => root.to_path_buf(),
+            };
+            let glob = args.get("glob").and_then(Value::as_str);
+            let ctx = args
+                .get("context_lines")
+                .and_then(Value::as_i64)
+                .unwrap_or(2)
+                .clamp(0, 10) as usize;
+            let needle = query.to_lowercase();
+            let mut blocks: Vec<String> = Vec::new();
+            let mut hits = 0usize;
+            search_walk(root, &base, &needle, glob, ctx, &mut blocks, &mut hits)?;
+            if blocks.is_empty() {
+                return Ok(ok_out(format!("нет совпадений с «{query}»")));
+            }
+            let mut out = blocks.join("\n");
+            if !blocks.is_empty() && hits >= 200 {
+                out.push_str("…[достигнут лимит 200 совпадений — сузь path/glob]");
+            }
+            Ok(ok_out(out))
+        }
+        "web_search" => {
+            let query = arg_str(args, "query")?;
+            let engine = args
+                .get("engine")
+                .and_then(Value::as_str)
+                .filter(|e| *e != "auto");
+            let count = args
+                .get("count")
+                .and_then(Value::as_i64)
+                .map(|c| c as usize);
+            Ok(ok_out(
+                crate::websearch::search(web, query, engine, count).await?,
+            ))
+        }
+        "web_fetch" => {
+            let url = arg_str(args, "url")?;
+            let max_chars = args
+                .get("max_chars")
+                .and_then(Value::as_i64)
+                .map(|c| c as usize);
+            Ok(ok_out(crate::websearch::fetch(web, url, max_chars).await?))
+        }
         other => Err(anyhow!("unknown tool: {}", other)),
     }
 }
@@ -862,9 +977,12 @@ pub async fn execute_in(
     args: &Value,
 ) -> Result<String> {
     let stt = crate::stt::SttSettings::default();
-    Ok(execute_in_out(root, out_dir, out_prefix, name, args, &stt)
-        .await?
-        .text)
+    let web = crate::websearch::WebSettings::default();
+    Ok(
+        execute_in_out(root, out_dir, out_prefix, name, args, &stt, &web)
+            .await?
+            .text,
+    )
 }
 
 /// REPL/тесты: файлы пишутся в `<воркспейс>/shots` (исторически).
@@ -901,6 +1019,184 @@ fn pick_shell_windows(pref: Option<&str>) -> (&'static str, Vec<&'static str>) {
 
 /// read_file не глотает файлы целиком: больше — только частями по offset/limit
 const READ_CAP: u64 = 8 * 1024 * 1024;
+
+/// Кэш read_file внутри процесса: агент часто перечитывает один и тот же файл за
+/// ход (например, после exec). Инвалидация — mtime+size; файл не менялся — отдаём
+/// содержимое из памяти и помечаем ответ «(cached)». write_file/edit_file сбрасывают
+/// запись сразу.
+struct ReadCache {
+    mtime: std::time::SystemTime,
+    len: u64,
+    content: String,
+}
+
+/// Файлы больше этого в кэш не кладём: их всё равно читают частями.
+const CACHE_CAP: u64 = 2 * 1024 * 1024;
+
+fn read_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, ReadCache>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, ReadCache>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn cache_get(path: &Path, mtime: Option<std::time::SystemTime>, len: u64) -> Option<String> {
+    let mtime = mtime?;
+    let guard = read_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let hit = guard
+        .get(path)
+        .filter(|c| c.mtime == mtime && c.len == len)?;
+    Some(hit.content.clone())
+}
+
+fn cache_put(path: &Path, mtime: std::time::SystemTime, len: u64, content: String) {
+    read_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            path.to_path_buf(),
+            ReadCache {
+                mtime,
+                len,
+                content,
+            },
+        );
+}
+
+fn cache_drop(path: &Path) {
+    read_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path);
+}
+
+/// Простой glob для search: `*` — любые символы кроме `/`, `?` — один символ кроме `/`.
+/// Паттерн без `/` сравнивается с именем файла, с `/` — с относительным путём.
+fn glob_match(pattern: &str, rel: &str, name: &str) -> bool {
+    let target = if pattern.contains('/') { rel } else { name };
+    glob_bytes(pattern.as_bytes(), target.as_bytes())
+}
+
+fn glob_bytes(p: &[u8], t: &[u8]) -> bool {
+    match p.first() {
+        None => t.is_empty(),
+        Some(&b'*') => {
+            let mut i = 0;
+            loop {
+                if glob_bytes(&p[1..], &t[i..]) {
+                    return true;
+                }
+                if i >= t.len() || t[i] == b'/' {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        Some(&b'?') => !t.is_empty() && t[0] != b'/' && glob_bytes(&p[1..], &t[1..]),
+        Some(&c) => !t.is_empty() && t[0] == c && glob_bytes(&p[1..], &t[1..]),
+    }
+}
+
+/// Потолок вывода search: инструмент не должен раздувать контекст.
+const SEARCH_CHAR_CAP: usize = 24_000;
+
+/// Рекурсивный обход содержимого файлов: уважает список SKIP (projectinfo),
+/// бинарники и файлы больше 2 MiB пропускает. Строки совпадений — «path:line: текст»,
+/// контекст с тем же префиксом, группы разделены «--».
+fn search_walk(
+    root: &Path,
+    dir: &Path,
+    needle: &str,
+    glob: Option<&str>,
+    ctx: usize,
+    out: &mut Vec<String>,
+    hits: &mut usize,
+) -> Result<()> {
+    const SEARCH_FILE_CAP: u64 = 2 * 1024 * 1024;
+    const MAX_HITS: usize = 200;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return Ok(()),
+    };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        if *hits >= MAX_HITS {
+            break;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        if crate::projectinfo::SKIP.contains(&name.as_str()) {
+            continue;
+        }
+        let ft = match e.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let path = e.path();
+        if ft.is_dir() {
+            search_walk(root, &path, needle, glob, ctx, out, hits)?;
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(g) = glob {
+            if !glob_match(g, &rel, &name) {
+                continue;
+            }
+        }
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.len() > SEARCH_FILE_CAP {
+            continue;
+        }
+        // бинарники read_to_string не читает — пропускаем
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        // совпадения + контекст, перекрывающиеся диапазоны склеиваем
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.to_lowercase().contains(needle) {
+                continue;
+            }
+            *hits += 1;
+            let from = i.saturating_sub(ctx);
+            let to = (i + ctx).min(lines.len() - 1);
+            match ranges.last_mut() {
+                Some(last) if from <= last.1 + 1 => last.1 = last.1.max(to),
+                _ => ranges.push((from, to)),
+            }
+        }
+        if ranges.is_empty() {
+            continue;
+        }
+        let mut block = String::new();
+        for (from, to) in ranges {
+            if !block.is_empty() {
+                block.push_str("--\n");
+            }
+            for i in from..=to {
+                block.push_str(&format!("{}:{}: {}\n", rel, i + 1, lines[i].trim_end()));
+            }
+        }
+        let used: usize = out.iter().map(|s| s.len()).sum();
+        if used + block.len() > SEARCH_CHAR_CAP {
+            out.push("…[обрезано: слишком много совпадений — сузь path/glob]".to_string());
+            break;
+        }
+        out.push(block);
+    }
+    Ok(())
+}
 
 /**
  * Вывод дочерних процессов: UTF-8 как есть, иначе — OEM-кодpage русской Windows
@@ -1157,6 +1453,64 @@ mod tests {
         assert!(
             next.contains("строка 11") && next.contains("строка 15") && !next.contains("строка 16")
         );
+    }
+
+    #[tokio::test]
+    async fn search_finds_with_glob_and_context() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/searchtool");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn a() {}\n// needle here\nfn b() {}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.txt"), "needle in text\n").unwrap();
+        std::fs::write(dir.join("target/old.rs"), "needle in target\n").unwrap();
+        let out = execute(
+            &dir,
+            "search",
+            &json!({"query": "NEEDLE", "glob": "*.rs", "context_lines": 1}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("src/main.rs:2:"), "совпадение найдено");
+        assert!(out.contains("src/main.rs:1:"), "контекст сверху показан");
+        assert!(out.contains("src/main.rs:3:"), "контекст снизу показан");
+        assert!(!out.contains("notes.txt"), "glob отфильтровал по имени");
+        assert!(!out.contains("target/"), "SKIP отсёк target");
+    }
+
+    #[tokio::test]
+    async fn read_file_cache_marked_and_invalidated() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/rccache");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f.txt");
+        std::fs::write(&file, "one\ntwo\n").unwrap();
+        let first = execute(&dir, "read_file", &json!({"path": "f.txt"}))
+            .await
+            .unwrap();
+        assert!(!first.contains("(cached)"), "первое чтение — с диска");
+        let second = execute(&dir, "read_file", &json!({"path": "f.txt"}))
+            .await
+            .unwrap();
+        assert!(second.contains("(cached)"), "второе чтение — из кэша");
+        assert!(second.contains("one"), "содержимое то же");
+        execute(
+            &dir,
+            "write_file",
+            &json!({"path": "f.txt", "content": "one\ntwo\nthree\n"}),
+        )
+        .await
+        .unwrap();
+        let third = execute(&dir, "read_file", &json!({"path": "f.txt"}))
+            .await
+            .unwrap();
+        assert!(!third.contains("(cached)"), "write_file сбросил кэш");
+        assert!(third.contains("three"), "новое содержимое видно");
     }
 
     #[tokio::test]

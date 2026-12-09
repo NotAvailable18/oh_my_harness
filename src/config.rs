@@ -51,6 +51,8 @@ pub struct Config {
     pub audio: bool,
     /// Локальный STT-сервер (GigaAM-v4): что делать с аудио, когда модель его не принимает.
     pub stt: crate::stt::SttSettings,
+    /// Поиск в сети и загрузка страниц: движки, лимиты, блок-лист (настройки GUI).
+    pub web: crate::websearch::WebSettings,
     /// отмена хода: GUI жмёт «стоп» → оболочка поднимает этот флаг, и цикл
     /// прекращает чтение потока на ближайшем фрагменте, а не между раундами
     pub stop: crate::cancel::StopRef,
@@ -97,6 +99,7 @@ struct FileConfig {
     vision: Option<bool>,
     audio: Option<bool>,
     stt: Option<crate::stt::SttSettings>,
+    web: Option<crate::websearch::WebSettings>,
     profile: Option<String>,
 }
 
@@ -260,6 +263,7 @@ impl Config {
             vision: file_cfg.vision.unwrap_or(false),
             audio: file_cfg.audio.unwrap_or(false),
             stt: file_cfg.stt.clone().unwrap_or_default(),
+            web: file_cfg.web.clone().unwrap_or_default(),
             stop: crate::cancel::stop_ref(),
             profile_id: file_cfg.profile.clone().unwrap_or_else(|| "codex".into()),
             profile_prompt: None,

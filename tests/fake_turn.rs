@@ -45,6 +45,7 @@ async fn fake_turn_streams_everything() {
         vision: false,
         audio: false,
         stt: Default::default(),
+        web: Default::default(),
         stop: harness::cancel::stop_ref(),
         profile_id: "codex".into(),
         profile_prompt: None,

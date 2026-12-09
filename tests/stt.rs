@@ -54,6 +54,7 @@ async fn transcribe_accepts_files_from_the_temp_folder() {
         "transcribe",
         &json!({"path": temp.join("x.wav").display().to_string()}),
         &settings,
+        &harness::websearch::WebSettings::default(),
     )
     .await
     {
@@ -76,6 +77,7 @@ async fn transcribe_accepts_files_from_the_temp_folder() {
         "transcribe",
         &json!({"path": temp.join("x.wav").display().to_string()}),
         &settings_on,
+        &harness::websearch::WebSettings::default(),
     )
     .await
     {

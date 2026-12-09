@@ -331,6 +331,22 @@ export interface SttTranscript {
   segments: { start: number; end: number; text: string }[];
 }
 
+/** настройки «Поиск в сети»: keyless-движки с приоритетом и лимитами */
+export interface WebSettings {
+  enabled: boolean;
+  /** порядок приоритета движков: duckduckgo, bing, mojeek, searxng */
+  engines: string[];
+  /** URL инстанса SearXNG (нужен движку searxng) */
+  searxng_url: string;
+  timeout_s: number;
+  max_results: number;
+  fetch_max_chars: number;
+  /** домены, которые web_fetch отвергает и которые вычёркиваются из выдачи */
+  blocked_domains: string[];
+  /** разрешить локальные/приватные адреса в web_fetch */
+  allow_private: boolean;
+}
+
 export interface GuiSettings {
   providers: Provider[];
   active_provider: string;
@@ -349,6 +365,8 @@ export interface GuiSettings {
   fake: boolean;
   /** STT-движок: url сервера, режим поведения с аудио */
   stt: SttSettings;
+  /** поиск в сети: движки, лимиты, блок-лист */
+  web: WebSettings;
   ui: UiPrefs;
   /** профиль по умолчанию для новых чатов */
   profile_id: string;

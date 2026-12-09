@@ -15,8 +15,10 @@ pub fn build_system_prompt(cfg: &Config) -> String {
     };
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
 
+    // harness.md целиком, но с потолком: карта доков и отпечатки источников в его
+    // хвосте должны попадать агенту, а не обрезаться на середине (было 3000).
     let task = std::fs::read_to_string(cfg.workspace.join("harness.md"))
-        .map(|t| t.chars().take(3000).collect::<String>())
+        .map(|t| t.chars().take(8000).collect::<String>())
         .unwrap_or_else(|_| "(no harness.md yet — ask the user for the task)".into());
 
     let allowed = tools::allowed_names(&cfg.allowed_tools);
@@ -103,6 +105,7 @@ mod tests {
             vision: false,
             audio: false,
             stt: crate::stt::SttSettings::default(),
+            web: Default::default(),
             stop: crate::cancel::stop_ref(),
             profile_id: "chat".into(),
             profile_prompt: prompt.map(str::to_string),

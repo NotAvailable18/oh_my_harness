@@ -172,6 +172,82 @@ pub fn update_harness_docs_map(harness_path: &Path) -> std::io::Result<()> {
     std::fs::write(harness_path, new_content)
 }
 
+/// Источники команд для доков: отпечатки хешей позволяют повторной сборке
+/// документации не перечитывать их, если они не менялись.
+pub const FINGERPRINT_SOURCES: [&str; 3] = ["Cargo.toml", "package.json", "Makefile"];
+
+/// Короткий хеш содержимого файла (std DefaultHasher — детерминирован между
+/// запусками процесса); отсутствующий файл — хеш от пустоты.
+pub fn source_fingerprint(root: &Path, name: &str) -> String {
+    let bytes = std::fs::read(root.join(name)).unwrap_or_default();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    use std::hash::Hasher;
+    h.write(&bytes);
+    format!("{:016x}", h.finish())
+}
+
+/// Секция «Отпечатки источников» для harness.md: какие источники и с каким хешем.
+fn fingerprints_section(root: &Path) -> String {
+    let mut s = String::from("## Отпечатки источников\n");
+    for name in FINGERPRINT_SOURCES {
+        if root.join(name).exists() {
+            s.push_str(&format!("- `{name}`: {}\n", source_fingerprint(root, name)));
+        }
+    }
+    s.push('\n');
+    s
+}
+
+/// Обновляет секцию «Отпечатки источников» в harness.md. Ставится ПЕРЕД картой
+/// документов (если она есть), остальной контент не трогает.
+pub fn update_source_fingerprints(harness_path: &Path) -> std::io::Result<()> {
+    let root = harness_path.parent().unwrap_or(Path::new("."));
+    let section = fingerprints_section(root);
+    let existing = std::fs::read_to_string(harness_path).unwrap_or_default();
+    // старый блок: от своего заголовка до карты документов или конца файла
+    let (prefix, suffix) = match (
+        existing.find("## Отпечатки источников"),
+        existing.find("## Документация проекта"),
+    ) {
+        (Some(s), Some(e)) if e > s => (existing[..s].to_string(), existing[e..].to_string()),
+        (Some(s), None) => (existing[..s].to_string(), String::new()),
+        _ => (existing.clone(), String::new()),
+    };
+    let prefix = prefix.trim_end();
+    let new = if prefix.is_empty() {
+        format!("{section}{suffix}")
+    } else {
+        format!("{prefix}\n\n{section}{suffix}")
+    };
+    std::fs::write(harness_path, new)
+}
+
+/// Сравнение сохранённых в harness.md отпечатков с текущими на диске:
+/// Some(true) — все совпали (повторной сборке источники не перечитывать);
+/// Some(false) — что-то изменилось; None — секции в harness.md нет.
+pub fn sources_fingerprint_status(root: &Path, harness_path: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(harness_path).ok()?;
+    let start = text.find("## Отпечатки источников")?;
+    let end = text.find("## Документация проекта").unwrap_or(text.len());
+    let saved: Vec<(&str, &str)> = text[start..end]
+        .lines()
+        .filter_map(|l| {
+            let l = l.strip_prefix("- `")?;
+            let (name, rest) = l.split_once('`')?;
+            let hash = rest.trim().strip_prefix(": ")?;
+            Some((name, hash))
+        })
+        .collect();
+    if saved.is_empty() {
+        return None;
+    }
+    Some(
+        saved.iter().all(|(name, hash)| {
+            !root.join(name).exists() || source_fingerprint(root, name) == *hash
+        }),
+    )
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TreeItem {
     /** относительный путь от корня проекта */
@@ -202,7 +278,8 @@ pub struct ProjectInfo {
     pub has_any: bool,
 }
 
-const SKIP: [&str; 12] = [
+/// Папки, которые обходят list_dir/search/карта файла не трогают.
+pub const SKIP: [&str; 12] = [
     "node_modules",
     "target",
     "dist",
@@ -628,5 +705,41 @@ mod tests {
         let text = fs::read_to_string(&harness).unwrap();
         assert!(text.contains("## Документация проекта"));
         assert!(text.contains("## Быстрый справочник команд"));
+    }
+
+    #[test]
+    fn fingerprints_saved_and_compared() {
+        let root = tmp("pi_fp");
+        let harness = root.join("harness.md");
+        fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
+        assert_eq!(
+            sources_fingerprint_status(&root, &harness),
+            None,
+            "нет секции — нет вердикта"
+        );
+        update_source_fingerprints(&harness).unwrap();
+        assert_eq!(
+            sources_fingerprint_status(&root, &harness),
+            Some(true),
+            "хеш совпал"
+        );
+        let text = fs::read_to_string(&harness).unwrap();
+        assert!(text.contains("## Отпечатки источников"));
+        fs::write(root.join("Cargo.toml"), "[package]\nchanged\n").unwrap();
+        assert_eq!(
+            sources_fingerprint_status(&root, &harness),
+            Some(false),
+            "файл изменился — вердикт «перечитать»"
+        );
+        update_source_fingerprints(&harness).unwrap();
+        assert_eq!(sources_fingerprint_status(&root, &harness), Some(true));
+        assert_eq!(
+            fs::read_to_string(&harness)
+                .unwrap()
+                .matches("## Отпечатки источников")
+                .count(),
+            1,
+            "секция не дублируется"
+        );
     }
 }

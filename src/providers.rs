@@ -164,6 +164,9 @@ pub struct GuiSettings {
     /// Локальный STT-сервер (voice_input / GigaAM-v4): url, режим, язык и головка (e2e/raw).
     #[serde(default)]
     pub stt: crate::stt::SttSettings,
+    /// Поиск в сети: движки keyless с приоритетом, лимиты и блок-лист доменов.
+    #[serde(default)]
+    pub web: crate::websearch::WebSettings,
     /// Внешность окна (прозрачность/цвет), применяется к CSS-переменным.
     #[serde(default)]
     pub ui: UiPrefs,
@@ -215,6 +218,7 @@ impl Default for GuiSettings {
             reasoning_mode: Some("on".into()),
             fake: false,
             stt: crate::stt::SttSettings::default(),
+            web: crate::websearch::WebSettings::default(),
             ui: UiPrefs::default(),
             profile_id: crate::profiles::DEFAULT_PROFILE.to_string(),
         }
@@ -514,6 +518,7 @@ impl GuiSettings {
             vision: model.and_then(|m| m.images).unwrap_or(false),
             audio: model.and_then(|m| m.audio).unwrap_or(false),
             stt: self.stt.clone(),
+            web: self.web.clone(),
             stop: stop,
             profile_id: profile
                 .map(|x| x.id.clone())

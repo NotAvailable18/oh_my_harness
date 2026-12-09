@@ -278,8 +278,12 @@ pub async fn run_turn(
         .map(|r| r.loaded_tokens(&loaded_names))
         .unwrap_or(0);
     // Сжатие контекста: старая часть уходит в конспект, чат на диске не трогается.
+    // Порог мог превысить только фиксированный оверхед (система + схемы) — тогда
+    // сжимать нечего и CompactStart не показываем.
     let existing = crate::session::read_summary(&session.messages);
-    if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages) {
+    if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages)
+        && crate::compact::can_cut(cfg, &session.messages, existing.as_ref())
+    {
         let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
         let candidates = session.messages[from..]
             .iter()
@@ -476,6 +480,7 @@ pub async fn run_turn(
                     &call.name,
                     &args,
                     &cfg.stt,
+                    &cfg.web,
                     session_id.as_deref(),
                 )
                 .await
@@ -515,7 +520,10 @@ pub async fn run_turn(
                         .collect::<String>(),
                 )
             };
-            let verdict = guard.see(&call.name, &args, &out);
+            // подпись цикла — без маркера кэша чтения: повторный read_file с тем же
+            // файлом это тот же результат, а не «изменившийся вывод»
+            let sig_out = out.strip_prefix("(cached)\n").unwrap_or(&out);
+            let verdict = guard.see(&call.name, &args, sig_out);
             session.push(crate::session::tool_call_line(
                 &call.name,
                 args.clone(),
