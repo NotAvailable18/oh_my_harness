@@ -19,6 +19,9 @@ anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 chromiumoxide = "0.9"
 futures-util = "0.3"
+# HTTP/WS-мост для мобильного фронтенда (ui-mobile): команды + события + раздача dist
+axum = { version = "0.7", features = ["ws", "macros", "json"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
 
 # src-tauri — отдельный workspace, поэтому override для ring нужно дублировать:
 # без него cl падает с D8050 на длинном пути (командная строка не влезает в запись

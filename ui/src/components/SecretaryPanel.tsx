@@ -66,6 +66,8 @@ export default function SecretaryPanel({
     reload();
     backend.appCfgGet().then(setCfg).catch(() => {});
     const offSec = backend.onNamed("secretary://event", (e: any) => {
+      // события секретаря помечены областью: мобильный сайт — отдельно
+      if (e?.scope && e.scope !== "desktop") return;
       if (e?.type === "delta") setStream((s) => s + (e.text ?? ""));
       if (e?.type === "done") {
         setRunning(false);
@@ -75,6 +77,8 @@ export default function SecretaryPanel({
       }
     });
     const offTts = backend.onNamed("tts_audio", (e: any) => {
+      // озвучка помечена областью: мобильный сайт играет только свой звук
+      if (e?.scope && e.scope !== "desktop") return;
       if (e?.error) {
         setErr(`TTS: ${e.error}`);
         return;

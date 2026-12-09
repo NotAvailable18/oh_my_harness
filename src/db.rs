@@ -109,6 +109,20 @@ pub fn init(db_path: &Path) -> anyhow::Result<()> {
              ALTER TABLE tasks ADD COLUMN pinned_at TEXT;",
         )?;
     }
+    // Миграция журнала секретаря: разделён по клиентам (десктоп / мобильный сайт)
+    let has_scope: bool = {
+        let mut st = conn.prepare("PRAGMA table_info(secretary_messages)")?;
+        let names: Vec<String> = st
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|r| r.ok())
+            .collect();
+        names.iter().any(|name| name == "scope")
+    };
+    if !has_scope {
+        conn.execute_batch(
+            "ALTER TABLE secretary_messages ADD COLUMN scope TEXT NOT NULL DEFAULT 'desktop';",
+        )?;
+    }
     // Начальное наполнение справочника типов
     for name in ["Баг", "Доработка", "Новая функция"] {
         conn.execute(
@@ -666,30 +680,33 @@ pub struct SecretaryMessage {
     pub role: String,
     pub content: String,
     pub created_at: String,
+    /// «desktop» | «mobile» — журнал разделён: у каждого клиента свой секретарь
+    pub scope: String,
 }
 
-pub fn secretary_append(role: &str, content: &str) -> anyhow::Result<()> {
+pub fn secretary_append(role: &str, content: &str, scope: &str) -> anyhow::Result<()> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     c.execute(
-        "INSERT INTO secretary_messages(role, content, created_at) VALUES (?1,?2,?3)",
-        params![role, content, now()],
+        "INSERT INTO secretary_messages(role, content, created_at, scope) VALUES (?1,?2,?3,?4)",
+        params![role, content, now(), scope],
     )?;
     Ok(())
 }
 
-pub fn secretary_list(limit: Option<usize>) -> anyhow::Result<Vec<SecretaryMessage>> {
+pub fn secretary_list(limit: Option<usize>, scope: &str) -> anyhow::Result<Vec<SecretaryMessage>> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let lim = limit.unwrap_or(200) as i64;
     let mut st = c.prepare(
-        "SELECT id, role, content, created_at FROM secretary_messages ORDER BY id DESC LIMIT ?1",
+        "SELECT id, role, content, created_at, scope FROM secretary_messages WHERE scope=?2 ORDER BY id DESC LIMIT ?1",
     )?;
     let mut rows = st
-        .query_map(params![lim], |r| {
+        .query_map(params![lim, scope], |r| {
             Ok(SecretaryMessage {
                 id: r.get(0)?,
                 role: r.get(1)?,
                 content: r.get(2)?,
                 created_at: r.get(3)?,
+                scope: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -697,9 +714,9 @@ pub fn secretary_list(limit: Option<usize>) -> anyhow::Result<Vec<SecretaryMessa
     Ok(rows)
 }
 
-pub fn secretary_clear() -> anyhow::Result<usize> {
+pub fn secretary_clear(scope: &str) -> anyhow::Result<usize> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
-    let n = c.execute("DELETE FROM secretary_messages", [])?;
+    let n = c.execute("DELETE FROM secretary_messages WHERE scope=?1", params![scope])?;
     Ok(n)
 }
 

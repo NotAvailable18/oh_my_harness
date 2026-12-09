@@ -16,6 +16,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+mod api;
 mod embedded_browser;
 mod self_test_browser;
 
@@ -706,16 +707,15 @@ async fn run_text(
     let emit = |ev: &StreamEvent<'_>| {
         let mut payload = event_payload(ev);
         payload["sid"] = json!(session_id);
+        api::bus_send("moh://event", payload.clone());
         app.emit("moh://event", payload).ok();
     };
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
     let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
-    app.emit(
-        "moh://event",
-        json!({"type": "done", "sid": session_id, "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
-    )
-    .ok();
+    let done = json!({"type": "done", "sid": session_id, "error": result.as_ref().err().map(|e| format!("{e:#}"))});
+    api::bus_send("moh://event", done.clone());
+    app.emit("moh://event", done).ok();
     result.map_err(err)
 }
 
@@ -845,11 +845,17 @@ async fn blocking_db<T: Send + 'static>(
 #[derive(serde::Deserialize)]
 struct TaskNew {
     title: String,
+    #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
     prompt: Option<String>,
+    #[serde(default)]
     workspace_path: Option<String>,
+    #[serde(default)]
     task_type: Option<String>,
+    #[serde(default)]
     model_id: Option<String>,
+    #[serde(default)]
     priority: Option<String>,
 }
 
@@ -985,28 +991,57 @@ async fn plan_get_cmd(session_id: String) -> Result<Value, String> {
     blocking_db(move || harness::db::plan_get(&session_id)).await
 }
 
-#[tauri::command]
-async fn secretary_messages_list(limit: Option<usize>) -> Result<Vec<harness::db::SecretaryMessage>, String> {
-    blocking_db(move || harness::db::secretary_list(limit)).await
+/// Журнал секретаря по области: «desktop» (десктоп) или «mobile» (мобильный сайт) —
+/// у каждого клиента свой отдельный секретарь, чаты не смешиваются.
+fn sec_scope(scope: Option<&str>) -> &'static str {
+    if scope == Some("mobile") {
+        "mobile"
+    } else {
+        "desktop"
+    }
+}
+
+fn secretary_file(app_data: &std::path::Path, scope: &str) -> std::path::PathBuf {
+    app_data.join(if scope == "mobile" { "secretary-mobile.jsonl" } else { "secretary.jsonl" })
 }
 
 #[tauri::command]
-async fn secretary_clear_history(app: tauri::AppHandle) -> Result<usize, String> {
-    let n = blocking_db(harness::db::secretary_clear).await?;
+async fn secretary_messages_list(
+    limit: Option<usize>,
+    scope: Option<String>,
+) -> Result<Vec<harness::db::SecretaryMessage>, String> {
+    let s = sec_scope(scope.as_deref());
+    blocking_db(move || harness::db::secretary_list(limit, s)).await
+}
+
+#[tauri::command]
+async fn secretary_clear_history(app: tauri::AppHandle, scope: Option<String>) -> Result<usize, String> {
+    let s = sec_scope(scope.as_deref());
+    let n = blocking_db(move || harness::db::secretary_clear(s)).await?;
     // чат без сессий: jsonl секретаря тоже обнуляется
     let state = app.state::<AppState>();
-    std::fs::write(state.app_data.join("secretary.jsonl"), "").ok();
+    std::fs::write(secretary_file(&state.app_data, s), "").ok();
     Ok(n)
 }
 
-/// Один ход секретаря: журнал в SQLite, контекст — в secretary.jsonl рядом с exe.
-/// Ответы стримятся как `secretary://event`; в конце — TTS (если включён и не заглушен).
+/// Один ход секретаря: журнал в SQLite (по области), контекст — в jsonl секретаря рядом с exe.
+/// Ответы стримятся как `secretary://event` (с меткой scope); в конце — TTS.
+/// `tts`: если клиент явно просит звук (мобильный сайт) — озвучка следует только мастер-
+/// переключателю `tts_enabled`; без явного запроса (десктоп) — прежний мировой гейт
+/// `tts_enabled && !tts_muted`.
 #[tauri::command]
-async fn secretary_send(app: tauri::AppHandle, text: String, attachments: Option<Vec<harness::attachments::Attachment>>) -> Result<(), String> {
+async fn secretary_send(
+    app: tauri::AppHandle,
+    text: String,
+    attachments: Option<Vec<harness::attachments::Attachment>>,
+    scope: Option<String>,
+    tts: Option<bool>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut atts = attachments.unwrap_or_default();
     state.stop.reset();
-    let path = state.app_data.join("secretary.jsonl");
+    let sc = sec_scope(scope.as_deref());
+    let path = secretary_file(&state.app_data, sc);
     let mut session = Session::load(path.clone()).map_err(err)?;
     let mut settings = providers::load_settings(&state.conf);
     apply_session_binding(&mut settings, &session.messages);
@@ -1077,33 +1112,48 @@ async fn secretary_send(app: tauri::AppHandle, text: String, attachments: Option
             echo.push_str(&format!("\n[вложение: {}]", a.name));
         }
     }
-    harness::db::secretary_append("user", &echo).map_err(err)?;
+    harness::db::secretary_append("user", &echo, sc).map_err(err)?;
 
     let answer: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
     let acc = answer.clone();
     let mut sink = |ev: StreamEvent<'_>| {
-        if let StreamEvent::Delta(s) = ev {
-            acc.lock().unwrap_or_else(|e| e.into_inner()).push_str(s);
+        if let StreamEvent::Delta(d) = ev {
+            acc.lock().unwrap_or_else(|e| e.into_inner()).push_str(d);
         }
-        app.emit("secretary://event", event_payload(&ev)).ok();
+        let mut payload = event_payload(&ev);
+        payload["scope"] = json!(sc);
+        api::bus_send("secretary://event", payload.clone());
+        app.emit("secretary://event", payload).ok();
     };
     let result = agent::run_turn(&cfg, &mut session, &text, &atts, &mut sink).await;
-    app.emit(
-        "secretary://event",
-        json!({"type": "done", "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
-    )
-    .ok();
+    let done = json!({"type": "done", "scope": sc, "error": result.as_ref().err().map(|e| format!("{e:#}"))});
+    api::bus_send("secretary://event", done.clone());
+    app.emit("secretary://event", done).ok();
     let full = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
     if !full.trim().is_empty() {
-        harness::db::secretary_append("assistant", &full).ok();
+        harness::db::secretary_append("assistant", &full, sc).ok();
     }
-    // TTS: озвучить ответ, если включён и не вглушён
+    // TTS: озвучить ответ; звук помечен scope — каждый клиент играет только свой.
+    // Явный запрос клиента (мобилка) следует только мастер-переключателю; иначе — прежний мировой гейт.
+    let appcfg = harness::appcfg::load();
+    let tts_wanted = match tts {
+        Some(want) => want && appcfg.tts_enabled,
+        None => appcfg.tts_enabled && !appcfg.tts_muted,
+    };
     let appc = app.clone();
-    if harness::appcfg::load().tts_enabled && !harness::appcfg::load().tts_muted && !full.trim().is_empty() {
+    if tts_wanted && !full.trim().is_empty() {
         tokio::spawn(async move {
             match harness::tts::speak_b64(&harness::appcfg::load(), &full).await {
-                Ok(b64) => appc.emit("tts_audio", json!({ "data": b64 })).ok(),
-                Err(e) => appc.emit("tts_audio", json!({ "error": err(e) })).ok(),
+                Ok(b64) => {
+                    let payload = json!({ "data": b64, "scope": sc });
+                    api::bus_send("tts_audio", payload.clone());
+                    appc.emit("tts_audio", payload).ok();
+                }
+                Err(e) => {
+                    let payload = json!({ "error": err(e), "scope": sc });
+                    api::bus_send("tts_audio", payload.clone());
+                    appc.emit("tts_audio", payload).ok();
+                }
             }
         });
     }
@@ -1111,15 +1161,25 @@ async fn secretary_send(app: tauri::AppHandle, text: String, attachments: Option
 }
 
 /// Озвучить текст через локальный TTS (базы — из data/config.json).
-/// Mute глушит и явную команду. Возвращает base64 аудио (webview проигрывает `<audio>`).
+/// Возвращает base64 аудио (клиент играет `<audio>`), звук помечен scope.
+/// Мобильная озвучка следует только мастер-переключателю `tts_enabled`;
+/// десктопная — прежнему гейту с учётом mute.
 #[tauri::command]
-async fn tts_speak(app: tauri::AppHandle, text: String) -> Result<Option<String>, String> {
+async fn tts_speak(app: tauri::AppHandle, text: String, scope: Option<String>) -> Result<Option<String>, String> {
     let cfg = harness::appcfg::load();
-    if !cfg.tts_enabled || cfg.tts_muted {
+    let sc = sec_scope(scope.as_deref());
+    let gated = if sc == "mobile" {
+        cfg.tts_enabled
+    } else {
+        cfg.tts_enabled && !cfg.tts_muted
+    };
+    if !gated {
         return Ok(None);
     }
     let b64 = harness::tts::speak_b64(&cfg, &text).await.map_err(err)?;
-    app.emit("tts_audio", json!({ "data": b64 })).ok();
+    let payload = json!({ "data": b64, "scope": sc });
+    api::bus_send("tts_audio", payload.clone());
+    app.emit("tts_audio", payload).ok();
     Ok(Some(b64))
 }
 
@@ -1446,6 +1506,7 @@ fn skills_watcher(app: tauri::AppHandle) {
                 reg.refresh(&state.data, active.as_deref());
             }
             let _ = app.emit("moh://event", json!({ "type": "skills_changed" })).ok();
+            api::bus_send("moh://event", json!({ "type": "skills_changed" }));
             // файловый индекс: если он уже построен — сверяем отпечаток корня
             // workspace и пересобираем при изменениях (опрос ~700 мс ≈ дебаунс).
             let root = {
@@ -1519,6 +1580,8 @@ fn main() {
             _ => {}
         })
         .setup(|app| {
+            // мобильный API (ui-mobile): те же команды + события по WS, слушает 0.0.0.0
+            api::start(app.handle().clone());
             // watcher скилов: правки SKILL.md обновляют реестр без перезапуска
             skills_watcher(app.handle().clone());
             let toggle = MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
@@ -1569,6 +1632,7 @@ fn main() {
             // queue_updated/task_started/mic_auto_stopped) через общий мост.
             let ev_app = app.handle().clone();
             harness::events::set_emitter(move |name, payload| {
+                api::bus_send(name, payload.clone());
                 ev_app.emit(name, payload).ok();
             });
 
