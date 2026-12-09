@@ -61,7 +61,11 @@ impl Renderer {
     pub fn text(&mut self, ev: StreamEvent<'_>) -> String {
         let mut out = String::new();
         match ev {
-            StreamEvent::RoundStart { round, max_rounds, last } => {
+            StreamEvent::RoundStart {
+                round,
+                max_rounds,
+                last,
+            } => {
                 out.push_str(&self.close_line());
                 self.section = Section::None;
                 let head = if last {
@@ -124,7 +128,11 @@ impl Renderer {
                 self.reasoning_open = false;
                 self.section = Section::None;
                 let summary = if ms > 0 {
-                    format!("◇ раздумье · {} симв. · ≈{}\n", fmt_chars(chars), fmt_ms(ms))
+                    format!(
+                        "◇ раздумье · {} симв. · ≈{}\n",
+                        fmt_chars(chars),
+                        fmt_ms(ms)
+                    )
                 } else {
                     format!("◇ раздумье · {} симв.\n", fmt_chars(chars))
                 };
@@ -155,7 +163,12 @@ impl Renderer {
                 }
                 out.push('\n');
             }
-            StreamEvent::ToolEnd { name, ok, ms, output } => {
+            StreamEvent::ToolEnd {
+                name,
+                ok,
+                ms,
+                output,
+            } => {
                 let mark = if ok { "✓" } else { "✗" };
                 let tone = if ok { GREEN } else { RED };
                 out.push_str(&self.paint(&format!("└─ {mark} {name} · "), tone));
@@ -170,10 +183,9 @@ impl Renderer {
                     out.push('\n');
                 }
                 if p.hidden_lines > 0 {
-                    out.push_str(&self.paint(
-                        &format!("   └ … ещё {} строк\n", p.hidden_lines),
-                        DIM,
-                    ));
+                    out.push_str(
+                        &self.paint(&format!("   └ … ещё {} строк\n", p.hidden_lines), DIM),
+                    );
                 }
             }
             StreamEvent::Notice(s) => {
@@ -186,7 +198,10 @@ impl Renderer {
             }
             StreamEvent::CompactStart { messages } => {
                 out.push_str(&self.close_line());
-                out.push_str(&self.paint(&format!("› сжимаю контекст: {} сообщений…\n", messages), CYAN));
+                out.push_str(&self.paint(
+                    &format!("› сжимаю контекст: {} сообщений…\n", messages),
+                    CYAN,
+                ));
             }
             StreamEvent::CompactEnd {
                 messages,
@@ -248,9 +263,15 @@ pub fn color_supported() -> bool {
         return false;
     }
     if cfg!(windows) {
-        ["WT_SESSION", "TERM_PROGRAM", "TERM", "ConEmuANSI", "TERMINAL_EMULATOR"]
-            .iter()
-            .any(|k| std::env::var_os(k).is_some())
+        [
+            "WT_SESSION",
+            "TERM_PROGRAM",
+            "TERM",
+            "ConEmuANSI",
+            "TERMINAL_EMULATOR",
+        ]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some())
     } else {
         true
     }
@@ -304,7 +325,10 @@ pub fn metrics_block(s: &TurnStats) -> String {
     let server = if s.provider_tok_per_sec > 0.0 {
         let mut line = format!(" · сервер {}", fmt_rate(s.provider_tok_per_sec));
         if s.provider_prompt_tok_per_sec > 0.0 {
-            line.push_str(&format!(" (промпт {})", fmt_rate(s.provider_prompt_tok_per_sec)));
+            line.push_str(&format!(
+                " (промпт {})",
+                fmt_rate(s.provider_prompt_tok_per_sec)
+            ));
         }
         line
     } else {

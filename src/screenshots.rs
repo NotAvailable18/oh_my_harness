@@ -98,7 +98,11 @@ pub fn window_list() -> Result<String> {
             w.height().unwrap_or(0)
         ));
     }
-    Ok(if out.is_empty() { "(нет окон, которые можно снять)".into() } else { out })
+    Ok(if out.is_empty() {
+        "(нет окон, которые можно снять)".into()
+    } else {
+        out
+    })
 }
 
 /// Синхронный захват (xcap не асинхронный): из `tools::execute` зовётся в spawn_blocking.
@@ -154,9 +158,15 @@ pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> 
     };
 
     std::fs::create_dir_all(&dir)?;
-    let file = format!("{}_{}.png", stamp(), slug(req.label.as_deref().unwrap_or(&subject)));
+    let file = format!(
+        "{}_{}.png",
+        stamp(),
+        slug(req.label.as_deref().unwrap_or(&subject))
+    );
     let path = dir.join(&file);
-    image.save(&path).map_err(|e| anyhow!("сохранение PNG: {e}"))?;
+    image
+        .save(&path)
+        .map_err(|e| anyhow!("сохранение PNG: {e}"))?;
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) as usize;
 
     Ok(Shot {
@@ -195,7 +205,13 @@ pub fn png_data_url_resized(path: &Path, max_bytes: usize) -> Option<String> {
     }
     let img = match image::open(path) {
         Ok(i) => i,
-        Err(_) => return if raw.len() <= max_bytes { Some(data_url(&raw)) } else { None },
+        Err(_) => {
+            return if raw.len() <= max_bytes {
+                Some(data_url(&raw))
+            } else {
+                None
+            }
+        }
     };
     if img.width().max(img.height()) <= MAX_MODEL_SIDE && raw.len() <= max_bytes {
         return Some(data_url(&raw));
@@ -210,7 +226,12 @@ pub fn png_data_url_resized(path: &Path, max_bytes: usize) -> Option<String> {
             image::codecs::png::FilterType::Adaptive,
         );
         if enc
-            .write_image(r.as_bytes(), r.width(), r.height(), image::ExtendedColorType::from(r.color()))
+            .write_image(
+                r.as_bytes(),
+                r.width(),
+                r.height(),
+                image::ExtendedColorType::from(r.color()),
+            )
             .is_ok()
             && buf.len() <= max_bytes
         {
@@ -248,10 +269,17 @@ mod tests {
 
     #[test]
     fn unknown_target_is_rejected() {
-        let err = capture(Path::new("."), "temp", &ShotRequest { target: "browser".into(), ..Default::default() })
-            .err()
-            .unwrap()
-            .to_string();
+        let err = capture(
+            Path::new("."),
+            "temp",
+            &ShotRequest {
+                target: "browser".into(),
+                ..Default::default()
+            },
+        )
+        .err()
+        .unwrap()
+        .to_string();
         assert!(err.contains("неизвестный target"));
     }
 
@@ -267,9 +295,16 @@ mod tests {
         img.save(&path).unwrap();
         let url = png_data_url_resized(&path, 2_000_000).expect("влезает после ресайза");
         let b64 = url.strip_prefix("data:image/png;base64,").unwrap();
-        let decoded = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
         let got = image::load_from_memory(&decoded).unwrap();
-        assert!(got.width().max(got.height()) <= MAX_MODEL_SIDE, "{}x{}", got.width(), got.height());
+        assert!(
+            got.width().max(got.height()) <= MAX_MODEL_SIDE,
+            "{}x{}",
+            got.width(),
+            got.height()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -281,7 +316,12 @@ mod tests {
         // псевдослучайный шум жмётся плохо: с крошечным лимитом должен вернуть None
         let img = image::RgbaImage::from_fn(800, 600, |x, y| {
             let h = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
-            image::Rgba([(h % 256) as u8, (h / 7 % 256) as u8, (h / 31 % 256) as u8, 255])
+            image::Rgba([
+                (h % 256) as u8,
+                (h / 7 % 256) as u8,
+                (h / 31 % 256) as u8,
+                255,
+            ])
         });
         img.save(&path).unwrap();
         assert!(png_data_url_resized(&path, 1_000).is_none());

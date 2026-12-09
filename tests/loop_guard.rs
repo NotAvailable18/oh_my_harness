@@ -85,7 +85,10 @@ async fn repeated_call_warns_then_stops_as_a_loop() {
         notices.iter().any(|n| n.contains("остановка: цикл")),
         "уведомление о цикле: {notices:?}"
     );
-    assert_eq!(tool_calls, DEFAULT_LOOP_REPEATS, "остановили на третьем одинаковом вызове");
+    assert_eq!(
+        tool_calls, DEFAULT_LOOP_REPEATS,
+        "остановили на третьем одинаковом вызове"
+    );
 
     let s = final_stats.expect("метрики закрытого хода");
     assert!(s.looped, "ход остановлен защитой от цикла");
@@ -130,7 +133,10 @@ async fn loop_threshold_can_be_two() {
     }
 
     assert_eq!(tool_calls, 2, "порог 2: останавливает на втором повторе");
-    assert!(notices.iter().any(|n| n.contains("остановка: цикл")), "{notices:?}");
+    assert!(
+        notices.iter().any(|n| n.contains("остановка: цикл")),
+        "{notices:?}"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }

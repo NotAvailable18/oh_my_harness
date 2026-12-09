@@ -54,7 +54,8 @@ impl LoopGuard {
 
     /// Записывает выполненный вызов и говорит, похож ли он на цикл.
     pub fn see(&mut self, name: &str, args: &Value, output: &str) -> Verdict {
-        self.calls.push(signature(name, &canonical(args).to_string(), output));
+        self.calls
+            .push(signature(name, &canonical(args).to_string(), output));
         while self.calls.len() > MAX_CYCLE * self.loop_at {
             self.calls.remove(0);
         }
@@ -129,18 +130,36 @@ mod tests {
     #[test]
     fn different_calls_are_not_a_loop() {
         let mut g = LoopGuard::default();
-        assert_eq!(seen(&mut g, "read_file", json!({"path": "a.rs"}), "1"), Verdict::First);
-        assert_eq!(seen(&mut g, "read_file", json!({"path": "b.rs"}), "2"), Verdict::First);
-        assert_eq!(seen(&mut g, "grep", json!({"pattern": "x"}), "3"), Verdict::First);
+        assert_eq!(
+            seen(&mut g, "read_file", json!({"path": "a.rs"}), "1"),
+            Verdict::First
+        );
+        assert_eq!(
+            seen(&mut g, "read_file", json!({"path": "b.rs"}), "2"),
+            Verdict::First
+        );
+        assert_eq!(
+            seen(&mut g, "grep", json!({"pattern": "x"}), "3"),
+            Verdict::First
+        );
     }
 
     #[test]
     fn same_call_warns_then_loops() {
         let mut g = LoopGuard::default();
         let args = json!({"path": "src/main.rs"});
-        assert_eq!(seen(&mut g, "read_file", args.clone(), "same"), Verdict::First);
-        assert_eq!(seen(&mut g, "read_file", args.clone(), "same"), Verdict::Repeat(2));
-        assert_eq!(seen(&mut g, "read_file", args.clone(), "same"), Verdict::Loop);
+        assert_eq!(
+            seen(&mut g, "read_file", args.clone(), "same"),
+            Verdict::First
+        );
+        assert_eq!(
+            seen(&mut g, "read_file", args.clone(), "same"),
+            Verdict::Repeat(2)
+        );
+        assert_eq!(
+            seen(&mut g, "read_file", args.clone(), "same"),
+            Verdict::Loop
+        );
     }
 
     #[test]
@@ -198,8 +217,14 @@ mod tests {
         let args = json!({"path": "a.rs"});
         // порог 2: второе одинаковое обращение — уже цикл, предупреждать негде
         let mut g = LoopGuard::new(2);
-        assert_eq!(seen(&mut g, "read_file", args.clone(), "same"), Verdict::First);
-        assert_eq!(seen(&mut g, "read_file", args.clone(), "same"), Verdict::Loop);
+        assert_eq!(
+            seen(&mut g, "read_file", args.clone(), "same"),
+            Verdict::First
+        );
+        assert_eq!(
+            seen(&mut g, "read_file", args.clone(), "same"),
+            Verdict::Loop
+        );
 
         // порог 5: предупреждаем с второго повтора, останавливаем на пятом
         let mut g5 = LoopGuard::new(5);
@@ -209,7 +234,11 @@ mod tests {
                 5 => Verdict::Loop,
                 n => Verdict::Repeat(n),
             };
-            assert_eq!(seen(&mut g5, "read_file", args.clone(), "same"), want, "повтор {i}");
+            assert_eq!(
+                seen(&mut g5, "read_file", args.clone(), "same"),
+                want,
+                "повтор {i}"
+            );
         }
     }
 
@@ -217,11 +246,21 @@ mod tests {
     fn key_order_does_not_change_the_call() {
         let mut g = LoopGuard::default();
         assert_eq!(
-            seen(&mut g, "write_file", json!({"path": "a.rs", "content": "x"}), "ok"),
+            seen(
+                &mut g,
+                "write_file",
+                json!({"path": "a.rs", "content": "x"}),
+                "ok"
+            ),
             Verdict::First
         );
         assert_eq!(
-            seen(&mut g, "write_file", json!({"content": "x", "path": "a.rs"}), "ok"),
+            seen(
+                &mut g,
+                "write_file",
+                json!({"content": "x", "path": "a.rs"}),
+                "ok"
+            ),
             Verdict::Repeat(2)
         );
     }
@@ -230,8 +269,17 @@ mod tests {
     fn repeated_errors_are_a_loop_too() {
         let mut g = LoopGuard::default();
         let args = json!({"pattern": "nope"});
-        assert_eq!(seen(&mut g, "grep", args.clone(), "ERROR: no matches"), Verdict::First);
-        assert_eq!(seen(&mut g, "grep", args.clone(), "ERROR: no matches"), Verdict::Repeat(2));
-        assert_eq!(seen(&mut g, "grep", args.clone(), "ERROR: no matches"), Verdict::Loop);
+        assert_eq!(
+            seen(&mut g, "grep", args.clone(), "ERROR: no matches"),
+            Verdict::First
+        );
+        assert_eq!(
+            seen(&mut g, "grep", args.clone(), "ERROR: no matches"),
+            Verdict::Repeat(2)
+        );
+        assert_eq!(
+            seen(&mut g, "grep", args.clone(), "ERROR: no matches"),
+            Verdict::Loop
+        );
     }
 }

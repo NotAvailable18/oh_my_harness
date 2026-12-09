@@ -129,7 +129,10 @@ mod tests {
         let p = build_system_prompt(&cfg(None, vec![]));
         assert!(p.contains("Rules:"));
         assert!(p.contains("screenshot"));
-        assert!(p.contains("ask_user"), "модель должна знать, что может спросить");
+        assert!(
+            p.contains("ask_user"),
+            "модель должна знать, что может спросить"
+        );
         assert!(p.contains("write_file"));
     }
 }

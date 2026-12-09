@@ -168,20 +168,44 @@ pub fn parse_transcript(v: &Value, ms: u64) -> Result<Transcript> {
         .to_string();
     let mut out = Transcript {
         text,
-        raw_text: v.get("raw_text").and_then(Value::as_str).unwrap_or("").to_string(),
-        language: v.get("language").and_then(Value::as_str).unwrap_or("").to_string(),
-        mode: v.get("mode").and_then(Value::as_str).unwrap_or("").to_string(),
+        raw_text: v
+            .get("raw_text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        language: v
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        mode: v
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         segments: Vec::new(),
         ms,
-        device: v.get("device").and_then(Value::as_str).unwrap_or("").to_string(),
-        engine: v.get("engine").and_then(Value::as_str).unwrap_or("").to_string(),
+        device: v
+            .get("device")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        engine: v
+            .get("engine")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
     };
     if let Some(list) = v.get("segments").and_then(Value::as_array) {
         for seg in list {
             out.segments.push(Segment {
                 start: seg.get("start").and_then(Value::as_f64).unwrap_or(0.0),
                 end: seg.get("end").and_then(Value::as_f64).unwrap_or(0.0),
-                text: seg.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                text: seg
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             });
         }
     }
@@ -195,8 +219,7 @@ pub fn needs_transcription(s: &SttSettings, allow_audio: bool, atts: &[Attachmen
     if !s.enabled || !s.is_insert() {
         return Vec::new();
     }
-    atts
-        .iter()
+    atts.iter()
         .enumerate()
         .filter(|(_, a)| a.is_audio() && !allow_audio && a.data.is_some() && a.text.is_none())
         .map(|(i, _)| i)
@@ -226,8 +249,12 @@ fn client(s: &SttSettings) -> Result<reqwest::Client> {
 /// TCP-проверка для сервера без /health: подключиться можно, ответа нет.
 async fn tcp_alive(s: &SttSettings) -> Result<()> {
     let url = reqwest::Url::parse(&s.base_url).map_err(|e| anyhow!("base_url не URL: {e}"))?;
-    let host = url.host_str().ok_or_else(|| anyhow!("в base_url нет хоста"))?;
-    let port = url.port().unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow!("в base_url нет хоста"))?;
+    let port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
     let host_name = host.to_string();
     let port_no = port;
     tokio::task::spawn_blocking(move || {
@@ -256,9 +283,21 @@ pub async fn health(s: &SttSettings) -> Result<Health> {
             if let Ok(v) = r.json::<Value>().await {
                 return Ok(Health {
                     ok: v.get("ok").and_then(Value::as_bool).unwrap_or(true),
-                    engine: v.get("engine").and_then(Value::as_str).unwrap_or("").to_string(),
-                    provider: v.get("provider").and_then(Value::as_str).unwrap_or("").to_string(),
-                    model: v.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+                    engine: v
+                        .get("engine")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    provider: v
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    model: v
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     loaded: v.get("loaded").and_then(Value::as_bool).unwrap_or(false),
                     via: "http".into(),
                     error: String::new(),
@@ -305,7 +344,10 @@ pub async fn transcribe_bytes(s: &SttSettings, wav: &[u8], name: &str) -> Result
             res.text().await.unwrap_or_default()
         ));
     }
-    let v = res.json::<Value>().await.context("transcribe: тело не JSON")?;
+    let v = res
+        .json::<Value>()
+        .await
+        .context("transcribe: тело не JSON")?;
     parse_transcript(&v, ms)
 }
 
@@ -397,7 +439,10 @@ mod tests {
         // должно начинаться сразу с текста расшифровки
         let v = json!({"text": " \n\t Привет, мир\n"});
         let t = parse_transcript(&v, 5).unwrap();
-        assert_eq!(t.text, "Привет, мир\n", "отрезаются только ведущие пробелы и \\n");
+        assert_eq!(
+            t.text, "Привет, мир\n",
+            "отрезаются только ведущие пробелы и \\n"
+        );
         assert!(t.raw_text.is_empty(), "raw_text остаётся как есть");
     }
 
@@ -418,7 +463,12 @@ mod tests {
     #[test]
     fn health_without_health_endpoint_reports_tcp_only() {
         // сервер без /health отвечает «живой» через TCP, но движок и провайдер неизвестны
-        let h = Health { ok: true, via: "tcp".into(), error: "нет /health: проверено соединением".into(), ..Default::default() };
+        let h = Health {
+            ok: true,
+            via: "tcp".into(),
+            error: "нет /health: проверено соединением".into(),
+            ..Default::default()
+        };
         assert!(h.ok);
         assert_eq!(h.via, "tcp");
         assert!(h.engine.is_empty(), "без /health движок не известен");

@@ -45,9 +45,9 @@ pub fn set_self_test(
 pub fn preview_html(html: String) -> Result<(), String> {
     match PREVIEW.get() {
         Some(f) => f(html),
-        None => {
-            Err("GUI-оболочка не запущена: preview_html доступен только внутри Tauri-приложения".into())
-        }
+        None => Err(
+            "GUI-оболочка не запущена: preview_html доступен только внутри Tauri-приложения".into(),
+        ),
     }
 }
 
@@ -59,8 +59,9 @@ pub async fn self_test(
 ) -> Result<String, String> {
     match SELF_TEST.get() {
         Some(f) => f(action, args, out_dir).await,
-        None => {
-            Err("GUI-оболочка не запущена: self_test_browser доступен только внутри Tauri-приложения".into())
-        }
+        None => Err(
+            "GUI-оболочка не запущена: self_test_browser доступен только внутри Tauri-приложения"
+                .into(),
+        ),
     }
 }

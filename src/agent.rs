@@ -20,7 +20,10 @@ pub enum StreamEvent<'a> {
         last: bool,
     },
     Reasoning(&'a str),
-    ReasoningEnd { chars: usize, ms: u128 },
+    ReasoningEnd {
+        chars: usize,
+        ms: u128,
+    },
     Delta(&'a str),
     ToolStart {
         name: &'a str,
@@ -40,7 +43,9 @@ pub enum StreamEvent<'a> {
         items: &'a [crate::ask::Question],
     },
     /// Ядро начало сжимать контекст (служебный запрос к модели-конспектору).
-    CompactStart { messages: usize },
+    CompactStart {
+        messages: usize,
+    },
     /// Сжатие готово: сколько сообщений свернуто и сколько токенов освобождено.
     CompactEnd {
         messages: usize,
@@ -50,9 +55,14 @@ pub enum StreamEvent<'a> {
     },
     /// Раунд закрыт: метрики хода на этот момент. Панель метрик обновляется
     /// сразу, не дожидаясь конца хода.
-    RoundEnd { round: usize, stats: &'a TurnStats },
+    RoundEnd {
+        round: usize,
+        stats: &'a TurnStats,
+    },
     /// Full turn accounting: phases, tokens, speeds.
-    TurnEnd { stats: &'a TurnStats },
+    TurnEnd {
+        stats: &'a TurnStats,
+    },
 }
 
 /// Один запрос к модели: раздумья закрываются, как только начинается ответ.
@@ -65,23 +75,29 @@ async fn stream_round(
     send_tools: bool,
 ) -> Result<ChatResult> {
     let mut reasoning_open = false;
-    let res = chat_stream_opts(cfg, system, history, &mut |d| match d {
-        LlmDelta::Reasoning(s) => {
-            reasoning_open = true;
-            sink(StreamEvent::Reasoning(s));
-        }
-        LlmDelta::Content(s) => {
-            if reasoning_open {
-                sink(StreamEvent::ReasoningEnd {
-                    chars: s.chars().count(),
-                    ms: 0,
-                });
-                reasoning_open = false;
+    let res = chat_stream_opts(
+        cfg,
+        system,
+        history,
+        &mut |d| match d {
+            LlmDelta::Reasoning(s) => {
+                reasoning_open = true;
+                sink(StreamEvent::Reasoning(s));
             }
-            sink(StreamEvent::Delta(s));
-        }
-    }, send_tools)
-        .await?;
+            LlmDelta::Content(s) => {
+                if reasoning_open {
+                    sink(StreamEvent::ReasoningEnd {
+                        chars: s.chars().count(),
+                        ms: 0,
+                    });
+                    reasoning_open = false;
+                }
+                sink(StreamEvent::Delta(s));
+            }
+        },
+        send_tools,
+    )
+    .await?;
 
     if reasoning_open {
         sink(StreamEvent::ReasoningEnd {
@@ -164,7 +180,11 @@ pub async fn run_turn(
         }
         if !hints.is_empty() {
             if let Some(arr) = content.as_array_mut() {
-                arr.extend(hints.into_iter().map(|h| json!({"type": "text", "text": h})));
+                arr.extend(
+                    hints
+                        .into_iter()
+                        .map(|h| json!({"type": "text", "text": h})),
+                );
             }
         }
     }
@@ -195,7 +215,14 @@ pub async fn run_turn(
             "type": "meta",
             "media": saved.iter().map(|(p, n)| json!({ "path": p, "name": n })).collect::<Vec<_>>()
         }))?;
-        let note = format!("сохранено в сессию: {}", saved.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", "));
+        let note = format!(
+            "сохранено в сессию: {}",
+            saved
+                .iter()
+                .map(|(p, _)| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         sink(StreamEvent::Notice(&note));
     }
     let system = build_system_prompt(cfg);
@@ -258,9 +285,17 @@ pub async fn run_turn(
             .iter()
             .filter(|m| !crate::session::is_service(m))
             .count();
-        sink(StreamEvent::CompactStart { messages: candidates });
+        sink(StreamEvent::CompactStart {
+            messages: candidates,
+        });
         let t0 = Instant::now();
-        match crate::compact::run_compact(cfg, &session.messages, existing.as_ref(), crate::compact::KEEP_GROUPS).await
+        match crate::compact::run_compact(
+            cfg,
+            &session.messages,
+            existing.as_ref(),
+            crate::compact::KEEP_GROUPS,
+        )
+        .await
         {
             Some(sum) => {
                 let freed = crate::session::estimate_tokens(
@@ -271,7 +306,11 @@ pub async fn run_turn(
                         .collect::<String>()
                         .as_str(),
                 );
-                session.push(crate::session::compact_line(&sum.text, sum.covered, sum.count))?;
+                session.push(crate::session::compact_line(
+                    &sum.text,
+                    sum.covered,
+                    sum.count,
+                ))?;
                 stats.compacted = true;
                 sink(StreamEvent::CompactEnd {
                     messages: sum.count,
@@ -327,7 +366,9 @@ pub async fn run_turn(
 
         for call in &res.tool_calls {
             if cfg.stop.stopped() {
-                sink(StreamEvent::Notice("ход остановлен по запросу: инструменты не выполняются"));
+                sink(StreamEvent::Notice(
+                    "ход остановлен по запросу: инструменты не выполняются",
+                ));
                 break;
             }
             sink(StreamEvent::ToolStart {
@@ -340,8 +381,14 @@ pub async fn run_turn(
             let outcome = if crate::mcp::split_tool(&call.name).is_some() {
                 // MCP-инструмент: сервер берётся из включённых в профиль
                 match crate::mcp::call_by_name(&cfg.mcp_servers, &call.name, &args).await {
-                    Ok(text) => tools::ToolOutcome { text, truncated: false },
-                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                    Ok(text) => tools::ToolOutcome {
+                        text,
+                        truncated: false,
+                    },
+                    Err(e) => tools::ToolOutcome {
+                        text: format!("ERROR: {e:#}"),
+                        truncated: false,
+                    },
                 }
             } else if call.name == "list_skills" || call.name == "load_skill" {
                 // Скилы: read-only мета-инструменты реестра — проверка профиля
@@ -365,11 +412,19 @@ pub async fn run_turn(
                                 .to_string();
                             let mut loaded = crate::session::skills_loaded(&session.messages);
                             let before = loaded.clone();
-                            let text = crate::skills::call_load(reg, &cfg.allowed_tools, &name, &mut loaded);
+                            let text = crate::skills::call_load(
+                                reg,
+                                &cfg.allowed_tools,
+                                &name,
+                                &mut loaded,
+                            );
                             if loaded != before {
                                 session.push(crate::session::skills_line(&loaded))?;
                             }
-                            tools::ToolOutcome { text, truncated: false }
+                            tools::ToolOutcome {
+                                text,
+                                truncated: false,
+                            }
                         }
                     }
                 }
@@ -384,7 +439,10 @@ pub async fn run_turn(
             } else if call.name == "ask_user" {
                 // вопрос (или несколько сразу): GUI (или REPL) отвечает, цикл ждёт
                 match crate::ask::parse_questions(&args) {
-                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                    Err(e) => tools::ToolOutcome {
+                        text: format!("ERROR: {e:#}"),
+                        truncated: false,
+                    },
                     Ok(parsed) => {
                         let mut items: Vec<crate::ask::Question> = parsed;
                         let mut rxs = Vec::with_capacity(items.len());
@@ -402,14 +460,31 @@ pub async fn run_turn(
                                 text: crate::ask::compose(&items, &answers),
                                 truncated: false,
                             },
-                            Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                            Err(e) => tools::ToolOutcome {
+                                text: format!("ERROR: {e:#}"),
+                                truncated: false,
+                            },
                         }
                     }
                 }
             } else {
-                match tools::execute_in_out_session(&cfg.workspace, &cfg.temp_dir, &cfg.media_dir, "temp", &call.name, &args, &cfg.stt, session_id.as_deref()).await {
+                match tools::execute_in_out_session(
+                    &cfg.workspace,
+                    &cfg.temp_dir,
+                    &cfg.media_dir,
+                    "temp",
+                    &call.name,
+                    &args,
+                    &cfg.stt,
+                    session_id.as_deref(),
+                )
+                .await
+                {
                     Ok(v) => v,
-                    Err(e) => tools::ToolOutcome { text: format!("ERROR: {e:#}"), truncated: false },
+                    Err(e) => tools::ToolOutcome {
+                        text: format!("ERROR: {e:#}"),
+                        truncated: false,
+                    },
                 }
             };
             let out = outcome.text;
@@ -431,7 +506,14 @@ pub async fn run_turn(
             let err_brief = if ok {
                 None
             } else {
-                Some(out.lines().next().unwrap_or("").chars().take(200).collect::<String>())
+                Some(
+                    out.lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(200)
+                        .collect::<String>(),
+                )
             };
             let verdict = guard.see(&call.name, &args, &out);
             session.push(crate::session::tool_call_line(
@@ -503,7 +585,10 @@ pub async fn run_turn(
         // поэтому панель (и повторное открытие сессии) видит токены до конца хода.
         stats.partial = true;
         session.push(crate::session::turn_stats_line(&stats))?;
-        sink(StreamEvent::RoundEnd { round, stats: &stats });
+        sink(StreamEvent::RoundEnd {
+            round,
+            stats: &stats,
+        });
 
         if looped {
             break;

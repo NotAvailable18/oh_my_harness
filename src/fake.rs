@@ -43,7 +43,8 @@ pub async fn chat_fake(
         let refs: Vec<&str> = answer.split_inclusive(' ').collect();
         drip(on_delta, LlmDelta::Content, &refs).await;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let prompt_tokens = (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 40;
+        let prompt_tokens =
+            (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 40;
         return ChatResult {
             text: answer.to_string(),
             reasoning: String::new(),
@@ -74,14 +75,18 @@ pub async fn chat_fake(
 
     // Скрипт для проверки защиты от цикла: модель повторяет один и тот же вызов
     // подряд, пока её не остановит guard.
-    let looping = history
-        .iter()
-        .any(|m| m.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("loop-guard")));
+    let looping = history.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.contains("loop-guard"))
+    });
 
     // скрипт для `ask_user`: модель задаёт вопрос и ждёт ответ (тест отвечает сам)
-    let asking = history
-        .iter()
-        .any(|m| m.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("ask-user")));
+    let asking = history.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.contains("ask-user"))
+    });
 
     if round == 0 || looping {
         let parts: [&str; 3] = if looping {
@@ -109,7 +114,11 @@ pub async fn chat_fake(
         });
         finish = "tool_calls";
     } else {
-        let parts = ["Файл прочитан. ", "Соберу короткий ответ ", "по структуре проекта."];
+        let parts = [
+            "Файл прочитан. ",
+            "Соберу короткий ответ ",
+            "по структуре проекта.",
+        ];
         drip(on_delta, LlmDelta::Reasoning, &parts).await;
         reasoning = parts.concat();
         let answer = "Fake-ответ: это Rust-ядро харнесса — `src/` с агентным циклом, SSE-парсером, JSONL-сессиями, инструментами и рендером. GUI на Tauri 2 подключается к этому же ядру через IPC.";
@@ -128,9 +137,14 @@ pub async fn chat_fake(
     }
 
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let prompt_tokens = (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 120;
+    let prompt_tokens =
+        (system.len() + history.iter().map(|m| m.to_string().len()).sum::<usize>()) / 4 + 120;
     let reasoning_tokens = if round == 0 { 26 } else { 18 };
-    let completion_tokens = if round == 0 { reasoning_tokens + 24 } else { reasoning_tokens + answer_tokens(&text) };
+    let completion_tokens = if round == 0 {
+        reasoning_tokens + 24
+    } else {
+        reasoning_tokens + answer_tokens(&text)
+    };
 
     ChatResult {
         text,

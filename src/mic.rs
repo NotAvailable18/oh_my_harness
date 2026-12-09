@@ -66,7 +66,12 @@ pub fn start_with_vad(silence_ms: u64) -> Result<MicRecorder> {
     let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
     let last_rms = Arc::new(AtomicU32::new(0));
     let err_count = Arc::new(AtomicU32::new(0));
-    let (s, st, rms, errs) = (samples.clone(), stop.clone(), last_rms.clone(), err_count.clone());
+    let (s, st, rms, errs) = (
+        samples.clone(),
+        stop.clone(),
+        last_rms.clone(),
+        err_count.clone(),
+    );
     let stream = device.build_input_stream(
         stream_config,
         move |data: &[f32], _| {
@@ -78,7 +83,11 @@ pub fn start_with_vad(silence_ms: u64) -> Result<MicRecorder> {
             for v in data {
                 sum_sq += v * v;
             }
-            let level = if data.is_empty() { 0.0 } else { (sum_sq / data.len() as f32).sqrt() };
+            let level = if data.is_empty() {
+                0.0
+            } else {
+                (sum_sq / data.len() as f32).sqrt()
+            };
             rms.store(level.to_bits(), Ordering::Relaxed);
             if let Ok(mut v) = s.lock() {
                 v.extend_from_slice(data);

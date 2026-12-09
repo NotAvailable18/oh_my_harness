@@ -35,7 +35,10 @@ pub fn init(data_dir: &Path) -> PathBuf {
 }
 
 fn path() -> PathBuf {
-    NOTES_PATH.get().cloned().unwrap_or_else(|| PathBuf::from("notes.json"))
+    NOTES_PATH
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("notes.json"))
 }
 
 fn now() -> String {
@@ -45,7 +48,10 @@ fn now() -> String {
 fn new_id() -> String {
     // Псевдо-UUID v4 без crate: наносекунды времени как 128-бит hex
     use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     format!("{:032x}", nanos as u128)
 }
 
@@ -74,7 +80,10 @@ fn write_file(f: &NotesFile) -> anyhow::Result<()> {
 /// Список (свежие первыми) + подстрочный поиск по title/content/tags.
 pub fn list(query: Option<&str>) -> Vec<Note> {
     let mut notes = read_file().notes;
-    if let Some(q) = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty()) {
+    if let Some(q) = query
+        .map(|q| q.trim().to_lowercase())
+        .filter(|q| !q.is_empty())
+    {
         notes.retain(|n| {
             n.title.to_lowercase().contains(&q)
                 || n.content.to_lowercase().contains(&q)
@@ -151,7 +160,10 @@ pub fn exec_tool(name: &str, args: &serde_json::Value) -> anyhow::Result<String>
             Ok(json!(notes).to_string())
         }
         "note_get" => {
-            let id = args.get("id").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("нет id"))?;
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("нет id"))?;
             get(id)
                 .map(|n| json!(n).to_string())
                 .ok_or_else(|| anyhow::anyhow!("заметка не найдена: {id}"))
@@ -162,24 +174,36 @@ pub fn exec_tool(name: &str, args: &serde_json::Value) -> anyhow::Result<String>
             let tags = args
                 .get("tags")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             let n = create(title, content, tags)?;
             Ok(json!({ "created": n.id }).to_string())
         }
         "note_update" => {
-            let id = args.get("id").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("нет id"))?;
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("нет id"))?;
             let title = args.get("title").and_then(|v| v.as_str());
             let content = args.get("content").and_then(|v| v.as_str());
             let tags = args.get("tags").and_then(|v| v.as_array()).map(|a| {
-                a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
             });
             update(id, title, content, tags)?
                 .map(|n| json!({ "updated": n.id }).to_string())
                 .ok_or_else(|| anyhow::anyhow!("заметка не найдена: {id}"))
         }
         "note_delete" => {
-            let id = args.get("id").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("нет id"))?;
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("нет id"))?;
             Ok(json!({ "deleted": delete(id)? }).to_string())
         }
         _ => Err(anyhow::anyhow!("неизвестный инструмент заметок: {name}")),
@@ -191,7 +215,12 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let dir = std::env::current_exe().unwrap().parent().unwrap().join("test-tmp").join(tag);
+        let dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("test-tmp")
+            .join(tag);
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -113,8 +113,11 @@ impl SkillRegistry {
                 false,
             );
         }
-        reg.skills
-            .sort_by(|a, b| a.name.cmp(&b.name).then(scope_rank(&a.scope).cmp(&scope_rank(&b.scope))));
+        reg.skills.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then(scope_rank(&a.scope).cmp(&scope_rank(&b.scope)))
+        });
         reg
     }
 
@@ -134,7 +137,11 @@ impl SkillRegistry {
         self.skills
             .iter()
             .find(|m| ok(m) && matches!(m.scope, SkillScope::Project(_)))
-            .or_else(|| self.skills.iter().find(|m| ok(m) && m.scope == SkillScope::Global))
+            .or_else(|| {
+                self.skills
+                    .iter()
+                    .find(|m| ok(m) && m.scope == SkillScope::Global)
+            })
     }
 
     /// Скилы, видимые агенту: без ошибок, перекрытые проектом глобальные отброшены,
@@ -142,10 +149,11 @@ impl SkillRegistry {
     pub fn list_for_profile(&self, allowed_tools: &[String]) -> Vec<&SkillMeta> {
         let superseded = |m: &SkillMeta| {
             m.scope == SkillScope::Global
-                && self
-                    .skills
-                    .iter()
-                    .any(|o| o.name == m.name && o.error.is_none() && matches!(o.scope, SkillScope::Project(_)))
+                && self.skills.iter().any(|o| {
+                    o.name == m.name
+                        && o.error.is_none()
+                        && matches!(o.scope, SkillScope::Project(_))
+                })
         };
         let mut out: Vec<&SkillMeta> = Vec::new();
         for m in &self.skills {
@@ -176,10 +184,9 @@ impl SkillRegistry {
     /// Перекрыт ли глобальный скил проектным (метка «перекрыт проектным» в менеджере).
     pub fn is_superseded(&self, m: &SkillMeta) -> bool {
         m.scope == SkillScope::Global
-            && self
-                .skills
-                .iter()
-                .any(|o| o.name == m.name && o.error.is_none() && matches!(o.scope, SkillScope::Project(_)))
+            && self.skills.iter().any(|o| {
+                o.name == m.name && o.error.is_none() && matches!(o.scope, SkillScope::Project(_))
+            })
     }
 
     /// Суммарная оценка токенов тел загруженных скилов (для метрики «скилы: N, X токенов»).
@@ -237,7 +244,13 @@ fn collect_into(out: &mut Vec<SkillMeta>, dir: &Path, scope: SkillScope, trusted
                     }
                 }
                 Err(issues) => {
-                    meta.error = Some(issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>().join("; "))
+                    meta.error = Some(
+                        issues
+                            .iter()
+                            .map(|i| i.message.clone())
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    )
                 }
             },
         }
@@ -301,10 +314,7 @@ fn parse_fm(fm: &str) -> HashMap<String, Vec<String>> {
             map.entry(key).or_default();
             continue;
         }
-        if let Some(inner) = value
-            .strip_prefix('[')
-            .and_then(|v| v.strip_suffix(']'))
-        {
+        if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
             let items: Vec<String> = inner
                 .split(',')
                 .map(|s| s.trim().trim_matches('"').to_string())
@@ -355,7 +365,10 @@ pub fn validate(content: &str) -> Vec<ValidationIssue> {
         return issues;
     };
     let map = parse_fm(&fm);
-    let name = map.get("name").and_then(|v| v.first().cloned()).unwrap_or_default();
+    let name = map
+        .get("name")
+        .and_then(|v| v.first().cloned())
+        .unwrap_or_default();
     if name.trim().is_empty() {
         issues.push(issue("name", "поле name не указано"));
     } else if !valid_name(&name) {
@@ -389,9 +402,9 @@ pub fn validate(content: &str) -> Vec<ValidationIssue> {
 
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+        && name.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_'
+        })
 }
 
 /// Постфикс к конспекту сжатия: список загруженных скилов, чьи тела выкинуты из контекста.
@@ -528,10 +541,18 @@ mod tests {
     #[test]
     fn скан_находит_глобальные_и_проектные_скилы() {
         let root = tmp("scan");
-        write_skill(root_of(&root), &root.join("skills").join("git-workflow"), GOOD);
         write_skill(
             root_of(&root),
-            &root.join("projects").join("proj-a").join("skills").join("deploy"),
+            &root.join("skills").join("git-workflow"),
+            GOOD,
+        );
+        write_skill(
+            root_of(&root),
+            &root
+                .join("projects")
+                .join("proj-a")
+                .join("skills")
+                .join("deploy"),
             "---\nname: deploy\ndescription: Деплой проекта\n---\n\n# Deploy\nmake deploy\n",
         );
         let reg = SkillRegistry::scan(&root, Some("proj-a"));
@@ -561,7 +582,11 @@ mod tests {
         assert_eq!(list[0].scope, SkillScope::Project("p1".into()));
         // менеджер видит обе с меткой перекрытия
         assert_eq!(reg.all().len(), 2);
-        let glob = reg.all().iter().find(|m| m.scope == SkillScope::Global).unwrap();
+        let glob = reg
+            .all()
+            .iter()
+            .find(|m| m.scope == SkillScope::Global)
+            .unwrap();
         assert!(reg.is_superseded(glob));
         std::fs::remove_dir_all(&root).ok();
     }
@@ -591,14 +616,22 @@ mod tests {
             GOOD, // name: git-workflow ≠ folder-name
         );
         let reg = SkillRegistry::scan(&root, None);
-        assert!(reg.all()[0].error.as_ref().unwrap().contains("не совпадает"));
+        assert!(reg.all()[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("не совпадает"));
         std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
     fn list_for_profile_фильтрует_по_инструментам_профиля() {
         let root = tmp("profile");
-        write_skill(root_of(&root), &root.join("skills").join("git-workflow"), GOOD);
+        write_skill(
+            root_of(&root),
+            &root.join("skills").join("git-workflow"),
+            GOOD,
+        );
         write_skill(
             root_of(&root),
             &root.join("skills").join("plain"),
@@ -633,14 +666,26 @@ mod tests {
     #[test]
     fn call_load_несовместимый_профиль_ошибка_с_инструментами() {
         let root = tmp("incompat");
-        write_skill(root_of(&root), &root.join("skills").join("git-workflow"), GOOD);
+        write_skill(
+            root_of(&root),
+            &root.join("skills").join("git-workflow"),
+            GOOD,
+        );
         let reg = SkillRegistry::scan(&root, None);
         let mut loaded = Vec::new();
-        let out = call_load(&reg, &["read_file".to_string()], "git-workflow", &mut loaded);
+        let out = call_load(
+            &reg,
+            &["read_file".to_string()],
+            "git-workflow",
+            &mut loaded,
+        );
         assert!(out.starts_with("ERROR:") && out.contains("run_cmd"));
         assert!(loaded.is_empty());
         let out = call_load(&reg, &[], "git-workflow", &mut loaded);
-        assert!(out.starts_with("Скил «git-workflow» загружен") && loaded == vec!["git-workflow".to_string()]);
+        assert!(
+            out.starts_with("Скил «git-workflow» загружен")
+                && loaded == vec!["git-workflow".to_string()]
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -655,11 +700,9 @@ mod tests {
             GOOD,
         );
         let reg = SkillRegistry::scan(&root, None);
-        let head = build_compacted_skills_header(
-            &["git-workflow".to_string(), "ghost".to_string()],
-            &reg,
-        )
-        .unwrap();
+        let head =
+            build_compacted_skills_header(&["git-workflow".to_string(), "ghost".to_string()], &reg)
+                .unwrap();
         assert!(head.contains("<compacted_skills>") && head.contains("git-workflow"));
         assert!(head.contains("load_skill"));
         assert!(!head.contains("ghost"));

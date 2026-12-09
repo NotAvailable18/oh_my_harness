@@ -135,7 +135,8 @@ pub fn init(db_path: &Path) -> anyhow::Result<()> {
 }
 
 fn conn() -> &'static Mutex<Connection> {
-    DB.get().expect("todo.db не инициализирован: вызови db::init при старте")
+    DB.get()
+        .expect("todo.db не инициализирован: вызови db::init при старте")
 }
 
 fn now() -> String {
@@ -207,7 +208,11 @@ fn task_type_id(c: &Connection, name: Option<&str>) -> rusqlite::Result<Option<i
         return Ok(None);
     };
     let existing: Option<i64> = c
-        .query_row("SELECT id FROM task_types WHERE name = ?1", params![n], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM task_types WHERE name = ?1",
+            params![n],
+            |r| r.get(0),
+        )
         .ok();
     if let Some(id) = existing {
         return Ok(Some(id));
@@ -234,8 +239,16 @@ pub fn add(
     c.execute(
         "INSERT INTO tasks(title, description, prompt, workspace_path, task_type_id, model_id, \
 status, priority, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,'todo',?7,?8,?8)",
-        params![title, description, prompt, workspace_path, type_id, model_id,
-                priority.unwrap_or("normal"), ts],
+        params![
+            title,
+            description,
+            prompt,
+            workspace_path,
+            type_id,
+            model_id,
+            priority.unwrap_or("normal"),
+            ts
+        ],
     )?;
     let id = c.last_insert_rowid();
     drop(c);
@@ -246,7 +259,11 @@ status, priority, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,'todo',?7,?8
 pub fn get(id: i64) -> anyhow::Result<Option<Task>> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let t = c
-        .query_row(&format!("{TASK_SELECT} WHERE t.id = ?1"), params![id], map_task)
+        .query_row(
+            &format!("{TASK_SELECT} WHERE t.id = ?1"),
+            params![id],
+            map_task,
+        )
         .ok();
     Ok(t)
 }
@@ -285,32 +302,53 @@ pub struct TaskPatch {
 pub fn update(id: i64, patch: &TaskPatch) -> anyhow::Result<Option<Task>> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let exists: Option<i64> = c
-        .query_row("SELECT 1 FROM tasks WHERE id = ?1", params![id], |r| r.get::<_, i64>(0))
+        .query_row("SELECT 1 FROM tasks WHERE id = ?1", params![id], |r| {
+            r.get::<_, i64>(0)
+        })
         .ok();
     if exists.is_none() {
         return Ok(None);
     }
-    let type_id = patch.task_type.as_deref().map(|n| task_type_id(&c, Some(n))).transpose()?;
+    let type_id = patch
+        .task_type
+        .as_deref()
+        .map(|n| task_type_id(&c, Some(n)))
+        .transpose()?;
     if let Some(t) = &patch.title {
         c.execute("UPDATE tasks SET title = ?1 WHERE id = ?2", params![t, id])?;
     }
     if let Some(d) = &patch.description {
-        c.execute("UPDATE tasks SET description = ?1 WHERE id = ?2", params![d, id])?;
+        c.execute(
+            "UPDATE tasks SET description = ?1 WHERE id = ?2",
+            params![d, id],
+        )?;
     }
     if let Some(p) = &patch.prompt {
         c.execute("UPDATE tasks SET prompt = ?1 WHERE id = ?2", params![p, id])?;
     }
     if let Some(w) = &patch.workspace_path {
-        c.execute("UPDATE tasks SET workspace_path = ?1 WHERE id = ?2", params![w, id])?;
+        c.execute(
+            "UPDATE tasks SET workspace_path = ?1 WHERE id = ?2",
+            params![w, id],
+        )?;
     }
     if let Some(t) = type_id {
-        c.execute("UPDATE tasks SET task_type_id = ?1 WHERE id = ?2", params![t, id])?;
+        c.execute(
+            "UPDATE tasks SET task_type_id = ?1 WHERE id = ?2",
+            params![t, id],
+        )?;
     }
     if let Some(m) = &patch.model_id {
-        c.execute("UPDATE tasks SET model_id = ?1 WHERE id = ?2", params![m, id])?;
+        c.execute(
+            "UPDATE tasks SET model_id = ?1 WHERE id = ?2",
+            params![m, id],
+        )?;
     }
     if let Some(p) = &patch.priority {
-        c.execute("UPDATE tasks SET priority = ?1 WHERE id = ?2", params![p, id])?;
+        c.execute(
+            "UPDATE tasks SET priority = ?1 WHERE id = ?2",
+            params![p, id],
+        )?;
     }
     if let Some(s) = &patch.status {
         // прямая смена статуса из kanban: done фиксирует finished_at
@@ -330,7 +368,10 @@ plan_progress=NULL WHERE id=?1",
             c.execute("UPDATE tasks SET status=?1 WHERE id=?2", params![s, id])?;
         }
     }
-    c.execute("UPDATE tasks SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
+    c.execute(
+        "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
+        params![now(), id],
+    )?;
     drop(c);
     emit_task(id);
     get(id)
@@ -349,7 +390,9 @@ pub fn delete(id: i64) -> anyhow::Result<bool> {
 
 pub fn doing_count() -> anyhow::Result<usize> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
-    let n: i64 = c.query_row("SELECT COUNT(*) FROM tasks WHERE status='doing'", [], |r| r.get(0))?;
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM tasks WHERE status='doing'", [], |r| {
+        r.get(0)
+    })?;
     Ok(n as usize)
 }
 
@@ -392,7 +435,11 @@ pub fn start(id: i64) -> anyhow::Result<Value> {
     let max = appcfg::load().max_concurrent_tasks.max(1);
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let task = c
-        .query_row(&format!("{TASK_SELECT} WHERE t.id = ?1"), params![id], map_task)
+        .query_row(
+            &format!("{TASK_SELECT} WHERE t.id = ?1"),
+            params![id],
+            map_task,
+        )
         .ok();
     let Some(task) = task else {
         return Err(anyhow::anyhow!("задача не найдена: {id}"));
@@ -400,7 +447,9 @@ pub fn start(id: i64) -> anyhow::Result<Value> {
     if task.status == "doing" {
         return Ok(json!({ "started": true, "session_id": task.session_id, "already": true }));
     }
-    let doing: i64 = c.query_row("SELECT COUNT(*) FROM tasks WHERE status='doing'", [], |r| r.get(0))?;
+    let doing: i64 = c.query_row("SELECT COUNT(*) FROM tasks WHERE status='doing'", [], |r| {
+        r.get(0)
+    })?;
     if (doing as usize) >= max {
         // нет слота → в глобальную очередь
         let pos: i64 = c
@@ -489,7 +538,11 @@ queued_at=NULL, queue_position=NULL, pinned=0, pinned_at=NULL, updated_at=?1 WHE
                 Ok(sid) => {
                     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
                     let ws: Option<String> = c
-                        .query_row("SELECT workspace_path FROM tasks WHERE id=?1", params![nid], |r| r.get(0))
+                        .query_row(
+                            "SELECT workspace_path FROM tasks WHERE id=?1",
+                            params![nid],
+                            |r| r.get(0),
+                        )
                         .ok()
                         .flatten();
                     c.execute(
@@ -570,7 +623,12 @@ pub fn set_pinned(id: i64, pinned: bool) -> anyhow::Result<Option<Task>> {
     let n = c.execute(
         "UPDATE tasks SET pinned=?1, pinned_at=?2, updated_at=?3 \
 WHERE id=?4 AND status='todo'",
-        params![pinned as i64, if pinned { Some(ts) } else { None::<String> }, now(), id],
+        params![
+            pinned as i64,
+            if pinned { Some(ts) } else { None::<String> },
+            now(),
+            id
+        ],
     )?;
     drop(c);
     if n == 0 {
@@ -638,7 +696,11 @@ pub fn task_types_list() -> anyhow::Result<Vec<TaskType>> {
 pub fn task_types_upsert(name: &str) -> anyhow::Result<TaskType> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     let id: Option<i64> = c
-        .query_row("SELECT id FROM task_types WHERE name=?1", params![name], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM task_types WHERE name=?1",
+            params![name],
+            |r| r.get(0),
+        )
         .ok();
     let id = match id {
         Some(i) => i,
@@ -667,7 +729,10 @@ pub fn task_types_upsert(name: &str) -> anyhow::Result<TaskType> {
 pub fn task_types_delete(id: i64) -> anyhow::Result<bool> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
     // задачи теряют тип, но остаются
-    c.execute("UPDATE tasks SET task_type_id=NULL WHERE task_type_id=?1", params![id])?;
+    c.execute(
+        "UPDATE tasks SET task_type_id=NULL WHERE task_type_id=?1",
+        params![id],
+    )?;
     let n = c.execute("DELETE FROM task_types WHERE id=?1", params![id])?;
     Ok(n > 0)
 }
@@ -716,7 +781,10 @@ pub fn secretary_list(limit: Option<usize>, scope: &str) -> anyhow::Result<Vec<S
 
 pub fn secretary_clear(scope: &str) -> anyhow::Result<usize> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
-    let n = c.execute("DELETE FROM secretary_messages WHERE scope=?1", params![scope])?;
+    let n = c.execute(
+        "DELETE FROM secretary_messages WHERE scope=?1",
+        params![scope],
+    )?;
     Ok(n)
 }
 
@@ -736,7 +804,9 @@ fn emit_plan(c: &Connection, session_id: &str) {
         return;
     };
     let mut st = c
-        .prepare("SELECT position, title, status FROM plan_steps WHERE plan_id=?1 ORDER BY position")
+        .prepare(
+            "SELECT position, title, status FROM plan_steps WHERE plan_id=?1 ORDER BY position",
+        )
         .ok();
     let Some(st) = st.as_mut() else {
         return;
@@ -804,7 +874,11 @@ pub fn plan_update_step(
     let Some(pid) = plan_for_session(&c, session_id)? else {
         return Err(anyhow::anyhow!("план сессии не создан — вызови plan_set"));
     };
-    let total: i64 = c.query_row("SELECT COUNT(*) FROM plan_steps WHERE plan_id=?1", params![pid], |r| r.get(0))?;
+    let total: i64 = c.query_row(
+        "SELECT COUNT(*) FROM plan_steps WHERE plan_id=?1",
+        params![pid],
+        |r| r.get(0),
+    )?;
     let title: String = c
         .query_row(
             "SELECT title FROM plan_steps WHERE plan_id=?1 AND position=?2",
@@ -845,7 +919,10 @@ pub fn plan_update_step(
             params![progress, ts, session_id],
         )?;
     }
-    c.execute("UPDATE session_plans SET updated_at=?1 WHERE id=?2", params![ts, pid])?;
+    c.execute(
+        "UPDATE session_plans SET updated_at=?1 WHERE id=?2",
+        params![ts, pid],
+    )?;
     let task_ids: Vec<i64> = c
         .prepare("SELECT id FROM tasks WHERE session_id=?1")
         .and_then(|mut st| {
@@ -866,7 +943,11 @@ pub fn plan_get(session_id: &str) -> anyhow::Result<Value> {
     let Some(pid) = plan_for_session(&c, session_id)? else {
         return Ok(json!({ "plan": null }));
     };
-    let title: String = c.query_row("SELECT title FROM session_plans WHERE id=?1", params![pid], |r| r.get(0))?;
+    let title: String = c.query_row(
+        "SELECT title FROM session_plans WHERE id=?1",
+        params![pid],
+        |r| r.get(0),
+    )?;
     let mut st = c.prepare(
         "SELECT position, title, status, note, started_at, finished_at FROM plan_steps \
 WHERE plan_id=?1 ORDER BY position",
@@ -901,7 +982,9 @@ pub fn exec_tool(name: &str, args: &Value, session_id: Option<&str>) -> anyhow::
         }
         "todo_get" => {
             let id = arg_id(args)?;
-            get(id)?.map(|t| json!(t).to_string()).ok_or_else(|| anyhow::anyhow!("задача не найдена: {id}"))
+            get(id)?
+                .map(|t| json!(t).to_string())
+                .ok_or_else(|| anyhow::anyhow!("задача не найдена: {id}"))
         }
         "todo_add" => {
             let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -936,12 +1019,17 @@ pub fn exec_tool(name: &str, args: &Value, session_id: Option<&str>) -> anyhow::
             Ok(json!({ "removed": remove_from_queue(id)? }).to_string())
         }
         "plan_set" => {
-            let sid = session_id.ok_or_else(|| anyhow::anyhow!("plan_set доступен только в сессии агента"))?;
+            let sid = session_id
+                .ok_or_else(|| anyhow::anyhow!("plan_set доступен только в сессии агента"))?;
             let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("План");
             let steps: Vec<String> = args
                 .get("steps")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             if steps.is_empty() {
                 return Err(anyhow::anyhow!("steps — непустой список строк"));
@@ -949,14 +1037,23 @@ pub fn exec_tool(name: &str, args: &Value, session_id: Option<&str>) -> anyhow::
             Ok(plan_set(sid, title, &steps)?.to_string())
         }
         "plan_update_step" => {
-            let sid = session_id.ok_or_else(|| anyhow::anyhow!("plan_update_step доступен только в сессии агента"))?;
-            let position = args.get("position").and_then(|v| v.as_i64()).ok_or_else(|| anyhow::anyhow!("нет position"))?;
-            let status = args.get("status").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("нет status"))?;
+            let sid = session_id.ok_or_else(|| {
+                anyhow::anyhow!("plan_update_step доступен только в сессии агента")
+            })?;
+            let position = args
+                .get("position")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| anyhow::anyhow!("нет position"))?;
+            let status = args
+                .get("status")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("нет status"))?;
             let note = args.get("note").and_then(|v| v.as_str());
             Ok(plan_update_step(sid, position, status, note)?.to_string())
         }
         "plan_get" => {
-            let sid = session_id.ok_or_else(|| anyhow::anyhow!("plan_get доступен только в сессии агента"))?;
+            let sid = session_id
+                .ok_or_else(|| anyhow::anyhow!("plan_get доступен только в сессии агента"))?;
             Ok(plan_get(sid)?.to_string())
         }
         _ => Err(anyhow::anyhow!("неизвестный инструмент todo/plan: {name}")),
@@ -975,7 +1072,12 @@ mod tests {
     use std::path::PathBuf;
 
     fn fresh(tag: &str) -> PathBuf {
-        let dir = std::env::current_exe().unwrap().parent().unwrap().join("test-tmp").join(tag);
+        let dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("test-tmp")
+            .join(tag);
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("todo.db");
@@ -987,18 +1089,35 @@ mod tests {
     }
 
     fn unique_title() -> String {
-        format!("t-{}-{}", Utc::now().timestamp_nanos_opt().unwrap_or(0), rand_n())
+        format!(
+            "t-{}-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0),
+            rand_n()
+        )
     }
 
     fn rand_n() -> u32 {
         use std::time::{SystemTime, UNIX_EPOCH};
-        (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_micros() % 1000) as u32
+        (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_micros()
+            % 1000) as u32
     }
 
     #[test]
     fn task_crud() {
         fresh("db_crud");
-        let t = add("Сломан парсер", Some("описание"), Some("почини парсер"), None, Some("Баг"), None, Some("high")).unwrap();
+        let t = add(
+            "Сломан парсер",
+            Some("описание"),
+            Some("почини парсер"),
+            None,
+            Some("Баг"),
+            None,
+            Some("high"),
+        )
+        .unwrap();
         assert_eq!(t.status, "todo");
         assert_eq!(t.task_type_name.as_deref(), Some("Баг"));
         assert_eq!(t.priority.as_deref(), Some("high"));
@@ -1006,7 +1125,15 @@ mod tests {
         let got = get(t.id).unwrap().unwrap();
         assert_eq!(got.title, "Сломан парсер");
 
-        update(t.id, &TaskPatch { title: Some("Новый заголовок".into()), ..Default::default() }).unwrap().unwrap();
+        update(
+            t.id,
+            &TaskPatch {
+                title: Some("Новый заголовок".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(get(t.id).unwrap().unwrap().title, "Новый заголовок");
 
         assert!(delete(t.id).unwrap());
@@ -1032,16 +1159,46 @@ mod tests {
     fn queue_and_plan_flow() {
         fresh("db_flow");
         set_starter(Box::new(|id| Ok(format!("s-{id}"))));
-        let a = add(&unique_title(), None, Some("p"), Some("D:/proj/flow-a"), None, None, None).unwrap();
-        let b = add(&unique_title(), None, Some("p"), Some("D:/proj/flow-b"), None, None, None).unwrap();
-        let c = add(&unique_title(), None, Some("p"), Some("D:/proj/flow-c"), None, None, None).unwrap();
+        let a = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/flow-a"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let b = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/flow-b"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let c = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/flow-c"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         // старт A
         let v = start(a.id).unwrap();
         assert!(v["started"] == true || v["queued"] == true, "start A: {v}");
         let a_now = get(a.id).unwrap().unwrap();
         if a_now.status == "doing" {
-            assert_eq!(a_now.session_id.as_deref(), Some(&format!("s-{}", a.id)[..]));
+            assert_eq!(
+                a_now.session_id.as_deref(),
+                Some(&format!("s-{}", a.id)[..])
+            );
             // слот занят → B и C в очередь
             let vb = start(b.id).unwrap();
             let vc = start(c.id).unwrap();
@@ -1057,7 +1214,10 @@ mod tests {
             let v = complete(a.id).unwrap();
             assert_eq!(v["completed"], true);
             assert_eq!(get(c.id).unwrap().unwrap().status, "doing");
-            assert_eq!(get(c.id).unwrap().unwrap().session_id.as_deref(), Some(&format!("s-{}", c.id)[..]));
+            assert_eq!(
+                get(c.id).unwrap().unwrap().session_id.as_deref(),
+                Some(&format!("s-{}", c.id)[..])
+            );
             assert!(remove_from_queue(b.id).unwrap());
             assert!(!queue_list().unwrap().iter().any(|t| t.id == b.id));
             // stop C: без автозапуска, сессия сброшена
@@ -1071,7 +1231,12 @@ mod tests {
         // план сессии для b (сессия фиктивная, привязка по session_id)
         let sid = format!("s-{}", b.id);
         start(b.id).ok(); // если слот свободен — doing с session_id s-b; иначе просто привяжем план
-        plan_set(&sid, "План задачи", &["Изучить".into(), "Написать".into(), "Тесты".into()]).unwrap();
+        plan_set(
+            &sid,
+            "План задачи",
+            &["Изучить".into(), "Написать".into(), "Тесты".into()],
+        )
+        .unwrap();
         plan_update_step(&sid, 1, "doing", None).unwrap();
         plan_update_step(&sid, 1, "done", None).unwrap();
         plan_update_step(&sid, 2, "doing", Some("пишет фикс".into())).unwrap();
@@ -1083,7 +1248,13 @@ mod tests {
         assert_eq!(steps[2]["status"], "pending");
         // замена плана
         plan_set(&sid, "Новый план", &["один".to_string()]).unwrap();
-        assert_eq!(plan_get(&sid).unwrap()["plan"]["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            plan_get(&sid).unwrap()["plan"]["steps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         // ошибка: шаг вне диапазона
         assert!(plan_update_step(&sid, 9, "doing", None).is_err());
 
@@ -1100,10 +1271,46 @@ mod tests {
     #[test]
     fn pin_and_todo_order() {
         fresh("db_pin");
-        let a = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-a"), None, None, Some("high")).unwrap();
-        let b = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-b"), None, None, Some("low")).unwrap();
-        let c = add(&unique_title(), None, Some("p"), Some("D:/proj/pin-c"), None, None, None).unwrap();
-        let nows = add(&unique_title(), None, Some("p"), None, None, None, Some("high")).unwrap();
+        let a = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/pin-a"),
+            None,
+            None,
+            Some("high"),
+        )
+        .unwrap();
+        let b = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/pin-b"),
+            None,
+            None,
+            Some("low"),
+        )
+        .unwrap();
+        let c = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/pin-c"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let nows = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            None,
+            None,
+            None,
+            Some("high"),
+        )
+        .unwrap();
 
         // по умолчанию первым идёт high (A); задачи без проекта исключены
         assert_eq!(next_todo().unwrap(), Some(a.id));

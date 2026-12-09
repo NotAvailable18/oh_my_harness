@@ -6,9 +6,13 @@ use serde_json::json;
 #[tokio::test]
 async fn exec_runs_powershell_by_default() {
     let root = std::env::current_dir().unwrap();
-    let out = execute(&root, "exec", &json!({ "command": "Write-Output 'moh-ps-ok'", "timeout_s": 60 }))
-        .await
-        .unwrap();
+    let out = execute(
+        &root,
+        "exec",
+        &json!({ "command": "Write-Output 'moh-ps-ok'", "timeout_s": 60 }),
+    )
+    .await
+    .unwrap();
     assert!(out.contains("moh-ps-ok"), "вывод: {out}");
 }
 

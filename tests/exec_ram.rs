@@ -5,7 +5,9 @@
 #[cfg(windows)]
 fn rss_bytes() -> usize {
     unsafe {
-        use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
         use windows::Win32::System::Threading::GetCurrentProcess;
         let mut pmc = PROCESS_MEMORY_COUNTERS::default();
         pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
@@ -32,9 +34,15 @@ async fn exec_hundred_megabytes_keeps_ram_under_10mb() {
     .unwrap();
     let delta = rss_bytes().saturating_sub(before);
     assert!(
-        out.contains(&format!("[output truncated at {} bytes]", harness::tools::MAX_OUTPUT_BYTES)),
+        out.contains(&format!(
+            "[output truncated at {} bytes]",
+            harness::tools::MAX_OUTPUT_BYTES
+        )),
         "маркер обрезки на месте, а получен: {:?}",
         out.chars().take(300).collect::<String>()
     );
-    assert!(delta < 10 * 1024 * 1024, "RSS вырос на {delta} байт (>10 МБ)");
+    assert!(
+        delta < 10 * 1024 * 1024,
+        "RSS вырос на {delta} байт (>10 МБ)"
+    );
 }

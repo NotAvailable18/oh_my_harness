@@ -77,10 +77,15 @@ async fn fake_turn_streams_everything() {
             }
             _ => {}
         };
-        run_turn(&cfg, &mut session, "покажи проект", &[], &mut sink).await.unwrap();
+        run_turn(&cfg, &mut session, "покажи проект", &[], &mut sink)
+            .await
+            .unwrap();
     }
 
-    assert!(reasoning.contains("fake-режиме"), "reasoning streamed: {reasoning}");
+    assert!(
+        reasoning.contains("fake-режиме"),
+        "reasoning streamed: {reasoning}"
+    );
     assert_eq!(tool_names, vec!["read_file".to_string()]);
     assert_eq!(tool_ok, Some(true));
     assert!(answer.contains("Fake-ответ"), "answer streamed: {answer}");

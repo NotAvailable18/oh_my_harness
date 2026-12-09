@@ -80,7 +80,10 @@ async fn transcribe_accepts_files_from_the_temp_folder() {
     .await
     {
         Err(e) => e,
-        Ok(o) => panic!("сервер на 127.0.0.1:1 не должен ответить, получили: {}", o.text),
+        Ok(o) => panic!(
+            "сервер на 127.0.0.1:1 не должен ответить, получили: {}",
+            o.text
+        ),
     };
     assert!(!err.to_string().contains("escapes"), "{err}");
     assert!(err.to_string().contains("POST"), "{err}");

@@ -91,11 +91,17 @@ async fn several_questions_travel_as_one_event() {
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[0].1, vec!["первый".to_string(), "второй".to_string()]);
     assert!(asked[0].2, "первый вопрос с мультивыбором");
-    assert_eq!(asked[1].1, vec!["карточку".to_string(), "сайдбар".to_string()]);
+    assert_eq!(
+        asked[1].1,
+        vec!["карточку".to_string(), "сайдбар".to_string()]
+    );
     assert!(!asked[1].2, "второй — один выбор");
     assert_eq!(
         outputs,
-        vec!["1. Какой вариант?\n   ответ: второй\n2. Что доработать?\n   ответ: карточку".to_string()],
+        vec![
+            "1. Какой вариант?\n   ответ: второй\n2. Что доработать?\n   ответ: карточку"
+                .to_string()
+        ],
         "ответы собраны списком по номерам"
     );
     assert_eq!(ask.open(), 0, "оба вопроса закрыты");
@@ -127,6 +133,10 @@ async fn stop_flag_cancels_a_waiting_question() {
     let got = await_answers(&cfg, &items, &mut rxs).await.unwrap();
     assert_eq!(got[0], "a", "то, что отвечено, не теряется");
     assert_eq!(got[1], "", "второй вопрос остался без ответа");
-    assert_eq!(compose(&items, &got), "1. v\n   ответ: a", "пропущенный ответ не попадает в текст");
+    assert_eq!(
+        compose(&items, &got),
+        "1. v\n   ответ: a",
+        "пропущенный ответ не попадает в текст"
+    );
     assert_eq!(cfg.ask.open(), 1, "второй вопрос всё ещё числится открытым");
 }

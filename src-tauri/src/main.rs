@@ -816,7 +816,8 @@ async fn build_project_docs(
     model_id: Option<String>,
 ) -> Result<(), String> {
     let ws = find_ws(&state, &workspace_id)?;
-    run_text(
+    let harness_path = ws.path.join("harness.md");
+    let res = run_text(
         app,
         state,
         ws,
@@ -829,7 +830,12 @@ async fn build_project_docs(
         None,
         None,
     )
-    .await
+    .await;
+    // карта документов в harness.md — после успешной сборки и не затирая остальной текст
+    if res.is_ok() {
+        let _ = harness::projectinfo::update_harness_docs_map(&harness_path);
+    }
+    res
 }
 
 // ── Задача 41226: глобальный Todo, Заметки, секретарь, TTS ─────────

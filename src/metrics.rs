@@ -106,9 +106,10 @@ impl TurnStats {
         if let Some(p) = r.provider {
             if p.predicted_per_second > 0.0 {
                 let w = r.completion_tokens.max(1) as f64;
-                self.provider_tok_per_sec =
-                    (self.provider_tok_per_sec * (self.completion_tokens as f64 - w) + p.predicted_per_second * w)
-                        / self.completion_tokens.max(1) as f64;
+                self.provider_tok_per_sec = (self.provider_tok_per_sec
+                    * (self.completion_tokens as f64 - w)
+                    + p.predicted_per_second * w)
+                    / self.completion_tokens.max(1) as f64;
             }
             if p.prompt_per_second > self.provider_prompt_tok_per_sec {
                 self.provider_prompt_tok_per_sec = p.prompt_per_second;
@@ -273,7 +274,11 @@ mod tests {
             finish: "stop".to_string(),
             ..Default::default()
         };
-        assert_eq!(s.stop_reason(), "лимит раундов", "лимит важнее finish последнего запроса");
+        assert_eq!(
+            s.stop_reason(),
+            "лимит раундов",
+            "лимит важнее finish последнего запроса"
+        );
         let live = TurnStats {
             turn_id: 3,
             partial: true,

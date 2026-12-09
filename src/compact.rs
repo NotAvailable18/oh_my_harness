@@ -149,7 +149,11 @@ pub async fn maybe_compact(
 }
 
 /// Ручной `/compact`: сжимает независимо от порога (хвост держим короче — 2 группы).
-pub async fn force_compact(cfg: &Config, messages: &[Value], current: Option<&Summary>) -> Option<Summary> {
+pub async fn force_compact(
+    cfg: &Config,
+    messages: &[Value],
+    current: Option<&Summary>,
+) -> Option<Summary> {
     run_compact(cfg, messages, current, 2).await
 }
 
@@ -230,7 +234,11 @@ mod tests {
     fn estimate_counts_system_tools_and_history() {
         let m = msgs(3, 300);
         let only_history = estimate_total("", &json!([]), &m);
-        let with_all = estimate_total("системный промпт на тысячу символов".repeat(3).as_str(), &json!([{"name": "exec"}]), &m);
+        let with_all = estimate_total(
+            "системный промпт на тысячу символов".repeat(3).as_str(),
+            &json!([{"name": "exec"}]),
+            &m,
+        );
         assert!(with_all > only_history);
     }
 }

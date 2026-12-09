@@ -69,9 +69,14 @@ pub fn split_tool(full: &str) -> Option<(String, String)> {
 
 pub fn valid_id(id: &str) -> Result<()> {
     if id.is_empty() || !id.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
-        return Err(anyhow!("id сервера: строчные буквы/цифры/-/_, начинать с буквы"));
+        return Err(anyhow!(
+            "id сервера: строчные буквы/цифры/-/_, начинать с буквы"
+        ));
     }
-    if !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
         return Err(anyhow!("id сервера: только строчные буквы, цифры, - и _"));
     }
     Ok(())
@@ -94,8 +99,8 @@ pub fn load_servers(conf: &Path) -> Result<Vec<McpServer>> {
         return Ok(Vec::new());
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let items: Vec<McpServer> = serde_json::from_str(&raw)
-        .with_context(|| format!("parse {}", path.display()))?;
+    let items: Vec<McpServer> =
+        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
     Ok(items)
 }
 
@@ -199,7 +204,8 @@ pub fn tool_row(server: &str, tool: &Tool) -> McpTool {
         schema: if tool.input_schema.is_empty() {
             json!({"type": "object", "properties": {}})
         } else {
-            serde_json::to_value(tool.input_schema.as_ref()).unwrap_or_else(|_| json!({"type": "object", "properties": {}}))
+            serde_json::to_value(tool.input_schema.as_ref())
+                .unwrap_or_else(|_| json!({"type": "object", "properties": {}}))
         },
     }
 }
@@ -228,7 +234,11 @@ pub fn result_text(response: &Value) -> String {
                 .join("\n")
         })
         .unwrap_or_default();
-    if body.get("isError").and_then(|v| v.as_bool()).unwrap_or(false) {
+    if body
+        .get("isError")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
         return format!("ERROR: {text}");
     }
     if text.is_empty() {
@@ -307,7 +317,10 @@ pub async fn list_tools(server: &McpServer) -> Result<Vec<McpTool>> {
     let rows: Vec<McpTool> = tools.iter().map(|t| tool_row(&server.id, t)).collect();
     client.close().await.ok();
     if rows.is_empty() {
-        return Err(anyhow!("сервер «{}» не вернул ни одного инструмента", server.name));
+        return Err(anyhow!(
+            "сервер «{}» не вернул ни одного инструмента",
+            server.name
+        ));
     }
     Ok(rows)
 }
@@ -324,7 +337,8 @@ pub async fn call_tool(server: &McpServer, tool: &str, args: &Value) -> Result<S
 /// Вызов инструмента по полному имени `mcp__<id>__<tool>`; сервер берётся из
 /// включённых в профиль.
 pub async fn call_by_name(servers: &[McpServer], full: &str, args: &Value) -> Result<String> {
-    let (server_id, tool) = split_tool(full).ok_or_else(|| anyhow!("не имя инструмента MCP: {full}"))?;
+    let (server_id, tool) =
+        split_tool(full).ok_or_else(|| anyhow!("не имя инструмента MCP: {full}"))?;
     let server = find(servers, &server_id).ok_or_else(|| {
         anyhow!("сервер «{server_id}» не включён в профиль — инструмент {full} недоступен")
     })?;
@@ -351,7 +365,10 @@ mod tests {
     fn tool_names_are_prefixed_and_split_back() {
         let full = tool_name("filesystem", "read_file");
         assert_eq!(full, "mcp__filesystem__read_file");
-        assert_eq!(split_tool(&full), Some(("filesystem".to_string(), "read_file".to_string())));
+        assert_eq!(
+            split_tool(&full),
+            Some(("filesystem".to_string(), "read_file".to_string()))
+        );
         assert_eq!(split_tool("read_file"), None);
         assert_eq!(split_tool("mcp__a__"), None);
     }
@@ -382,17 +399,26 @@ mod tests {
             }],
         };
         upsert_server(&root, server).unwrap();
-        upsert_server(&root, McpServer {
-            id: "alpha".into(),
-            name: "Alpha".into(),
-            command: "npx".into(),
-            args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
-            env: Vec::new(),
-            tools: Vec::new(),
-        })
+        upsert_server(
+            &root,
+            McpServer {
+                id: "alpha".into(),
+                name: "Alpha".into(),
+                command: "npx".into(),
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into(),
+                ],
+                env: Vec::new(),
+                tools: Vec::new(),
+            },
+        )
         .unwrap();
         let loaded = load_servers(&root).unwrap();
-        assert_eq!(loaded.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["alpha", "zeta"]);
+        assert_eq!(
+            loaded.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["alpha", "zeta"]
+        );
         assert!(delete_server(&root, "zeta").unwrap());
         assert!(!delete_server(&root, "нет-такого").unwrap());
         assert_eq!(load_servers(&root).unwrap().len(), 1);
@@ -412,7 +438,10 @@ mod tests {
         assert_eq!(row.description, "прочитать");
         assert_eq!(row.schema["required"].as_array().unwrap().len(), 1);
         // без схемы — пустой объект, не null
-        let bare = serde_json::from_value::<Tool>(json!({"name": "ping", "inputSchema": {"type": "object"}})).unwrap();
+        let bare = serde_json::from_value::<Tool>(
+            json!({"name": "ping", "inputSchema": {"type": "object"}}),
+        )
+        .unwrap();
         let bare_row = tool_row("fs", &bare);
         assert_eq!(bare_row.schema["type"].as_str(), Some("object"));
         assert_eq!(bare_row.description, "");
@@ -420,7 +449,13 @@ mod tests {
 
     #[test]
     fn arguments_must_be_an_object() {
-        assert_eq!(to_object(&json!({"path": "a.txt"})).get("path").unwrap().as_str(), Some("a.txt"));
+        assert_eq!(
+            to_object(&json!({"path": "a.txt"}))
+                .get("path")
+                .unwrap()
+                .as_str(),
+            Some("a.txt")
+        );
         // не объект → пустые аргументы, не panic
         assert!(to_object(&json!("строка")).is_empty());
         assert!(to_object(&json!(null)).is_empty());
@@ -474,7 +509,10 @@ mod tests {
         assert_eq!(enabled_servers(&all, &[]).len(), 0);
         let only_fs = enabled_servers(&all, &["fs".to_string()]);
         assert_eq!(only_fs.len(), 1);
-        let joined = merged(&json!([{"type": "function", "function": {"name": "read_file"}}]), &only_fs);
+        let joined = merged(
+            &json!([{"type": "function", "function": {"name": "read_file"}}]),
+            &only_fs,
+        );
         let names = joined
             .as_array()
             .unwrap()
@@ -501,7 +539,10 @@ mod tests {
         };
         let err = list_tools(&server).await.unwrap_err();
         let text = format!("{err:#}");
-        assert!(text.contains("definitely-not-a-command-moh"), "текст: {text}");
+        assert!(
+            text.contains("definitely-not-a-command-moh"),
+            "текст: {text}"
+        );
     }
 
     #[tokio::test]
@@ -520,7 +561,10 @@ mod tests {
                 id: "fs".into(),
                 name: "Файлы".into(),
                 command: "node".into(),
-                args: vec![local.to_string_lossy().to_string(), dir.to_string_lossy().to_string()],
+                args: vec![
+                    local.to_string_lossy().to_string(),
+                    dir.to_string_lossy().to_string(),
+                ],
                 env: Vec::new(),
                 tools: Vec::new(),
             }
@@ -539,7 +583,10 @@ mod tests {
             }
         };
         let tools = list_tools(&server).await.unwrap();
-        assert!(tools.iter().any(|t| t.name == "read_file"), "список: {tools:?}");
+        assert!(
+            tools.iter().any(|t| t.name == "read_file"),
+            "список: {tools:?}"
+        );
         let answer = call_tool(&server, "read_file", &json!({"path": "note.txt"}))
             .await
             .unwrap();

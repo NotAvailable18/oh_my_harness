@@ -234,8 +234,10 @@ pub fn load_settings(conf: &Path) -> GuiSettings {
     }
     match std::fs::read_to_string(&path)
         .with_context(|| format!("read {}", path.display()))
-        .and_then(|raw| serde_json::from_str::<GuiSettings>(&raw).with_context(|| format!("parse {}", path.display())))
-    {
+        .and_then(|raw| {
+            serde_json::from_str::<GuiSettings>(&raw)
+                .with_context(|| format!("parse {}", path.display()))
+        }) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[settings] {e:#}, using defaults");
@@ -256,7 +258,8 @@ pub fn save_settings(conf: &Path, s: &GuiSettings) -> Result<()> {
 /// Списки модальностей: `architecture.input_modalities`, `modalities`, `supported_inputs`.
 fn modality_hit(v: &Value, names: &[&str]) -> Option<bool> {
     let lists: [Option<&Value>; 3] = [
-        v.get("architecture").and_then(|a| a.get("input_modalities")),
+        v.get("architecture")
+            .and_then(|a| a.get("input_modalities")),
         v.get("modalities"),
         v.get("supported_inputs"),
     ];
@@ -275,7 +278,8 @@ fn modality_hit(v: &Value, names: &[&str]) -> Option<bool> {
 /// Прямой bool в `capabilities` (так возвращают некоторые мобильные серверы).
 fn cap_flag(v: &Value, keys: &[&str]) -> Option<bool> {
     let caps = v.get("capabilities")?;
-    keys.iter().find_map(|k| caps.get(k).and_then(Value::as_bool))
+    keys.iter()
+        .find_map(|k| caps.get(k).and_then(Value::as_bool))
 }
 
 /// Vision: модальности со "image"/"vision", иначе `capabilities.image`.
@@ -353,7 +357,9 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
             images: kept.and_then(|k| k.images).or(f.images),
             audio: kept.and_then(|k| k.audio).or(f.audio),
             max_output: kept.and_then(|k| k.max_output).or(f.max_output),
-            reasoning_enabled: kept.map(|k| k.reasoning_enabled).unwrap_or(f.reasoning_enabled),
+            reasoning_enabled: kept
+                .map(|k| k.reasoning_enabled)
+                .unwrap_or(f.reasoning_enabled),
             reasoning_levels: match kept {
                 Some(k) if !k.reasoning_levels.is_empty() => k.reasoning_levels.clone(),
                 _ => f.reasoning_levels,
@@ -377,12 +383,19 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
 /// Берётся из **выбранного уровня самой модели**; `setting` — общая настройка
 /// («on»/«off»/«auto»/пусто) как значение по умолчанию для моделей без выбора.
 /// «auto» ничего не шлёт, «off» шлёт выключатель, имя уровня — свой api_value.
-pub fn reasoning_for(model: Option<&ModelInfo>, setting: Option<&str>) -> (Option<String>, Option<String>) {
+pub fn reasoning_for(
+    model: Option<&ModelInfo>,
+    setting: Option<&str>,
+) -> (Option<String>, Option<String>) {
     let m = match model {
         Some(m) if m.reasoning_enabled => m,
         _ => return (None, None),
     };
-    let sel = m.reasoning_selected.as_deref().or(setting).unwrap_or("auto");
+    let sel = m
+        .reasoning_selected
+        .as_deref()
+        .or(setting)
+        .unwrap_or("auto");
     match sel {
         "auto" => (None, None),
         "off" => (None, Some("off".into())),
@@ -443,7 +456,11 @@ impl GuiSettings {
             .or(p.and_then(|x| x.selected_model.as_deref()))
             .or_else(|| p.and_then(|x| x.models.first()).map(|m| m.id.as_str()))?;
         p.and_then(|pr| pr.models.iter().find(|m| m.id == id))
-            .or_else(|| self.providers.iter().find_map(|pr| pr.models.iter().find(|m| m.id == id)))
+            .or_else(|| {
+                self.providers
+                    .iter()
+                    .find_map(|pr| pr.models.iter().find(|m| m.id == id))
+            })
     }
 
     /// Build the runtime Config for a workspace out of the active provider.
@@ -463,7 +480,9 @@ impl GuiSettings {
         let (effort, wire) = reasoning_for(model, self.reasoning_mode.as_deref());
         Config {
             name: p.map(|x| x.name.clone()).unwrap_or_else(|| "Moh".into()),
-            base_url: p.map(|x| x.base_url.clone()).unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()),
+            base_url: p
+                .map(|x| x.base_url.clone())
+                .unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()),
             model: self
                 .selected_model
                 .clone()
@@ -473,7 +492,10 @@ impl GuiSettings {
             api_key: p.map(|x| x.key()).unwrap_or_else(|| "local".into()),
             workspace: workspace.clone(),
             session_path: session.clone(),
-            media_dir: session.parent().map(Path::to_path_buf).unwrap_or_else(|| workspace.clone()),
+            media_dir: session
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| workspace.clone()),
             temp_dir: workspace.join("shots"),
             // бюджет берётся из окна модели, настройка — только как запасное значение
             context_budget_tokens: context_budget(model, self.context_budget_tokens),
@@ -493,7 +515,9 @@ impl GuiSettings {
             audio: model.and_then(|m| m.audio).unwrap_or(false),
             stt: self.stt.clone(),
             stop: stop,
-            profile_id: profile.map(|x| x.id.clone()).unwrap_or_else(|| self.profile_id.clone()),
+            profile_id: profile
+                .map(|x| x.id.clone())
+                .unwrap_or_else(|| self.profile_id.clone()),
             profile_prompt: profile.and_then(|x| x.prompt.clone()),
             allowed_tools: profile.map(|x| x.tools.clone()).unwrap_or_default(),
             mcp_servers: Vec::new(),
@@ -515,18 +539,33 @@ mod tests {
     fn reasoning_level_is_taken_from_the_model_table() {
         let mut m = ModelInfo::new("m1");
         m.reasoning_levels = vec![
-            ReasoningLevel { level: "low".into(), api_value: "low".into() },
-            ReasoningLevel { level: "high".into(), api_value: "think-hard".into() },
+            ReasoningLevel {
+                level: "low".into(),
+                api_value: "low".into(),
+            },
+            ReasoningLevel {
+                level: "high".into(),
+                api_value: "think-hard".into(),
+            },
         ];
         // выбранный уровень самой модели важнее общей настройки
         m.reasoning_selected = Some("low".into());
-        assert_eq!(reasoning_for(Some(&m), Some("on")), (Some("low".into()), Some("on".into())));
+        assert_eq!(
+            reasoning_for(Some(&m), Some("on")),
+            (Some("low".into()), Some("on".into()))
+        );
         // выключенные раздумья: переключатель off, effort не шлём
         m.reasoning_selected = Some("off".into());
-        assert_eq!(reasoning_for(Some(&m), Some("on")), (None, Some("off".into())));
+        assert_eq!(
+            reasoning_for(Some(&m), Some("on")),
+            (None, Some("off".into()))
+        );
         // без выбора — старая общая настройка; «on» = самый высокий уровень таблицы
         m.reasoning_selected = None;
-        assert_eq!(reasoning_for(Some(&m), Some("on")), (Some("think-hard".into()), Some("on".into())));
+        assert_eq!(
+            reasoning_for(Some(&m), Some("on")),
+            (Some("think-hard".into()), Some("on".into()))
+        );
         assert_eq!(reasoning_for(Some(&m), Some("auto")), (None, None));
         // модель без раздумий — ничего не шлём, даже если уровень выбран
         m.reasoning_enabled = false;
@@ -552,13 +591,21 @@ mod tests {
         assert_eq!(merged.len(), 2, "остановленная модель не удаляется");
         assert_eq!(merged[0].id, "gemma-x");
         assert!(!merged[0].missing);
-        assert_eq!(merged[0].reasoning_selected.as_deref(), Some("low"), "настройки живые");
+        assert_eq!(
+            merged[0].reasoning_selected.as_deref(),
+            Some("low"),
+            "настройки живые"
+        );
         assert_eq!(merged[1].id, "llama-3.3-70b");
-        assert!(merged[1].missing, "её нет в /models — помечаем, а не выбрасываем");
+        assert!(
+            merged[1].missing,
+            "её нет в /models — помечаем, а не выбрасываем"
+        );
     }
 
     #[test]
-    fn parses_openai_and_llama_model_shapes() {        let v = json!({
+    fn parses_openai_and_llama_model_shapes() {
+        let v = json!({
             "object": "list",
             "data": [
                 {"id": "qwen-vl", "context_length": 262144,
@@ -674,7 +721,12 @@ mod tests {
         save_settings(&root, &s).unwrap();
         let loaded = load_settings(&root);
         assert!(loaded.fake);
-        let cfg = loaded.effective_config(root.clone(), root.join("s.jsonl"), &crate::profiles::default_profiles(), crate::cancel::stop_ref());
+        let cfg = loaded.effective_config(
+            root.clone(),
+            root.join("s.jsonl"),
+            &crate::profiles::default_profiles(),
+            crate::cancel::stop_ref(),
+        );
         assert_eq!(cfg.model, "scripted-1");
         assert!(cfg.fake);
         std::fs::remove_dir_all(&root).ok();
@@ -716,7 +768,9 @@ mod tests {
         ];
         s.active_provider = "text".into();
         s.selected_model = Some("vision-x".into());
-        let m = s.active_model().expect("модель находится по всем провадерам");
+        let m = s
+            .active_model()
+            .expect("модель находится по всем провадерам");
         assert_eq!(m.id, "vision-x");
         assert_eq!(m.images, Some(true));
     }

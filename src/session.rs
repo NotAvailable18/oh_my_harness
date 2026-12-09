@@ -102,7 +102,12 @@ pub fn is_service(msg: &Value) -> bool {
 /// Строка meta для записи в начало новой сессии. Профиль обязателен;
 /// `provider`/`model` привязывают модель к этой сессии (иначе — глобально активная),
 /// `title` фиксирует название до первого сообщения.
-pub fn meta_line(profile_id: &str, provider: Option<&str>, model: Option<&str>, title: Option<&str>) -> Value {
+pub fn meta_line(
+    profile_id: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    title: Option<&str>,
+) -> Value {
     let mut m = serde_json::json!({ "type": "meta", "profile": profile_id });
     if let Some(p) = provider {
         m["provider"] = Value::String(p.to_string());
@@ -125,7 +130,9 @@ pub fn patch_meta(
     model: Option<&str>,
     title: Option<&str>,
 ) -> Value {
-    let mut m = existing.cloned().unwrap_or_else(|| json!({ "type": "meta" }));
+    let mut m = existing
+        .cloned()
+        .unwrap_or_else(|| json!({ "type": "meta" }));
     if let Some(p) = profile {
         m["profile"] = Value::String(p.to_string());
     }
@@ -235,8 +242,15 @@ pub fn read_summary(messages: &[Value]) -> Option<Summary> {
         }
         let text = m.get("summary").and_then(Value::as_str)?.to_string();
         let covered = m.get("covered").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let count = m.get("count").and_then(Value::as_u64).unwrap_or(covered as u64) as usize;
-        Some(Summary { text, covered, count })
+        let count = m
+            .get("count")
+            .and_then(Value::as_u64)
+            .unwrap_or(covered as u64) as usize;
+        Some(Summary {
+            text,
+            covered,
+            count,
+        })
     })
 }
 
@@ -256,20 +270,21 @@ pub fn skills_line(loaded: &[String]) -> Value {
 
 /// Загруженные скилы сессии (последняя skills-строка).
 pub fn skills_loaded(messages: &[Value]) -> Vec<String> {
-    messages.iter().rev().find_map(|m| {
-        if m.get("type").and_then(Value::as_str) != Some("skills") {
-            return None;
-        }
-        m.get("loaded")
-            .and_then(Value::as_array)
-            .map(|a| {
+    messages
+        .iter()
+        .rev()
+        .find_map(|m| {
+            if m.get("type").and_then(Value::as_str) != Some("skills") {
+                return None;
+            }
+            m.get("loaded").and_then(Value::as_array).map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
                     .map(String::from)
                     .collect::<Vec<String>>()
             })
-    })
-    .unwrap_or_default()
+        })
+        .unwrap_or_default()
 }
 
 /// Observability: одна JSONL-строка на вызов инструмента. Сервисная (её `type`
@@ -368,7 +383,11 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str, source: &
         .count();
     // в старых сессиях метрик нет: токены оцениваем по тексту сообщений,
     // чтобы панель не показывала нули вместо «токенов за сессию»
-    let est_prompt: usize = messages.iter().filter(|m| !is_service(m)).map(request_cost).sum();
+    let est_prompt: usize = messages
+        .iter()
+        .filter(|m| !is_service(m))
+        .map(request_cost)
+        .sum();
     let est_completion: usize = messages
         .iter()
         .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
@@ -401,7 +420,11 @@ pub fn session_summary(messages: &[Value], budget: usize, model: &str, source: &
 
 /// Окно запроса с учётом конспекта: покрытые им сообщения заменяются одной
 /// служебной репликой, остальные подбираются как обычно.
-pub fn context_messages(messages: &[Value], budget_tokens: usize, summary: Option<&Summary>) -> Vec<Value> {
+pub fn context_messages(
+    messages: &[Value],
+    budget_tokens: usize,
+    summary: Option<&Summary>,
+) -> Vec<Value> {
     let Some(s) = summary else {
         return window_messages(messages, budget_tokens);
     };
@@ -422,8 +445,17 @@ pub fn context_messages(messages: &[Value], budget_tokens: usize, summary: Optio
 
 /// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект).
 /// Оценка our-эvaluator'ом (~3 символа на токен), для панели метрик.
-pub fn breakdown(system: &str, tools: &Value, messages: &[Value], summary: Option<&Summary>) -> Value {
-    let history: usize = messages.iter().filter(|m| !is_service(m)).map(request_cost).sum();
+pub fn breakdown(
+    system: &str,
+    tools: &Value,
+    messages: &[Value],
+    summary: Option<&Summary>,
+) -> Value {
+    let history: usize = messages
+        .iter()
+        .filter(|m| !is_service(m))
+        .map(request_cost)
+        .sum();
     let covered = summary.map(|s| s.covered).unwrap_or(0);
     let tail: usize = messages[covered.min(messages.len())..]
         .iter()
@@ -548,7 +580,11 @@ pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Va
                 if let Some(calls) = m.get("tool_calls").and_then(Value::as_array) {
                     for c in calls {
                         let f = c.get("function");
-                        let id = c.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                        let id = c
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
                         let pos = out.len();
                         out.push(json!({
                             "kind": "tool",
@@ -696,7 +732,11 @@ mod tests {
             json!({"role": "assistant", "content": "старый ответ ".repeat(60)}),
             json!({"role": "user", "content": "новый вопрос"}),
         ];
-        let s = Summary { text: "обсудили X, сделали Y".to_string(), covered: 2, count: 2 };
+        let s = Summary {
+            text: "обсудили X, сделали Y".to_string(),
+            covered: 2,
+            count: 2,
+        };
         let w = context_messages(&msgs, 400, Some(&s));
         assert_eq!(w.len(), 2);
         assert!(w[0]["content"].as_str().unwrap().contains("обсудили X"));
@@ -709,7 +749,12 @@ mod tests {
         assert_eq!(got.text, "второй");
         assert_eq!(got.covered, 2);
         assert_eq!(got.count, 2);
-        let b = breakdown("системный промпт", &json!([{"name": "exec"}]), &msgs, Some(&s));
+        let b = breakdown(
+            "системный промпт",
+            &json!([{"name": "exec"}]),
+            &msgs,
+            Some(&s),
+        );
         assert!(b["system"].as_u64().unwrap() > 0);
         assert!(b["tools"].as_u64().unwrap() > 0);
         assert_eq!(b["covered"], 2);
@@ -752,7 +797,10 @@ mod tests {
         assert_eq!(sum["hasStats"], true);
         assert_eq!(sum["model"], "test-model");
         // старая сессия без метрик: ходы = число вопросов, hasStats = false
-        let legacy = vec![json!({"role": "user", "content": "а"}), json!({"role": "assistant", "content": "б"})];
+        let legacy = vec![
+            json!({"role": "user", "content": "а"}),
+            json!({"role": "assistant", "content": "б"}),
+        ];
         let s2 = session_summary(&legacy, 8000, "m", "settings");
         assert_eq!(s2["turns"], 1);
         assert_eq!(s2["hasStats"], false);
@@ -762,7 +810,10 @@ mod tests {
             "токены вход оцениваются по истории: {:?}",
             s2["promptTokens"]
         );
-        assert!(s2["completionTokens"].as_u64().unwrap_or(0) > 0, "выход оценивается по ответам");
+        assert!(
+            s2["completionTokens"].as_u64().unwrap_or(0) > 0,
+            "выход оценивается по ответам"
+        );
         assert!(
             s2["contextTokens"].as_u64().unwrap_or(0) > 0,
             "без метрик полоса контекста считается по истории: {:?}",
@@ -771,7 +822,10 @@ mod tests {
         // таймлайн показывает и конспект, и строку хода
         let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
         assert!(blocks.iter().any(|b| b["kind"] == "compact"));
-        let turn = blocks.iter().find(|b| b["kind"] == "turn").expect("блок метрик хода");
+        let turn = blocks
+            .iter()
+            .find(|b| b["kind"] == "turn")
+            .expect("блок метрик хода");
         assert_eq!(turn["meta"]["finish"], "stop");
         assert_eq!(turn["meta"]["context_tokens"], 900);
     }
@@ -789,7 +843,10 @@ mod tests {
 
     #[test]
     fn live_round_lines_update_the_same_turn_and_stay_out_of_history() {
-        let mut msgs = vec![meta_line("codex", None, None, None), json!({"role": "user", "content": "вопрос"})];
+        let mut msgs = vec![
+            meta_line("codex", None, None, None),
+            json!({"role": "user", "content": "вопрос"}),
+        ];
         let mut live = crate::metrics::TurnStats::default();
         live.turn_id = 1;
         live.partial = true;
@@ -807,7 +864,10 @@ mod tests {
 
         assert_eq!(completed_turns(&msgs), 1, "следующий ход получит id 2");
         let sum = session_summary(&msgs, 8000, "m", "model");
-        assert_eq!(sum["turns"], 1, "ход считается один раз, несмотря на частичные строки");
+        assert_eq!(
+            sum["turns"], 1,
+            "ход считается один раз, несмотря на частичные строки"
+        );
         assert_eq!(sum["promptTokens"], 1800, "берётся последняя запись хода");
         assert_eq!(sum["budgetSource"], "model");
         let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
@@ -825,7 +885,14 @@ mod tests {
 
     #[test]
     fn tool_call_line_is_one_parseable_service_line() {
-        let line = tool_call_line("exec", json!({"command": "ls\n\"x\""}), true, 123, false, None);
+        let line = tool_call_line(
+            "exec",
+            json!({"command": "ls\n\"x\""}),
+            true,
+            123,
+            false,
+            None,
+        );
         let s = serde_json::to_string(&line).unwrap();
         assert!(!s.contains('\n'), "одна строка JSONL");
         let v: Value = serde_json::from_str(&s).unwrap();
@@ -836,7 +903,14 @@ mod tests {
         assert_eq!(v["truncated"], false);
         assert_eq!(v["args"]["command"], "ls\n\"x\"");
         assert!(v["ts"].as_str().unwrap().contains('T'), "ts в RFC3339");
-        let err = tool_call_line("exec", json!({"command": "x"}), false, 5, false, Some("boom"));
+        let err = tool_call_line(
+            "exec",
+            json!({"command": "x"}),
+            false,
+            5,
+            false,
+            Some("boom"),
+        );
         assert_eq!(err["ok"], false);
         assert_eq!(err["error"], "boom");
 
@@ -850,6 +924,9 @@ mod tests {
         let w = window_messages(&msgs, 10_000);
         assert_eq!(w.len(), 2, "tool_call-строка не уходит модели");
         let blocks = timeline_blocks(&msgs, std::path::Path::new("."));
-        assert!(!blocks.iter().any(|b| b["kind"] == "tool_call"), "GUI-таймлайн игнорирует неизвестный тип");
+        assert!(
+            !blocks.iter().any(|b| b["kind"] == "tool_call"),
+            "GUI-таймлайн игнорирует неизвестный тип"
+        );
     }
 }

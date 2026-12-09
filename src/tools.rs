@@ -26,8 +26,8 @@ pub fn schemas() -> Value {
         {"type": "function", "function": {
             "name": "edit_file",
             "description": "Replace exact old_text with new_text in a file. Strict by design: fails if old_text is absent, \
-and fails when it matches more than once unless replace_all=true — so take the fragment verbatim from read_file \
-(including indentation) and add context to make it unique. The reply names the replaced line range and line counts.",
+    and fails when it matches more than once unless replace_all=true — so take the fragment verbatim from read_file \
+    (including indentation) and add context to make it unique. The reply names the replaced line range and line counts.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"},
                 "old_text": {"type": "string"},
@@ -38,7 +38,7 @@ and fails when it matches more than once unless replace_all=true — so take the
         {"type": "function", "function": {
             "name": "exec",
             "description": "Run a shell command in the workspace root. Returns combined stdout/stderr, truncated at ~20k chars. \
-On Windows the default shell is PowerShell (pwsh when installed); pass shell='cmd' for cmd.exe. timeout_s default 60.",
+    On Windows the default shell is PowerShell (pwsh when installed); pass shell='cmd' for cmd.exe. timeout_s default 60.",
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"},
                 "shell": {"type": "string", "enum": ["powershell", "cmd"]},
@@ -55,11 +55,11 @@ On Windows the default shell is PowerShell (pwsh when installed); pass shell='cm
         {"type": "function", "function": {
             "name": "screenshot",
             "description": "Capture the screen or a window as PNG into the project's temp folder \
-(temp/<file>.png in the reply). \
-target='list' first enumerates capturable windows (pid, title, size) — use it to pick a window. \
-target='window' captures one window by title substring or pid; target='screen' captures a monitor \
-(monitor index, 0 = primary). Call it after changing the GUI to get visual evidence of the result; \
-on vision models the PNG is attached to the next round automatically, otherwise report the path.",
+    (temp/<file>.png in the reply). \
+    target='list' first enumerates capturable windows (pid, title, size) — use it to pick a window. \
+    target='window' captures one window by title substring or pid; target='screen' captures a monitor \
+    (monitor index, 0 = primary). Call it after changing the GUI to get visual evidence of the result; \
+    on vision models the PNG is attached to the next round automatically, otherwise report the path.",
             "parameters": {"type": "object", "properties": {
                 "target": {"type": "string", "enum": ["list", "window", "screen"]},
                 "title": {"type": "string"},
@@ -71,8 +71,8 @@ on vision models the PNG is attached to the next round automatically, otherwise 
         {"type": "function", "function": {
             "name": "transcribe",
             "description": "Распознать WAV-файл через STT-сервер (GigaAM-v4, e2e-головка с пунктуацией и заглавными). \
-Работает, только когда STT включён в настройках. path — wav внутри workspace или в temp. \
-text_mode — e2e (с пунктуацией) или raw (без неё); по умолчанию как в настройках.",
+    Работает, только когда STT включён в настройках. path — wav внутри workspace или в temp. \
+    text_mode — e2e (с пунктуацией) или raw (без неё); по умолчанию как в настройках.",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string"},
                 "text_mode": {"type": "string", "enum": ["e2e", "raw"]}
@@ -81,11 +81,11 @@ text_mode — e2e (с пунктуацией) или raw (без неё); по �
         {"type": "function", "function": {
             "name": "self_test_browser",
             "description": "Изолированный headless Chrome для самопроверки UI: регрессионные тесты, \
-проверка вёрстки и раскладок, скриншоты, сценарии кликов. Браузер пользователя не затрагивается — \
-отдельный процесс, временный профиль, headless-режим. action=open_url (url), click (CSS-селектор), \
-type_text (selector + text), screenshot (path — сохраняется в temp проекта), get_dom (HTML страницы), \
-close (закрыть браузер). Поднимается при первом вызове, живёт между вызовами; закрывается action close \
-или при выходе приложения.",
+    проверка вёрстки и раскладок, скриншоты, сценарии кликов. Браузер пользователя не затрагивается — \
+    отдельный процесс, временный профиль, headless-режим. action=open_url (url), click (CSS-селектор), \
+    type_text (selector + text), screenshot (path — сохраняется в temp проекта), get_dom (HTML страницы), \
+    close (закрыть браузер). Поднимается при первом вызове, живёт между вызовами; закрывается action close \
+    или при выходе приложения.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["open_url", "click", "type_text", "screenshot", "get_dom", "close"]},
                 "url": {"type": "string"},
@@ -97,8 +97,8 @@ close (закрыть браузер). Поднимается при перво�
         {"type": "function", "function": {
             "name": "preview_html",
             "description": "Мгновенно отрендерить HTML/CSS-сниппет в панели «Браузер» главного окна \
-(child webview): передай полный HTML-документ или фрагмент в html — он появится в панели сразу, \
-без сохранения на диск. Для демонстрации вёрстки, схем и стилизованных результатов работы.",
+    (child webview): передай полный HTML-документ или фрагмент в html — он появится в панели сразу, \
+    без сохранения на диск. Для демонстрации вёрстки, схем и стилизованных результатов работы.",
             "parameters": {"type": "object", "properties": {
                 "html": {"type": "string"}
             }, "required": ["html"]}
@@ -106,12 +106,12 @@ close (закрыть браузер). Поднимается при перво�
         {"type": "function", "function": {
             "name": "ask_user",
             "description": "Спросить пользователя и ждать его ответа. Один вопрос: question (+ options, multi). \
-Несколько сразу: questions — массив {question, options, multi}, до 6 штук; так лучше задать 2-3 уточнения \
-одним вызовом, чем цепочку по одному. options — 2-6 коротких варианта; «свой вариант» интерфейс всегда \
-добавляет последним пунктом сам, его в options не пиши. multi=true — можно выбрать несколько, иначе ровно \
-один. Без options — пользователь просто пишет свой текст в поле. Ответ — строка: выбранные варианты через \
-запятую или свой текст; для нескольких вопросов ответы собираются списком по номерам. Спрашивай, когда для \
-решения не хватает данных (уточнение, выбор варианта, согласие), а не для галочки.",
+    Несколько сразу: questions — массив {question, options, multi}, до 6 штук; так лучше задать 2-3 уточнения \
+    одним вызовом, чем цепочку по одному. options — 2-6 коротких варианта; «свой вариант» интерфейс всегда \
+    добавляет последним пунктом сам, его в options не пиши. multi=true — можно выбрать несколько, иначе ровно \
+    один. Без options — пользователь просто пишет свой текст в поле. Ответ — строка: выбранные варианты через \
+    запятую или свой текст; для нескольких вопросов ответы собираются списком по номерам. Спрашивай, когда для \
+    решения не хватает данных (уточнение, выбор варианта, согласие), а не для галочки.",
             "parameters": {"type": "object", "properties": {
                 "question": {"type": "string"},
                 "options": {"type": "array", "items": {"type": "string"}},
@@ -126,14 +126,14 @@ close (закрыть браузер). Поднимается при перво�
         {"type": "function", "function": {
             "name": "project_list",
             "description": "Список всех проектов (воркспейсов) из реестра: JSON-массив [{name, path, id}]. \
-Бери отсюда path как workspace_path при todo_add/todo_update — не выдумывай пути сам; \
-если нужного проекта в списке нет, спроси пользователя.",
+    Бери отсюда path как workspace_path при todo_add/todo_update — не выдумывай пути сам; \
+    если нужного проекта в списке нет, спроси пользователя.",
             "parameters": {"type": "object", "properties": {}}
         }},
         {"type": "function", "function": {
             "name": "todo_list",
             "description": "Глобальный Todo: список задач (не привязан к текущему workspace). \
-Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
+    Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
             "parameters": {"type": "object", "properties": {
                 "status": {"type": "string", "enum": ["todo", "doing", "done"]},
                 "workspace_path": {"type": "string"}
@@ -147,10 +147,10 @@ close (закрыть браузер). Поднимается при перво�
         {"type": "function", "function": {
             "name": "todo_add",
             "description": "Новая задача в глобальный Todo: title обязательно; prompt — «что надо сделать» \
-(уходит агенту при запуске); workspace_path — проект (для запуска обязателен; бери из project_list); \
-task_type — имя типа \
-(Баг/Доработка/… — создаётся, если нет); model_id — модель из настроек (пусто = активная); \
-priority low/normal/high.",
+    (уходит агенту при запуске); workspace_path — проект (для запуска обязателен; бери из project_list); \
+    task_type — имя типа \
+    (Баг/Доработка/… — создаётся, если нет); model_id — модель из настроек (пусто = активная); \
+    priority low/normal/high.",
             "parameters": {"type": "object", "properties": {
                 "title": {"type": "string"},
                 "description": {"type": "string"},
@@ -164,8 +164,8 @@ priority low/normal/high.",
         {"type": "function", "function": {
             "name": "todo_update",
             "description": "Правка задачи: меняются только переданные поля \
-(title/description/prompt/workspace_path/task_type/model_id/priority/status). \
-status=done фиксирует завершение; status=todo снимает сессии/очередь.",
+    (title/description/prompt/workspace_path/task_type/model_id/priority/status). \
+    status=done фиксирует завершение; status=todo снимает сессии/очередь.",
             "parameters": {"type": "object", "properties": {
                 "id": {"type": "integer"},
                 "title": {"type": "string"},
@@ -186,21 +186,21 @@ status=done фиксирует завершение; status=todo снимает 
         {"type": "function", "function": {
             "name": "todo_start",
             "description": "Запустить задачу: если свободен глобальный слот (max_concurrent_tasks) — \
-создаётся новая сессия в workspace проекта и туда уходит prompt задачи; ответ \
-{\"started\":true,\"session_id\":…}. Слотов нет → задача встаёт в глобальную очередь: \
-{\"queued\":true,\"position\":N}. У задачи должен быть workspace_path.",
+    создаётся новая сессия в workspace проекта и туда уходит prompt задачи; ответ \
+    {\"started\":true,\"session_id\":…}. Слотов нет → задача встаёт в глобальную очередь: \
+    {\"queued\":true,\"position\":N}. У задачи должен быть workspace_path.",
             "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
         }},
         {"type": "function", "function": {
             "name": "todo_stop",
             "description": "Остановить активную задачу (→ todo, прогресс сброшен, сессия остаётся). \
-Автозапуск следующей НЕ происходит — очередью управляет пользователь.",
+    Автозапуск следующей НЕ происходит — очередью управляет пользователь.",
             "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
         }},
         {"type": "function", "function": {
             "name": "todo_complete",
             "description": "Завершить задачу (→ done). После завершения автоматически запускается \
-следующая из очереди (минимальная queue_position), если есть слот.",
+    следующая из очереди (минимальная queue_position), если есть слот.",
             "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
         }},
         {"type": "function", "function": {
@@ -216,7 +216,7 @@ status=done фиксирует завершение; status=todo снимает 
         {"type": "function", "function": {
             "name": "note_list",
             "description": "Глобальные Заметки (личные, вне проектов): список + подстрочный поиск \
-по title/content/tags (query). Ответ — JSON-массив.",
+    по title/content/tags (query). Ответ — JSON-массив.",
             "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}
         }},
         {"type": "function", "function": {
@@ -251,7 +251,7 @@ status=done фиксирует завершение; status=todo снимает 
         {"type": "function", "function": {
             "name": "plan_set",
             "description": "План СЕССИИ (внутренний todo одной задачи): создать/заменить план из \
-N шагов (все pending). Вызывай в начале сложной работы, чтобы пользователь видел прогресс.",
+    N шагов (все pending). Вызывай в начале сложной работы, чтобы пользователь видел прогресс.",
             "parameters": {"type": "object", "properties": {
                 "title": {"type": "string"},
                 "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1}
@@ -260,7 +260,7 @@ N шагов (все pending). Вызывай в начале сложной р�
         {"type": "function", "function": {
             "name": "plan_update_step",
             "description": "Отметить шаг плана: position (1..N), status pending/doing/done/skipped, \
-note — краткий статус («изучает код»). При doing обновляется current_stage и прогресс задачи.",
+    note — краткий статус («изучает код»). При doing обновляется current_stage и прогресс задачи.",
             "parameters": {"type": "object", "properties": {
                 "position": {"type": "integer"},
                 "status": {"type": "string", "enum": ["pending", "doing", "done", "skipped"]},
@@ -292,7 +292,10 @@ pub fn allowed_names(allowed: &[String]) -> Vec<String> {
     if allowed.is_empty() {
         return all_names();
     }
-    all_names().into_iter().filter(|n| allowed.contains(n)).collect()
+    all_names()
+        .into_iter()
+        .filter(|n| allowed.contains(n))
+        .collect()
 }
 
 pub fn is_allowed(allowed: &[String], name: &str) -> bool {
@@ -310,7 +313,11 @@ pub fn schemas_for(allowed: &[String]) -> Value {
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter(|s| s["function"]["name"].as_str().is_some_and(|n| allowed.iter().any(|a| a == n)))
+            .filter(|s| {
+                s["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| allowed.iter().any(|a| a == n))
+            })
             .collect(),
     )
 }
@@ -324,13 +331,13 @@ pub fn skill_schemas() -> Value {
         {"type": "function", "function": {
             "name": "list_skills",
             "description": "Список доступных скилов — пакетов знаний: имя — описание [область · trusted/untrusted]. \
-Полное тело скила загружается инструментом load_skill.",
+    Полное тело скила загружается инструментом load_skill.",
             "parameters": {"type": "object", "properties": {}}
         }},
         {"type": "function", "function": {
             "name": "load_skill",
             "description": "Загрузить тело скила по имени (SKILL.md). Скил остаётся в контексте сессии и перечисляется \
-в конспекте после сжатия. Если скил требует инструментов, недоступных текущему профилю — вернётся ошибка с их именами.",
+    в конспекте после сжатия. Если скил требует инструментов, недоступных текущему профилю — вернётся ошибка с их именами.",
             "parameters": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "Имя скила (из list_skills)"}
             }, "required": ["name"]}
@@ -410,7 +417,10 @@ fn resolve_allowed(root: &Path, out_dir: &Path, media_dir: &Path, rel: &str) -> 
     let out_canon = std::fs::canonicalize(out_dir).unwrap_or_else(|_| normalize(out_dir));
     let media_canon = std::fs::canonicalize(media_dir).unwrap_or_else(|_| normalize(media_dir));
     let target = canonical_or_nearest(&lex);
-    if target.starts_with(&root_canon) || target.starts_with(&out_canon) || target.starts_with(&media_canon) {
+    if target.starts_with(&root_canon)
+        || target.starts_with(&out_canon)
+        || target.starts_with(&media_canon)
+    {
         return Ok(lex);
     }
     Err(anyhow!("path escapes the workspace: {}", rel))
@@ -430,7 +440,10 @@ pub struct ToolOutcome {
 }
 
 fn ok_out(text: String) -> ToolOutcome {
-    ToolOutcome { text, truncated: false }
+    ToolOutcome {
+        text,
+        truncated: false,
+    }
 }
 
 /// Выполнить инструмент с флагом обрезки. `out_dir`/`out_prefix` — куда писать файлы
@@ -498,7 +511,8 @@ pub async fn execute_in_out_session(
                 )));
             }
             // потоково: не держим весь файл и не отдаём больше limit строк за раз
-            let file = std::fs::File::open(&path).with_context(|| format!("read {}", path.display()))?;
+            let file =
+                std::fs::File::open(&path).with_context(|| format!("read {}", path.display()))?;
             let mut reader = std::io::BufReader::new(file);
             let mut out = String::new();
             let mut total = 0usize;
@@ -519,7 +533,10 @@ pub async fn execute_in_out_session(
                 // нумерация по фактической длине файла: «22| …» вместо «   22| …» —
                 // широкий gutter съедал место в карточке инструмента
                 let width = total.to_string().len().max(2);
-                let row = format!("{total:>width$}| {}\n", String::from_utf8_lossy(&raw).trim_end());
+                let row = format!(
+                    "{total:>width$}| {}\n",
+                    String::from_utf8_lossy(&raw).trim_end()
+                );
                 chars += row.chars().count();
                 if chars > 16_000 {
                     out.push_str("…[ответ обрезан по размеру, продолжи с следующей строки]\n");
@@ -552,18 +569,27 @@ pub async fn execute_in_out_session(
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&path, content.as_bytes())?;
-            Ok(ok_out(format!("wrote {} ({} bytes)", path.display(), content.len())))
+            Ok(ok_out(format!(
+                "wrote {} ({} bytes)",
+                path.display(),
+                content.len()
+            )))
         }
         "edit_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;
             let old = arg_str(args, "old_text")?;
             let new = arg_str(args, "new_text")?;
-            let all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+            let all = args
+                .get("replace_all")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if old == new {
                 return Err(anyhow!("old_text и new_text одинаковы — правки нет"));
             }
             if old.is_empty() {
-                return Err(anyhow!("old_text пуст — правка «в никуда» заменила бы весь файл"));
+                return Err(anyhow!(
+                    "old_text пуст — правка «в никуда» заменила бы весь файл"
+                ));
             }
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("read {}", path.display()))?;
@@ -572,7 +598,11 @@ pub async fn execute_in_out_session(
             let (hay, needle, normalized) = if count > 0 {
                 (content.clone(), old.to_string(), false)
             } else {
-                (content.replace("\r\n", "\n"), old.replace("\r\n", "\n"), true)
+                (
+                    content.replace("\r\n", "\n"),
+                    old.replace("\r\n", "\n"),
+                    true,
+                )
             };
             let hits = hay.matches(&needle).count();
             if hits == 0 {
@@ -595,7 +625,11 @@ pub async fn execute_in_out_session(
             };
             let from = hay[..hay.find(&needle).unwrap()].lines().count() + 1;
             let to = from + needle.lines().count().max(1) - 1;
-            let write_back = if normalized { updated.replace("\n", "\r\n") } else { updated.clone() };
+            let write_back = if normalized {
+                updated.replace("\n", "\r\n")
+            } else {
+                updated.clone()
+            };
             std::fs::write(&path, write_back)?;
             Ok(ok_out(format!(
                 "правка {}: заменено {} (строки {}–{}), было {} строк → стало {}",
@@ -642,20 +676,29 @@ pub async fn execute_in_out_session(
             // Потоковый читатель: храним максимум MAX_OUTPUT_BYTES на поток, остальное
             // дренируем и выбрасываем — дочерний процесс не блокируется на переполненном
             // пайпе и завершается штатно (таймаут — как раньше, через kill_on_drop).
-            let mut child = cmd.spawn().with_context(|| format!("spawn failed: {} ({})", command, prog))?;
-            let out_pipe = child.stdout.take().ok_or_else(|| anyhow!("no stdout pipe"))?;
-            let err_pipe = child.stderr.take().ok_or_else(|| anyhow!("no stderr pipe"))?;
-            let (out_b, err_b, status) = tokio::time::timeout(Duration::from_secs(timeout as u64), async move {
-                let mut child = child;
-                let (a, b) = tokio::join!(
-                    read_capped(out_pipe, MAX_OUTPUT_BYTES),
-                    read_capped(err_pipe, MAX_OUTPUT_BYTES)
-                );
-                let st = child.wait().await.context("wait for child process")?;
-                anyhow::Ok((a, b, st))
-            })
-            .await
-            .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))??;
+            let mut child = cmd
+                .spawn()
+                .with_context(|| format!("spawn failed: {} ({})", command, prog))?;
+            let out_pipe = child
+                .stdout
+                .take()
+                .ok_or_else(|| anyhow!("no stdout pipe"))?;
+            let err_pipe = child
+                .stderr
+                .take()
+                .ok_or_else(|| anyhow!("no stderr pipe"))?;
+            let (out_b, err_b, status) =
+                tokio::time::timeout(Duration::from_secs(timeout as u64), async move {
+                    let mut child = child;
+                    let (a, b) = tokio::join!(
+                        read_capped(out_pipe, MAX_OUTPUT_BYTES),
+                        read_capped(err_pipe, MAX_OUTPUT_BYTES)
+                    );
+                    let st = child.wait().await.context("wait for child process")?;
+                    anyhow::Ok((a, b, st))
+                })
+                .await
+                .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))??;
             let byte_truncated = out_b.1 || err_b.1;
             let mut text = decode_console(&trim_partial_utf8(out_b.0, out_b.1));
             let err = decode_console(&trim_partial_utf8(err_b.0, err_b.1));
@@ -672,9 +715,15 @@ pub async fn execute_in_out_session(
             }
             let (mut text, char_truncated) = trunc_out_flagged(text, 20_000);
             if byte_truncated {
-                text.push_str(&format!("\n[output truncated at {} bytes]", MAX_OUTPUT_BYTES));
+                text.push_str(&format!(
+                    "\n[output truncated at {} bytes]",
+                    MAX_OUTPUT_BYTES
+                ));
             }
-            Ok(ToolOutcome { text, truncated: byte_truncated || char_truncated })
+            Ok(ToolOutcome {
+                text,
+                truncated: byte_truncated || char_truncated,
+            })
         }
         "list_dir" => {
             let path = match args.get("path").and_then(Value::as_str) {
@@ -694,18 +743,39 @@ pub async fn execute_in_out_session(
                     "{}{} ({})\n",
                     if is_dir { "d " } else { "  " },
                     e.file_name().to_string_lossy(),
-                    if is_dir { "dir".into() } else { format!("{} B", size) }
+                    if is_dir {
+                        "dir".into()
+                    } else {
+                        format!("{} B", size)
+                    }
                 ));
             }
-            Ok(ok_out(if out.is_empty() { "(empty)".into() } else { out }))
+            Ok(ok_out(if out.is_empty() {
+                "(empty)".into()
+            } else {
+                out
+            }))
         }
         "screenshot" => {
             let req = crate::screenshots::ShotRequest {
-                target: args.get("target").and_then(Value::as_str).unwrap_or("screen").to_string(),
-                title: args.get("title").and_then(Value::as_str).map(str::to_string),
+                target: args
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("screen")
+                    .to_string(),
+                title: args
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 pid: args.get("pid").and_then(Value::as_i64),
-                monitor: args.get("monitor").and_then(Value::as_u64).map(|v| v as usize),
-                label: args.get("label").and_then(Value::as_str).map(str::to_string),
+                monitor: args
+                    .get("monitor")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize),
+                label: args
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             };
             // xcap блокирующий: захват и перечисление окон уводим в отдельный поток.
             if req.target == "list" {
@@ -717,9 +787,11 @@ pub async fn execute_in_out_session(
             }
             let dir = out_dir.to_path_buf();
             let prefix = out_prefix.to_string();
-            let shot = tokio::task::spawn_blocking(move || crate::screenshots::capture(&dir, &prefix, &req))
-                .await
-                .context("spawn screenshot")??;
+            let shot = tokio::task::spawn_blocking(move || {
+                crate::screenshots::capture(&dir, &prefix, &req)
+            })
+            .await
+            .context("spawn screenshot")??;
             Ok(ok_out(format!(
                 "saved {} ({}x{}, {} КБ) — {}",
                 shot.rel,
@@ -747,7 +819,11 @@ pub async fn execute_in_out_session(
             };
             let t = crate::stt::transcribe_bytes(&s, &bytes, "audio.wav").await?;
             let audio_ms = crate::stt::wav_duration_ms(&bytes).unwrap_or(0);
-            let mode = if t.mode.is_empty() { s.text_mode.as_str() } else { t.mode.as_str() };
+            let mode = if t.mode.is_empty() {
+                s.text_mode.as_str()
+            } else {
+                t.mode.as_str()
+            };
             Ok(ok_out(format!(
                 "Транскрипт {}:\n{}\n(аудио {} мс, запрос {} мс, режим {}, сервер {})",
                 path.display(),
@@ -768,7 +844,9 @@ pub async fn execute_in_out_session(
         "preview_html" => {
             let html = arg_str(args, "html")?.to_string();
             crate::shell_bridge::preview_html(html).map_err(anyhow::Error::msg)?;
-            Ok(ok_out("HTML отрендерен в панели «Браузер» главного окна".to_string()))
+            Ok(ok_out(
+                "HTML отрендерен в панели «Браузер» главного окна".to_string(),
+            ))
         }
         other => Err(anyhow!("unknown tool: {}", other)),
     }
@@ -776,9 +854,17 @@ pub async fn execute_in_out_session(
 
 /// Старая сигнатура сохранена: тесты и src-tauri зовут именно её.
 /// Флаг обрезки — в `execute_in_out`. STT-настройки по умолчанию (выключены).
-pub async fn execute_in(root: &Path, out_dir: &Path, out_prefix: &str, name: &str, args: &Value) -> Result<String> {
+pub async fn execute_in(
+    root: &Path,
+    out_dir: &Path,
+    out_prefix: &str,
+    name: &str,
+    args: &Value,
+) -> Result<String> {
     let stt = crate::stt::SttSettings::default();
-    Ok(execute_in_out(root, out_dir, out_prefix, name, args, &stt).await?.text)
+    Ok(execute_in_out(root, out_dir, out_prefix, name, args, &stt)
+        .await?
+        .text)
 }
 
 /// REPL/тесты: файлы пишутся в `<воркспейс>/shots` (исторически).
@@ -837,14 +923,13 @@ fn decode_console(bytes: &[u8]) -> String {
 
 /// таблица cp866 для байт 0x80–0xFF
 const CP866: [char; 128] = [
-    'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П',
-    'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я',
-    'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
-    '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
-    '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
-    '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
-    'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
-    'Ё', 'ё', 'Є', 'є', 'Ї', 'ї', 'Ў', 'ў', '°', '∙', '·', '√', '№', '¤', '■', ' ',
+    'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П', 'Р', 'С', 'Т',
+    'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я', 'а', 'б', 'в', 'г', 'д', 'е',
+    'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п', '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕',
+    '╣', '║', '╗', '╝', '╜', '╛', '┐', '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦',
+    '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐',
+    '▀', 'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я', 'Ё', 'ё',
+    'Є', 'є', 'Ї', 'ї', 'Ў', 'ў', '°', '∙', '·', '√', '№', '¤', '■', ' ',
 ];
 
 /// exec: не больше N байт на поток в ответ модели. Байты, а не символы: обрезка
@@ -919,12 +1004,21 @@ pub fn check_exec_safety(cmd: &str) -> Result<(), String> {
         }
     }
     if lower.contains("format ") || lower.contains("format-volume") {
-        return Err("blocked by exec policy: formatting a disk (`format …` / `Format-Volume`)".into());
+        return Err(
+            "blocked by exec policy: formatting a disk (`format …` / `Format-Volume`)".into(),
+        );
     }
     if (compact.contains("|iex") || compact.contains("|invoke-expression"))
-        && ["invoke-webrequest", "invoke-restmethod", "iwr ", "irm ", "curl ", "wget "]
-            .iter()
-            .any(|f| lower.contains(f))
+        && [
+            "invoke-webrequest",
+            "invoke-restmethod",
+            "iwr ",
+            "irm ",
+            "curl ",
+            "wget ",
+        ]
+        .iter()
+        .any(|f| lower.contains(f))
     {
         return Err(
             "blocked by exec policy: download-and-execute (`… | iex` / `| Invoke-Expression`)"
@@ -944,9 +1038,12 @@ pub fn check_exec_safety(cmd: &str) -> Result<(), String> {
         .split_whitespace()
         .map(|t| t.trim_matches('"').trim_matches('\''))
         .collect();
-    let rm = toks
-        .iter()
-        .any(|t| matches!(*t, "remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir"));
+    let rm = toks.iter().any(|t| {
+        matches!(
+            *t,
+            "remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir"
+        )
+    });
     let recurse = toks.iter().any(|t| {
         matches!(*t, "-recurse" | "-r" | "/s" | "-rf" | "-fr") || t.starts_with("-recurse:")
     });
@@ -989,7 +1086,10 @@ mod tests {
         let all = all_names();
         assert!(all.contains(&"screenshot".to_string()));
         assert!(all.contains(&"exec".to_string()));
-        assert!(all.contains(&"ask_user".to_string()), "спросить пользователя — инструмент ядра");
+        assert!(
+            all.contains(&"ask_user".to_string()),
+            "спросить пользователя — инструмент ядра"
+        );
         assert!(is_allowed(&[], "write_file"));
         assert!(!is_allowed(&["read_file".to_string()], "write_file"));
         let filtered = schemas_for(&["read_file".to_string(), "exec".to_string()]);
@@ -1008,7 +1108,14 @@ mod tests {
     fn windows_default_shell_is_powershell() {
         assert_eq!(pick_shell_windows(Some("cmd")).0, "cmd.exe");
         let (prog, flags) = pick_shell_windows(None);
-        assert_eq!(prog, if have_exe("pwsh") { "pwsh" } else { "powershell" });
+        assert_eq!(
+            prog,
+            if have_exe("pwsh") {
+                "pwsh"
+            } else {
+                "powershell"
+            }
+        );
         assert_eq!(flags, vec!["-NoProfile", "-Command"]);
     }
 
@@ -1025,7 +1132,13 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/readfile");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("big.txt");
-        std::fs::write(&file, (1..=900).map(|i| format!("строка {i}\n")).collect::<String>()).unwrap();
+        std::fs::write(
+            &file,
+            (1..=900)
+                .map(|i| format!("строка {i}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
         let first = execute(&dir, "read_file", &json!({"path": "big.txt", "limit": 10}))
             .await
             .unwrap();
@@ -1034,10 +1147,16 @@ mod tests {
         assert!(!first.contains("строка 11"), "дальше лимита не отдаёт");
         assert!(first.contains("900"), "известно общее число строк");
         assert!(first.contains("offset=11"), "сказан следующий offset");
-        let next = execute(&dir, "read_file", &json!({"path": "big.txt", "offset": 11, "limit": 5}))
-            .await
-            .unwrap();
-        assert!(next.contains("строка 11") && next.contains("строка 15") && !next.contains("строка 16"));
+        let next = execute(
+            &dir,
+            "read_file",
+            &json!({"path": "big.txt", "offset": 11, "limit": 5}),
+        )
+        .await
+        .unwrap();
+        assert!(
+            next.contains("строка 11") && next.contains("строка 15") && !next.contains("строка 16")
+        );
     }
 
     #[tokio::test]
@@ -1048,20 +1167,31 @@ mod tests {
         std::fs::write(&file, "fn a() {\n    x\n}\nfn b() {\n    x\n}\n").unwrap();
 
         // нет совпадения — ошибка, файл не тронут
-        let miss = execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "nope", "new_text": "y"}))
-            .await
-            .err()
-            .unwrap()
-            .to_string();
+        let miss = execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "nope", "new_text": "y"}),
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string();
         assert!(miss.contains("не найден"), "{miss}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fn a() {\n    x\n}\nfn b() {\n    x\n}\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "fn a() {\n    x\n}\nfn b() {\n    x\n}\n"
+        );
 
         // дважды — правка неоднозначна
-        let dup = execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "    x", "new_text": "    y"}))
-            .await
-            .err()
-            .unwrap()
-            .to_string();
+        let dup = execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "    x", "new_text": "    y"}),
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string();
         assert!(dup.contains("встречается 2 раз"), "{dup}");
 
         // с контекстом — одна замена и отчёт по строкам
@@ -1091,14 +1221,22 @@ mod tests {
         assert!(std::fs::read_to_string(&file).unwrap().contains("    q"));
 
         // identical / empty guardrails
-        assert!(execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "    q", "new_text": "    q"}))
-            .await
-            .err()
-            .is_some());
-        assert!(execute(&dir, "edit_file", &json!({"path": "a.rs", "old_text": "", "new_text": "q"}))
-            .await
-            .err()
-            .is_some());
+        assert!(execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "    q", "new_text": "    q"})
+        )
+        .await
+        .err()
+        .is_some());
+        assert!(execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.rs", "old_text": "", "new_text": "q"})
+        )
+        .await
+        .err()
+        .is_some());
     }
 
     #[tokio::test]
@@ -1107,9 +1245,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("crlf.txt");
         std::fs::write(&file, "одна\nдве\nтри\r\n").unwrap();
-        let ok = execute(&dir, "edit_file", &json!({"path": "crlf.txt", "old_text": "две\nтри", "new_text": "две\nТРИ"}))
-            .await
-            .unwrap();
+        let ok = execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "crlf.txt", "old_text": "две\nтри", "new_text": "две\nТРИ"}),
+        )
+        .await
+        .unwrap();
         assert!(ok.contains("правка"), "{ok}");
         let after = std::fs::read_to_string(&file).unwrap();
         assert!(after.contains("ТРИ"), "{after}");
@@ -1158,12 +1300,20 @@ mod tests {
 
     #[tokio::test]
     async fn exec_reports_byte_truncation() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/exec-trunc");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/exec-trunc");
         std::fs::create_dir_all(&dir).unwrap();
-        let out = execute(&dir, "exec", &json!({"command": "Write-Output ('x' * 200000)"}))
-            .await
-            .unwrap();
-        assert!(out.contains(&format!("[output truncated at {} bytes]", MAX_OUTPUT_BYTES)), "{out}");
+        let out = execute(
+            &dir,
+            "exec",
+            &json!({"command": "Write-Output ('x' * 200000)"}),
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.contains(&format!("[output truncated at {} bytes]", MAX_OUTPUT_BYTES)),
+            "{out}"
+        );
         assert!(out.chars().count() < 100_000, "ответ модели не раздувается");
     }
 
@@ -1173,7 +1323,8 @@ mod tests {
         let (got, trunc) = read_capped(std::io::Cursor::new(data), MAX_OUTPUT_BYTES).await;
         assert_eq!(got.len(), MAX_OUTPUT_BYTES);
         assert!(trunc);
-        let (small, trunc2) = read_capped(std::io::Cursor::new(vec![b'k'; 10]), MAX_OUTPUT_BYTES).await;
+        let (small, trunc2) =
+            read_capped(std::io::Cursor::new(vec![b'k'; 10]), MAX_OUTPUT_BYTES).await;
         assert_eq!(small.len(), 10);
         assert!(!trunc2);
     }
@@ -1190,21 +1341,33 @@ mod tests {
 
     #[tokio::test]
     async fn write_file_rejects_oversized_content() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/write-limit");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/write-limit");
         std::fs::create_dir_all(&dir).unwrap();
         let big = "x".repeat(MAX_WRITE_BYTES + 1);
-        let err = execute(&dir, "write_file", &json!({"path": "big.bin", "content": big}))
-            .await
-            .err()
-            .unwrap()
-            .to_string();
+        let err = execute(
+            &dir,
+            "write_file",
+            &json!({"path": "big.bin", "content": big}),
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string();
         assert!(err.contains("file too large"), "{err}");
         assert!(!dir.join("big.bin").exists(), "файл не создан");
-        let ok = execute(&dir, "write_file", &json!({"path": "sub/dir/new.txt", "content": "привет"}))
-            .await
-            .unwrap();
+        let ok = execute(
+            &dir,
+            "write_file",
+            &json!({"path": "sub/dir/new.txt", "content": "привет"}),
+        )
+        .await
+        .unwrap();
         assert!(ok.contains("wrote"), "{ok}");
-        assert_eq!(std::fs::read_to_string(dir.join("sub/dir/new.txt")).unwrap(), "привет");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sub/dir/new.txt")).unwrap(),
+            "привет"
+        );
     }
 
     #[tokio::test]
@@ -1212,10 +1375,8 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/symroot");
         std::fs::create_dir_all(&dir).unwrap();
         // системный temp sandbox может быть недоступен — беру соседний с dir каталог
-        let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "target/test-tmp/symout-{}",
-            std::process::id()
-        ));
+        let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-tmp/symout-{}", std::process::id()));
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("secret.txt"), "outside").unwrap();
         let link = dir.join("link");
@@ -1234,6 +1395,9 @@ mod tests {
             .err()
             .unwrap()
             .to_string();
-        assert!(err.contains("escapes"), "симлинк наружу должен блокироваться: {err}");
+        assert!(
+            err.contains("escapes"),
+            "симлинк наружу должен блокироваться: {err}"
+        );
     }
 }

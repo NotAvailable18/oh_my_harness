@@ -30,9 +30,8 @@ pub const IGNORE_REL_PREFIXES: &[&str] = &[".moh/gui", ".moh/archive"];
 /// Расширения файлов, которые не индексируются (бинарники и архивы).
 /// `*.lock` покрывается расширением `lock`; `pnpm-lock.yaml` — отдельной строкой.
 pub const IGNORE_EXTS: &[&str] = &[
-    "exe", "dll", "pdb", "o", "obj", "wasm", "zip", "7z", "rar", "gz", "tar",
-    "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "pdf", "mp4", "mov",
-    "mp3", "wav", "woff", "woff2", "ttf", "lock",
+    "exe", "dll", "pdb", "o", "obj", "wasm", "zip", "7z", "rar", "gz", "tar", "png", "jpg", "jpeg",
+    "gif", "bmp", "ico", "webp", "pdf", "mp4", "mov", "mp3", "wav", "woff", "woff2", "ttf", "lock",
 ];
 
 /// Имена файлов-локеров без расширения (например `pnpm-lock.yaml` отсечён ниже).
@@ -74,7 +73,10 @@ impl FileIndex {
             return Err(format!("корень workspace не найден: {}", root.display()));
         }
         let entries = build_entries(root, MAX_DEPTH, MAX_FILES);
-        Ok(Self { root: root.to_path_buf(), entries: std::sync::RwLock::new(entries) })
+        Ok(Self {
+            root: root.to_path_buf(),
+            entries: std::sync::RwLock::new(entries),
+        })
     }
 
     /// Корень индекса (для отладки/тестов).
@@ -113,7 +115,11 @@ impl FileIndex {
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         hits.truncate(limit);
         hits.into_iter()
-            .map(|(score, path, is_dir)| FileHit { path, score, is_dir })
+            .map(|(score, path, is_dir)| FileHit {
+                path,
+                score,
+                is_dir,
+            })
             .collect()
     }
 }
@@ -172,7 +178,9 @@ fn build_entries(root: &Path, max_depth: usize, max_files: usize) -> Vec<(PathBu
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             // ссылки пропускаем: во избежание циклов и висящих сетевых путей
-            let Ok(file_type) = entry.file_type() else { continue };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
             if file_type.is_symlink() {
                 continue;
             }
@@ -190,7 +198,16 @@ fn build_entries(root: &Path, max_depth: usize, max_files: usize) -> Vec<(PathBu
                 }
                 out.push((rel_child.clone(), true));
                 let abs = root.join(&rel_child);
-                walk(&abs, &rel_child, depth + 1, root, max_depth, max_files, out, truncated);
+                walk(
+                    &abs,
+                    &rel_child,
+                    depth + 1,
+                    root,
+                    max_depth,
+                    max_files,
+                    out,
+                    truncated,
+                );
             } else if file_type.is_file() {
                 if is_ignored_file(&rel_child, &name) {
                     continue;
@@ -217,8 +234,7 @@ fn build_entries(root: &Path, max_depth: usize, max_files: usize) -> Vec<(PathBu
     if truncated {
         eprintln!(
             "[fileindex] индекс обрезан на {} файлах (лимит {}) — результат неполный",
-            MAX_FILES,
-            max_files
+            MAX_FILES, max_files
         );
     }
     out.sort();
@@ -316,15 +332,36 @@ mod tests {
         let idx = FileIndex::rebuild(&r).unwrap();
         let hits = idx.search("", 100);
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
-        assert!(paths.contains(&"src/session.rs"), "исходники индексируются: {paths:?}");
+        assert!(
+            paths.contains(&"src/session.rs"),
+            "исходники индексируются: {paths:?}"
+        );
         assert!(paths.contains(&"src/main.py"));
-        assert!(!paths.iter().any(|p| p.starts_with("target/")), "target исключён");
-        assert!(!paths.iter().any(|p| p.starts_with("node_modules/")), "node_modules исключён");
-        assert!(!paths.iter().any(|p| p.starts_with(".git/")), ".git исключён");
-        assert!(!paths.iter().any(|p| p.starts_with("dist/")), "dist исключён");
+        assert!(
+            !paths.iter().any(|p| p.starts_with("target/")),
+            "target исключён"
+        );
+        assert!(
+            !paths.iter().any(|p| p.starts_with("node_modules/")),
+            "node_modules исключён"
+        );
+        assert!(
+            !paths.iter().any(|p| p.starts_with(".git/")),
+            ".git исключён"
+        );
+        assert!(
+            !paths.iter().any(|p| p.starts_with("dist/")),
+            "dist исключён"
+        );
         assert!(!paths.contains(&"Cargo.lock"), "*.lock исключён");
-        assert!(!paths.iter().any(|p| p.ends_with(".png")), "бинарники исключены");
-        assert!(!paths.iter().any(|p| p.starts_with(".moh/")), ".moh не индексируется");
+        assert!(
+            !paths.iter().any(|p| p.ends_with(".png")),
+            "бинарники исключены"
+        );
+        assert!(
+            !paths.iter().any(|p| p.starts_with(".moh/")),
+            ".moh не индексируется"
+        );
     }
 
     #[test]
@@ -352,7 +389,10 @@ mod tests {
         let good = fuzzy_score("src/session.rs", "sess");
         let bad = fuzzy_score("services/specialized_session_handler.py", "sess");
         assert!(good.is_some() && bad.is_some());
-        assert!(good.unwrap() > bad.unwrap(), "короткий путь с границей выше");
+        assert!(
+            good.unwrap() > bad.unwrap(),
+            "короткий путь с границей выше"
+        );
     }
 
     #[test]
@@ -375,7 +415,10 @@ mod tests {
         assert_eq!(hits[0].path, "a.rs");
         assert_eq!(hits[1].path, "b.rs");
         let deep = hits.iter().find(|h| h.path == "src/deep");
-        assert!(deep.map(|h| h.is_dir).unwrap_or(false), "папки помечаются is_dir");
+        assert!(
+            deep.map(|h| h.is_dir).unwrap_or(false),
+            "папки помечаются is_dir"
+        );
     }
 
     #[test]

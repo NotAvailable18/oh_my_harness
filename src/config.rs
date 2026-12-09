@@ -103,9 +103,12 @@ struct FileConfig {
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
 /// so `harness.exe` launched from anywhere still finds the project config.
 pub fn discover_root(cwd: &Path, exe: Option<&Path>) -> PathBuf {
-    for base in [Some(cwd.to_path_buf()), exe.and_then(|p| p.parent().map(Path::to_path_buf))]
-        .into_iter()
-        .flatten()
+    for base in [
+        Some(cwd.to_path_buf()),
+        exe.and_then(|p| p.parent().map(Path::to_path_buf)),
+    ]
+    .into_iter()
+    .flatten()
     {
         let mut dir = base;
         loop {
@@ -180,7 +183,10 @@ pub fn migrate_gui(root: &Path, data: &Path) -> usize {
         }
     }
     // пустой старый каталог убираем, чтобы в папке проекта не оставался мусор
-    if std::fs::read_dir(&old).map(|mut d| d.next().is_none()).unwrap_or(false) {
+    if std::fs::read_dir(&old)
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(false)
+    {
         std::fs::remove_dir(&old).ok();
     }
     moved
@@ -221,11 +227,15 @@ impl Config {
         let temp_dir = workspace.join("shots");
 
         Ok(Self {
-            name: file_cfg.name.clone().unwrap_or_else(|| "Moh".into()),            base_url: file_cfg
+            name: file_cfg.name.clone().unwrap_or_else(|| "Moh".into()),
+            base_url: file_cfg
                 .base_url
                 .clone()
                 .unwrap_or_else(|| "https://api.deepseek.com/v1".into()),
-            model: file_cfg.model.clone().unwrap_or_else(|| "deepseek-chat".into()),
+            model: file_cfg
+                .model
+                .clone()
+                .unwrap_or_else(|| "deepseek-chat".into()),
             api_key,
             workspace,
             session_path,

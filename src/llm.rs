@@ -330,7 +330,9 @@ pub async fn chat_stream_opts(
         (Some(r), None) => end.duration_since(r).as_millis(),
         (None, _) => 0,
     };
-    result.metrics.answer_ms = first_content.map(|c| end.duration_since(c).as_millis()).unwrap_or(0);
+    result.metrics.answer_ms = first_content
+        .map(|c| end.duration_since(c).as_millis())
+        .unwrap_or(0);
     result.metrics.prompt_tokens = result.usage.prompt_tokens;
     result.metrics.completion_tokens = result.usage.completion_tokens;
     result.metrics.reasoning_tokens = result.usage.reasoning_tokens;
@@ -360,7 +362,10 @@ async fn http_stream(
         "stream": true,
     });
     if send_tools {
-        body["tools"] = json!(crate::mcp::merged(&tools::schemas_for(&cfg.allowed_tools), &cfg.mcp_servers));
+        body["tools"] = json!(crate::mcp::merged(
+            &tools::schemas_for(&cfg.allowed_tools),
+            &cfg.mcp_servers
+        ));
         body["tool_choice"] = json!("auto");
     }
     // Optional thinking knobs: only sent when configured, so strict servers stay happy.
@@ -486,14 +491,8 @@ mod tests {
     #[test]
     fn accepts_reasoning_variants() {
         let mut p = SseParser::default();
-        p.feed(
-            &frame(json!({"choices": [{"delta": {"reasoning": "think"}}]}))
-                .into_bytes(),
-        );
-        p.feed(
-            &frame(json!({"choices": [{"delta": {"reasoning_text": " more"}}]}))
-                .into_bytes(),
-        );
+        p.feed(&frame(json!({"choices": [{"delta": {"reasoning": "think"}}]})).into_bytes());
+        p.feed(&frame(json!({"choices": [{"delta": {"reasoning_text": " more"}}]})).into_bytes());
         // `reasoning` is read once per frame; the second key is a different provider.
         assert_eq!(p.into_result().reasoning, "think more");
     }
@@ -507,14 +506,14 @@ mod tests {
                 "id": "call_1",
                 "function": {"name": "read", "arguments": "{\"pa"}
             }]}}]}))
-                .into_bytes(),
+            .into_bytes(),
         );
         p.feed(
             &frame(json!({"choices": [{"delta": {"tool_calls": [{
                 "index": 0,
                 "function": {"arguments": "th\":\"a.rs\"}"}
             }]}}]}))
-                .into_bytes(),
+            .into_bytes(),
         );
         p.feed(
             &frame(json!({"choices": [{"delta": {"tool_calls": [{
@@ -522,7 +521,7 @@ mod tests {
                 "id": "call_2",
                 "function": {"name": "exec", "arguments": "{}"}
             }]}}]}))
-                .into_bytes(),
+            .into_bytes(),
         );
         let r = p.into_result();
         assert_eq!(r.tool_calls.len(), 2);
@@ -569,9 +568,11 @@ mod tests {
                 .into_bytes(),
         );
         p.feed(
-            &frame(json!({"usage": {"prompt_tokens": 10, "completion_tokens": 4,
-                "completion_tokens_details": {"reasoning_tokens": 2}}}))
-                .into_bytes(),
+            &frame(
+                json!({"usage": {"prompt_tokens": 10, "completion_tokens": 4,
+                "completion_tokens_details": {"reasoning_tokens": 2}}}),
+            )
+            .into_bytes(),
         );
         let r = p.into_result();
         assert_eq!(r.text, "hi");

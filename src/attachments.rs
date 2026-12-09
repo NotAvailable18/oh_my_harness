@@ -138,10 +138,20 @@ fn slug(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let s: String = base
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let s = s.trim_matches('-');
-    if s.is_empty() { "file".into() } else { s.chars().take(40).collect() }
+    if s.is_empty() {
+        "file".into()
+    } else {
+        s.chars().take(40).collect()
+    }
 }
 
 /// Медиа (картинки и аудио) сохраняются в `<media_base>/media/…` — для GUI это папка
@@ -156,14 +166,24 @@ pub fn save_media(media_base: &std::path::Path, atts: &[Attachment]) -> Vec<(Str
         if !(a.is_image() || a.is_audio()) {
             continue;
         }
-        let Some(b64) = a.data.as_deref() else { continue };
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
+        let Some(b64) = a.data.as_deref() else {
+            continue;
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else {
+            continue;
+        };
         let ext = a
             .name
             .rfind('.')
             .map(|i| a.name[i..].to_lowercase())
             .filter(|e| e.len() <= 6 && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or_else(|| if a.is_audio() { ".webm".into() } else { ".png".into() });
+            .unwrap_or_else(|| {
+                if a.is_audio() {
+                    ".webm".into()
+                } else {
+                    ".png".into()
+                }
+            });
         if std::fs::create_dir_all(&dir).is_err() {
             continue;
         }
@@ -171,7 +191,10 @@ pub fn save_media(media_base: &std::path::Path, atts: &[Attachment]) -> Vec<(Str
         let file = dir.join(format!("{stamp}_{}{ext}", slug(&a.name)));
         if std::fs::write(&file, bytes).is_ok() {
             out.push((
-                format!("media/{}", file.file_name().unwrap_or_default().to_string_lossy()),
+                format!(
+                    "media/{}",
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                ),
                 a.name.clone(),
             ));
         }
@@ -216,10 +239,7 @@ mod tests {
         let parts = v.as_array().unwrap();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0]["type"], "text");
-        assert_eq!(
-            parts[1]["image_url"]["url"],
-            "data:image/png;base64,AAA"
-        );
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAA");
 
         let (v2, sk2) = user_content("", &atts, false, true);
         assert_eq!(sk2, vec!["shot.png".to_string()]);
@@ -230,9 +250,17 @@ mod tests {
 
     #[test]
     fn audio_with_a_transcript_goes_as_text_when_model_cannot_hear() {
-        let atts = vec![att("audio", "voice.wav", Some("AAA"), Some("привет, это тест"))];
+        let atts = vec![att(
+            "audio",
+            "voice.wav",
+            Some("AAA"),
+            Some("привет, это тест"),
+        )];
         let (v, sk) = user_content("", &atts, false, false);
-        assert!(sk.is_empty(), "транскрипт отправляется, ничего не пропущено");
+        assert!(
+            sk.is_empty(),
+            "транскрипт отправляется, ничего не пропущено"
+        );
         let parts = v.as_array().unwrap();
         assert_eq!(parts[0]["type"], "text");
         assert_eq!(parts[0]["text"], "Транскрипт voice.wav:\nпривет, это тест");
@@ -261,11 +289,17 @@ mod tests {
     #[test]
     fn media_lands_in_the_project_media_folder() {
         use base64::Engine;
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attach-proj");
+        let base =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attach-proj");
         std::fs::create_dir_all(&base).unwrap();
         let atts = vec![
             att("image", "Shot ONE.png", Some("iVBORw=="), None),
-            att("audio", "voice.webm", Some(&base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3])), None),
+            att(
+                "audio",
+                "voice.webm",
+                Some(&base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3])),
+                None,
+            ),
             att("text", "a.rs", None, Some("fn a(){}")),
         ];
         let saved = save_media(&base, &atts);

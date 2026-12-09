@@ -53,11 +53,23 @@ fn builtin(name: &str, description: &str, tools: Vec<&str>, prompt: Option<&str>
 /// Три базовых профиля: полный доступ, болталка без правок, ревью только чтение.
 pub fn default_profiles() -> Vec<Profile> {
     vec![
-        builtin("codex", "Полный доступ: читает, пишет, исполняет, снимает экран", vec![], None),
+        builtin(
+            "codex",
+            "Полный доступ: читает, пишет, исполняет, снимает экран",
+            vec![],
+            None,
+        ),
         builtin(
             "chat",
             "Отвечает и смотрит экран, но ничего не меняет в проекте",
-            vec!["read_file", "list_dir", "screenshot", "transcribe", "self_test_browser", "preview_html"],
+            vec![
+                "read_file",
+                "list_dir",
+                "screenshot",
+                "transcribe",
+                "self_test_browser",
+                "preview_html",
+            ],
             Some(
                 "Ты — собеседник. Отвечай по делу, без лишних рассуждений вслух.\n\
                  Проект не редактируй: читай файлы и снимай экран, если это нужно для ответа.\n\
@@ -87,8 +99,8 @@ fn read_file(conf: &Path) -> Result<Vec<Profile>> {
         return Ok(Vec::new());
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let items: Vec<Profile> = serde_json::from_str(&raw)
-        .with_context(|| format!("parse {}", path.display()))?;
+    let items: Vec<Profile> =
+        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
     Ok(items)
 }
 
@@ -121,7 +133,12 @@ pub fn save_profiles(conf: &Path, items: &[Profile]) -> Result<()> {
             defaults
                 .iter()
                 .find(|d| d.id == p.id)
-                .map(|d| d.prompt != p.prompt || d.tools != p.tools || d.name != p.name || d.description != p.description)
+                .map(|d| {
+                    d.prompt != p.prompt
+                        || d.tools != p.tools
+                        || d.name != p.name
+                        || d.description != p.description
+                })
                 .unwrap_or(true)
         })
         .collect();
@@ -132,11 +149,15 @@ pub fn save_profiles(conf: &Path, items: &[Profile]) -> Result<()> {
 fn valid_id(id: &str) -> Result<()> {
     let ok = id.len() >= 2
         && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if ok {
         Ok(())
     } else {
-        Err(anyhow!("id профиля: строчные буквы/цифры/-/_, начинать с буквы"))
+        Err(anyhow!(
+            "id профиля: строчные буквы/цифры/-/_, начинать с буквы"
+        ))
     }
 }
 
@@ -168,7 +189,10 @@ pub fn delete_profile(conf: &Path, id: &str) -> Result<bool> {
 
 pub fn find<'a>(profiles: &'a [Profile], id: Option<&str>) -> Option<&'a Profile> {
     let want = id.unwrap_or(DEFAULT_PROFILE);
-    profiles.iter().find(|p| p.id == want).or_else(|| profiles.first())
+    profiles
+        .iter()
+        .find(|p| p.id == want)
+        .or_else(|| profiles.first())
 }
 
 #[cfg(test)]
@@ -206,7 +230,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(load_profiles(&root).len(), 4);
-        assert_eq!(find(&load_profiles(&root), Some("ops")).unwrap().tools.len(), 2);
+        assert_eq!(
+            find(&load_profiles(&root), Some("ops"))
+                .unwrap()
+                .tools
+                .len(),
+            2
+        );
         assert_eq!(
             find(&load_profiles(&root), Some("ops")).unwrap().mcp,
             vec!["fs".to_string()],
@@ -222,7 +252,10 @@ mod tests {
     fn builtin_profile_can_be_overridden() {
         let root = tmp("profiles-override");
         std::fs::remove_file(registry_path(&root)).ok();
-        let mut chat = default_profiles().into_iter().find(|p| p.id == "chat").unwrap();
+        let mut chat = default_profiles()
+            .into_iter()
+            .find(|p| p.id == "chat")
+            .unwrap();
         chat.prompt = Some("свой текст".into());
         chat.tools = vec!["read_file".into()];
         upsert_profile(&root, chat).unwrap();
@@ -232,7 +265,10 @@ mod tests {
         assert_eq!(chat.tools, vec!["read_file".to_string()]);
         assert!(chat.builtin, "встроенный остаётся несъёмным");
         // возврат к базовому: те же значения, что в коде → запись уходит из файла
-        let base = default_profiles().into_iter().find(|p| p.id == "chat").unwrap();
+        let base = default_profiles()
+            .into_iter()
+            .find(|p| p.id == "chat")
+            .unwrap();
         upsert_profile(&root, base).unwrap();
         assert_eq!(std::fs::read_to_string(registry_path(&root)).unwrap(), "[]");
         std::fs::remove_dir_all(root).ok();

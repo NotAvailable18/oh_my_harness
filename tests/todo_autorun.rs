@@ -22,9 +22,36 @@ fn auto_run_chain_priority_and_pinned() {
     db::init(&dir.join("todo.db")).unwrap();
     db::set_starter(Box::new(|id| Ok(format!("s-{id}"))));
 
-    let a = db::add("A high", None, Some("p"), Some("D:/proj/a"), None, None, Some("high")).unwrap();
-    let b = db::add("B low", None, Some("p"), Some("D:/proj/b"), None, None, Some("low")).unwrap();
-    let c = db::add("C normal", None, Some("p"), Some("D:/proj/c"), None, None, None).unwrap();
+    let a = db::add(
+        "A high",
+        None,
+        Some("p"),
+        Some("D:/proj/a"),
+        None,
+        None,
+        Some("high"),
+    )
+    .unwrap();
+    let b = db::add(
+        "B low",
+        None,
+        Some("p"),
+        Some("D:/proj/b"),
+        None,
+        None,
+        Some("low"),
+    )
+    .unwrap();
+    let c = db::add(
+        "C normal",
+        None,
+        Some("p"),
+        Some("D:/proj/c"),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
 
     // старт A: слот свободен → doing
     let v = db::start(a.id).unwrap();
@@ -41,7 +68,11 @@ fn auto_run_chain_priority_and_pinned() {
     let v = db::complete(a.id).unwrap();
     assert_eq!(v["completed"], true);
     let auto = v["auto_started"]["task_id"].as_i64();
-    assert_eq!(auto, Some(c.id), "автозапуск должен взять C (приоритет), получен {auto:?}");
+    assert_eq!(
+        auto,
+        Some(c.id),
+        "автозапуск должен взять C (приоритет), получен {auto:?}"
+    );
     assert_eq!(db::get(c.id).unwrap().unwrap().status, "doing");
 
     // «вне очереди»: pin B → complete C запускает именно B (несмотря на low)

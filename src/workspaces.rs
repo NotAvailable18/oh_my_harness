@@ -26,10 +26,20 @@ pub struct ProjectDirs {
 fn slug(name: &str) -> String {
     let s: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = s.trim_matches('-').to_string();
-    if trimmed.is_empty() { "project".into() } else { trimmed }
+    if trimmed.is_empty() {
+        "project".into()
+    } else {
+        trimmed
+    }
 }
 
 fn default_icon() -> String {
@@ -112,8 +122,8 @@ pub fn load_workspaces(conf: &Path) -> Result<Vec<Workspace>> {
         return Ok(Vec::new());
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let file: RegistryFile = serde_json::from_str(&raw)
-        .with_context(|| format!("parse {}", path.display()))?;
+    let file: RegistryFile =
+        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
     Ok(file
         .workspaces
         .into_iter()
@@ -129,7 +139,12 @@ pub fn save_workspaces(conf: &Path, items: &[Workspace]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&RegistryFile { workspaces: items.to_vec() })?)?;
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&RegistryFile {
+            workspaces: items.to_vec(),
+        })?,
+    )?;
     Ok(())
 }
 
@@ -158,7 +173,12 @@ pub fn strip_device_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
-pub fn add_workspace(conf: &Path, path: PathBuf, name: Option<String>, icon: Option<String>) -> Result<Workspace> {
+pub fn add_workspace(
+    conf: &Path,
+    path: PathBuf,
+    name: Option<String>,
+    icon: Option<String>,
+) -> Result<Workspace> {
     let canonical = strip_device_prefix(
         path.canonicalize()
             .with_context(|| format!("not a directory: {}", path.display()))?,
@@ -194,20 +214,35 @@ pub fn add_workspace(conf: &Path, path: PathBuf, name: Option<String>, icon: Opt
 
 /// Смена профиля в ещё не начатом чате: если в сессии нет сообщений,
 /// служебная строка перезаписывается. Иначе — ошибка.
-pub fn set_session_profile(data_root: &Path, ws: &Workspace, session_id: &str, profile: &str) -> Result<bool> {
+pub fn set_session_profile(
+    data_root: &Path,
+    ws: &Workspace,
+    session_id: &str,
+    profile: &str,
+) -> Result<bool> {
     let dirs = ensure_project(data_root, ws);
     let name = format!("{session_id}.jsonl");
-    let path = [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let path = [
+        dirs.sessions.join(&name),
+        legacy_sessions_dir(ws).join(&name),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+    .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let real = raw.lines().filter(|l| {
-        let l = l.trim();
-        !l.is_empty() && !serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| crate::session::is_meta(&v))
-    }).count();
+    let real = raw
+        .lines()
+        .filter(|l| {
+            let l = l.trim();
+            !l.is_empty()
+                && !serde_json::from_str::<serde_json::Value>(l)
+                    .is_ok_and(|v| crate::session::is_meta(&v))
+        })
+        .count();
     if real > 0 {
-        return Err(anyhow!("в этом чате уже есть сообщения — профиль не меняется"));
+        return Err(anyhow!(
+            "в этом чате уже есть сообщения — профиль не меняется"
+        ));
     }
     // патчим существующую мета-строку: привязанная модель не должна потеряться
     let existing = raw
@@ -239,13 +274,15 @@ pub fn archive_workspace(conf: &Path, data_root: &Path, id: &str) -> Result<Arch
         .clone();
 
     let dirs = ensure_project(data_root, &ws);
-    let dest = data_root
-        .join("archive")
-        .join(format!("{}_{}", Utc::now().format("%Y%m%d-%H%M%S"), ws.id));
+    let dest =
+        data_root
+            .join("archive")
+            .join(format!("{}_{}", Utc::now().format("%Y%m%d-%H%M%S"), ws.id));
     std::fs::create_dir_all(&dest)?;
     let pack = dest.join("project");
     if dirs.root.is_dir() {
-        move_tree(&dirs.root, &pack).with_context(|| format!("archive {}: {}", dirs.root.display(), pack.display()))?;
+        move_tree(&dirs.root, &pack)
+            .with_context(|| format!("archive {}: {}", dirs.root.display(), pack.display()))?;
     }
     std::fs::create_dir_all(&pack)?;
 
@@ -287,7 +324,8 @@ pub fn restore_workspace(conf: &Path, data_root: &Path, id: &str) -> Result<Work
     let dirs = ensure_project(data_root, &ws);
     let pack = rec.archive_dir.join("project");
     if pack.is_dir() {
-        merge_tree(&pack, &dirs.root).with_context(|| format!("restore {} → {}", pack.display(), dirs.root.display()))?;
+        merge_tree(&pack, &dirs.root)
+            .with_context(|| format!("restore {} → {}", pack.display(), dirs.root.display()))?;
     } else {
         let legacy = rec.archive_dir.join("moh").join("sessions");
         if legacy.is_dir() {
@@ -335,8 +373,8 @@ pub fn load_archives(conf: &Path) -> Result<Vec<ArchivedWorkspace>> {
         return Ok(Vec::new());
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let file: ArchiveFile = serde_json::from_str(&raw)
-        .with_context(|| format!("parse {}", path.display()))?;
+    let file: ArchiveFile =
+        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
     Ok(file.archived)
 }
 
@@ -407,7 +445,9 @@ fn count_sessions(dir: &Path) -> usize {
 
 /// Папка данных проекта рядом с exe.
 pub fn project_dir(data_root: &Path, ws: &Workspace) -> PathBuf {
-    data_root.join("projects").join(format!("{}-{}", slug(&ws.name), ws.id))
+    data_root
+        .join("projects")
+        .join(format!("{}-{}", slug(&ws.name), ws.id))
 }
 
 /// Создать `sessions/ media/ temp/` и перетащить сюда старые данные из папки проекта.
@@ -420,7 +460,12 @@ pub fn ensure_project(data_root: &Path, ws: &Workspace) -> ProjectDirs {
         std::fs::create_dir_all(d).ok();
     }
     migrate_legacy(ws, &sessions, &media, &temp);
-    ProjectDirs { root, sessions, media, temp }
+    ProjectDirs {
+        root,
+        sessions,
+        media,
+        temp,
+    }
 }
 
 /// `<папка проекта>/.moh/sessions` (и `sessions/media`) и `<папка проекта>/shots`
@@ -465,9 +510,12 @@ pub fn archived_sessions_dir(dirs: &ProjectDirs) -> PathBuf {
 pub fn locate_session(data_root: &Path, ws: &Workspace, session_id: &str) -> Option<PathBuf> {
     let dirs = ensure_project(data_root, ws);
     let name = format!("{session_id}.jsonl");
-    [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
-        .into_iter()
-        .find(|p| p.exists())
+    [
+        dirs.sessions.join(&name),
+        legacy_sessions_dir(ws).join(&name),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
 }
 
 /// Удалить сессию: jsonl стирается безвозвратно. Медиа остаётся —
@@ -537,10 +585,15 @@ pub fn create_session(
     let id = format!("s-{}", Utc::now().timestamp_millis());
     let path = dir.join(format!("{id}.jsonl"));
     let profile = profile.unwrap_or(crate::profiles::DEFAULT_PROFILE);
-    let title = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let title = title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
     std::fs::write(
         &path,
-        format!("{}\n", crate::session::meta_line(profile, provider, model, title.as_deref()).to_string()),
+        format!(
+            "{}\n",
+            crate::session::meta_line(profile, provider, model, title.as_deref()).to_string()
+        ),
     )?;
     Ok(SessionMeta {
         id,
@@ -567,17 +620,21 @@ pub fn set_session_model(
 ) -> Result<bool> {
     let dirs = ensure_project(data_root, ws);
     let name = format!("{session_id}.jsonl");
-    let path = [dirs.sessions.join(&name), legacy_sessions_dir(ws).join(&name)]
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let path = [
+        dirs.sessions.join(&name),
+        legacy_sessions_dir(ws).join(&name),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+    .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let mut lines = raw.lines();
     let first_meta = lines
         .next()
         .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter(|v| crate::session::is_meta(v));
-    let patched = crate::session::patch_meta(first_meta.as_ref(), None, Some(provider), Some(model), None);
+    let patched =
+        crate::session::patch_meta(first_meta.as_ref(), None, Some(provider), Some(model), None);
     let rest: String = lines.map(|l| format!("{l}\n")).collect();
     std::fs::write(&path, format!("{}\n{}", patched.to_string(), rest))?;
     Ok(true)
@@ -602,10 +659,22 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
             continue;
         };
         if crate::session::is_meta(&v) {
-            profile = v.get("profile").and_then(serde_json::Value::as_str).map(str::to_string);
-            provider = v.get("provider").and_then(serde_json::Value::as_str).map(str::to_string);
-            model = v.get("model").and_then(serde_json::Value::as_str).map(str::to_string);
-            meta_title = v.get("title").and_then(serde_json::Value::as_str).map(str::to_string);
+            profile = v
+                .get("profile")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            provider = v
+                .get("provider")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            model = v
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            meta_title = v
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
             continue;
         }
         messages += 1;
@@ -629,9 +698,13 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     Ok(SessionMeta {
         id,
         path: path.to_path_buf(),
-        title: meta_title
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| if title.is_empty() { "новая сессия".into() } else { title }),
+        title: meta_title.filter(|t| !t.is_empty()).unwrap_or_else(|| {
+            if title.is_empty() {
+                "новая сессия".into()
+            } else {
+                title
+            }
+        }),
         messages,
         est_tokens,
         updated_at,
@@ -679,8 +752,14 @@ mod tests {
 
     #[test]
     fn ids_are_stable_and_unique() {
-        assert_eq!(workspace_id(Path::new("D:/a/b")), workspace_id(Path::new("d:/A/B")));
-        assert_ne!(workspace_id(Path::new("D:/a")), workspace_id(Path::new("D:/b")));
+        assert_eq!(
+            workspace_id(Path::new("D:/a/b")),
+            workspace_id(Path::new("d:/A/B"))
+        );
+        assert_ne!(
+            workspace_id(Path::new("D:/a")),
+            workspace_id(Path::new("D:/b"))
+        );
     }
 
     #[test]
@@ -704,7 +783,8 @@ mod tests {
         let root = tmp("roundtrip");
         let target = tmp("target");
         std::fs::write(target.join("marker.txt"), "x").ok();
-        let ws = add_workspace(&root, target.clone(), Some("Тест".into()), Some("▤".into())).unwrap();
+        let ws =
+            add_workspace(&root, target.clone(), Some("Тест".into()), Some("▤".into())).unwrap();
         assert_eq!(ws.name, "Тест");
         let again = add_workspace(&root, target.clone(), None, None).unwrap();
         assert_eq!(again.id, ws.id, "re-adding is a no-op");
@@ -721,19 +801,32 @@ mod tests {
         std::fs::write(target.join("keep.txt"), "код на месте").unwrap();
         let sess = target.join(".moh").join("sessions");
         std::fs::create_dir_all(&sess).unwrap();
-        std::fs::write(sess.join("s-1.jsonl"), "{\"role\":\"user\",\"content\":\"x\"}\n").unwrap();
+        std::fs::write(
+            sess.join("s-1.jsonl"),
+            "{\"role\":\"user\",\"content\":\"x\"}\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(sess.join("media")).unwrap();
         std::fs::write(sess.join("media").join("voice.wav"), b"RIFF").unwrap();
 
         let ws = add_workspace(&root, target.clone(), Some("П".into()), None).unwrap();
         let rec = archive_workspace(&root, &data, &ws.id).unwrap();
         assert_eq!(rec.sessions, 1);
-        assert!(load_workspaces(&root).unwrap().is_empty(), "проект ушёл из списка");
-        assert!(target.join("keep.txt").exists(), "папка пользователя не трогается");
+        assert!(
+            load_workspaces(&root).unwrap().is_empty(),
+            "проект ушёл из списка"
+        );
+        assert!(
+            target.join("keep.txt").exists(),
+            "папка пользователя не трогается"
+        );
         assert!(!target.join(".moh").exists(), "старые данные уехали к exe");
         let pack = rec.archive_dir.join("project");
         assert!(pack.join("sessions").join("s-1.jsonl").exists());
-        assert!(pack.join("media").join("voice.wav").exists(), "медиа — отдельной папкой");
+        assert!(
+            pack.join("media").join("voice.wav").exists(),
+            "медиа — отдельной папкой"
+        );
         assert!(pack.join("temp").is_dir(), "temp есть у каждого проекта");
         assert_eq!(load_archives(&root).unwrap().len(), 1);
 
@@ -751,15 +844,25 @@ mod tests {
         // старая форма: сессия внутри папки проекта
         let old = target.join(".moh").join("sessions");
         std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("s-old.jsonl"), "{\"role\":\"user\",\"content\":\"старое\"}\n").unwrap();
+        std::fs::write(
+            old.join("s-old.jsonl"),
+            "{\"role\":\"user\",\"content\":\"старое\"}\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(target.join("shots")).unwrap();
         std::fs::write(target.join("shots").join("a.png"), b"png").unwrap();
 
         let ws = add_workspace(&root, target.clone(), Some("Миг".into()), None).unwrap();
         let dirs = ensure_project(&data, &ws);
         assert!(dirs.sessions.is_dir() && dirs.media.is_dir() && dirs.temp.is_dir());
-        assert!(dirs.sessions.join("s-old.jsonl").exists(), "сессии переехали к exe");
-        assert!(dirs.temp.join("a.png").exists(), "скриншоты — в temp проекта");
+        assert!(
+            dirs.sessions.join("s-old.jsonl").exists(),
+            "сессии переехали к exe"
+        );
+        assert!(
+            dirs.temp.join("a.png").exists(),
+            "скриншоты — в temp проекта"
+        );
         assert!(!target.join(".moh").exists());
         assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
 
@@ -822,7 +925,10 @@ mod tests {
         assert!(delete_session(&data, &ws, &s2.id).unwrap());
         assert_eq!(list_sessions(&data, &ws).unwrap().len(), 1);
         assert!(!s2.path.exists());
-        assert!(delete_session(&data, &ws, "s-нет").is_err(), "нет такой — ошибка, не тишина");
+        assert!(
+            delete_session(&data, &ws, "s-нет").is_err(),
+            "нет такой — ошибка, не тишина"
+        );
         std::fs::remove_dir_all(ensure_project(&data, &ws).root).ok();
     }
 
@@ -847,12 +953,18 @@ mod tests {
         assert_eq!(s.provider.as_deref(), Some("local"));
         assert_eq!(s.model.as_deref(), Some("gyro-m"));
         let m = session_meta(&s.path).unwrap();
-        assert_eq!(m.title, "документация проекта", "название видно до первого сообщения");
+        assert_eq!(
+            m.title, "документация проекта",
+            "название видно до первого сообщения"
+        );
 
         // ход записал сообщения — модель можно сменить, история и профиль остаются
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().append(true).open(&s.path).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&s.path)
+                .unwrap();
             writeln!(f, "{{\"role\":\"user\",\"content\":\"привет\"}}").unwrap();
         }
         assert!(set_session_model(&data, &ws, &s.id, "cloud", "llama-3.3").unwrap());
@@ -866,7 +978,15 @@ mod tests {
         assert!(raw.contains("привет"), "история не тронута");
 
         // профиль меняем на пустой сессии — привязка модели не исчезает
-        let s2 = create_session(&data, &ws, None, Some("chat"), Some("local"), Some("gyro-m")).unwrap();
+        let s2 = create_session(
+            &data,
+            &ws,
+            None,
+            Some("chat"),
+            Some("local"),
+            Some("gyro-m"),
+        )
+        .unwrap();
         assert!(set_session_profile(&data, &ws, &s2.id, "codex").unwrap());
         let m2 = session_meta(&s2.path).unwrap();
         assert_eq!(m2.profile.as_deref(), Some("codex"));

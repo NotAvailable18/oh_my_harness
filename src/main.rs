@@ -55,7 +55,10 @@ async fn shot_mode(args: &[String]) -> Result<()> {
         println!("{}", screenshots::window_list()?);
         return Ok(());
     }
-    let shot = tokio::task::spawn_blocking(move || screenshots::capture(&root.join("shots"), "shots", &req)).await??;
+    let shot = tokio::task::spawn_blocking(move || {
+        screenshots::capture(&root.join("shots"), "shots", &req)
+    })
+    .await??;
     println!(
         "saved {} ({}x{}, {} КБ) — {}",
         shot.rel,
@@ -102,9 +105,8 @@ async fn main() -> Result<()> {
     }
 
     // Without --root: find the project by walking up from cwd, then from the exe.
-    let root = root.unwrap_or_else(|| {
-        config::discover_root(&cwd, std::env::current_exe().ok().as_deref())
-    });
+    let root = root
+        .unwrap_or_else(|| config::discover_root(&cwd, std::env::current_exe().ok().as_deref()));
     let mut cfg = config::Config::load(root.clone(), session_override)?;
     // REPL спрашивает пользователя через stdin (GUI — командой answer_question)
     cfg.responder = harness::ask::Responder::Stdin;
@@ -117,7 +119,8 @@ async fn main() -> Result<()> {
     if let Some(p) = harness::profiles::find(&profiles, Some(&cfg.profile_id)) {
         cfg.profile_prompt = p.prompt.clone();
         cfg.allowed_tools = p.tools.clone();
-        let servers = harness::mcp::load_servers(&config::gui_dir(&root, &data)).unwrap_or_default();
+        let servers =
+            harness::mcp::load_servers(&config::gui_dir(&root, &data)).unwrap_or_default();
         cfg.mcp_servers = harness::mcp::enabled_servers(&servers, &p.mcp);
     }
     let mut session = session::Session::load(cfg.session_path.clone())?;
@@ -149,7 +152,8 @@ async fn main() -> Result<()> {
     }
     println!("type /help for commands, /exit to quit");
 
-    let mut renderer = render::Renderer::new(cfg.pretty && render::color_supported(), cfg.show_reasoning);
+    let mut renderer =
+        render::Renderer::new(cfg.pretty && render::color_supported(), cfg.show_reasoning);
 
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
@@ -171,11 +175,25 @@ async fn main() -> Result<()> {
             }
             "/help" => {
                 println!("/status    model, message count, token estimate");
-                println!("/reasoning toggle the thinking block (currently {})",
-                    if renderer.show_reasoning() { "on" } else { "off" });
-                println!("/pretty    toggle ANSI colour (currently {})",
-                    if renderer.color_enabled() { "on" } else { "off" });
-                println!("/compact   сжать старую часть разговора в конспект (чат остаётся полным)");
+                println!(
+                    "/reasoning toggle the thinking block (currently {})",
+                    if renderer.show_reasoning() {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                );
+                println!(
+                    "/pretty    toggle ANSI colour (currently {})",
+                    if renderer.color_enabled() {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                );
+                println!(
+                    "/compact   сжать старую часть разговора в конспект (чат остаётся полным)"
+                );
                 println!("/skills    список доступных скилов");
                 println!("/skill NAME загрузить тело скила в контекст");
                 println!("/reset     clear the session");
@@ -195,7 +213,11 @@ async fn main() -> Result<()> {
                                     m.name,
                                     m.description,
                                     m.scope.label(),
-                                    if m.trusted { " · trusted" } else { " · untrusted" }
+                                    if m.trusted {
+                                        " · trusted"
+                                    } else {
+                                        " · untrusted"
+                                    }
                                 );
                             }
                             println!("загрузить тело: /skill <имя>");

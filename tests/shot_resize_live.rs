@@ -12,7 +12,10 @@ fn live_shot_fits_model_limits() {
             if p.extension().and_then(|x| x.to_str()) == Some("png") {
                 let newer = |a: &std::path::Path, b: &std::path::Path| {
                     let t = |x: &std::path::Path| {
-                        x.metadata().ok().and_then(|m| m.modified().ok()).unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                        x.metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
                     };
                     t(a) >= t(b)
                 };
@@ -40,5 +43,12 @@ fn live_shot_fits_model_limits() {
     assert!(decoded.len() <= 2_000_000);
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/live-resized.png");
     std::fs::write(&out, &decoded).unwrap();
-    println!("{} ({}x{}) -> {} байт, long side {}", src.display(), img.width(), img.height(), decoded.len(), img.width().max(img.height()));
+    println!(
+        "{} ({}x{}) -> {} байт, long side {}",
+        src.display(),
+        img.width(),
+        img.height(),
+        decoded.len(),
+        img.width().max(img.height())
+    );
 }

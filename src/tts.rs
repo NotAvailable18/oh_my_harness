@@ -46,7 +46,12 @@ pub async fn synthesize(cfg: &AppCfg, text: &str) -> Result<Vec<u8>> {
         "input": text,
         "voice": cfg.tts_voice.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| "default".to_string()),
     });
-    let resp = client().post(&url).json(&body).send().await.map_err(|e| anyhow!("{url}: {e}"))?;
+    let resp = client()
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| anyhow!("{url}: {e}"))?;
     let status = resp.status();
     if !status.is_success() {
         let t = resp.text().await.unwrap_or_default();
@@ -67,7 +72,11 @@ pub async fn speak_b64(cfg: &AppCfg, text: &str) -> Result<String> {
 /// (как `tts_models` в local_ai_assist).
 pub async fn models(base: &str) -> Result<Vec<String>> {
     let url = format!("{}/models", normalize(base));
-    let resp = client().get(&url).send().await.map_err(|e| anyhow!("{url}: {e}"))?;
+    let resp = client()
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("{url}: {e}"))?;
     let status = resp.status();
     if !status.is_success() {
         let t = resp.text().await.unwrap_or_default();
@@ -93,7 +102,11 @@ pub async fn models(base: &str) -> Result<Vec<String>> {
 pub async fn voices(base: &str) -> Result<Value> {
     let r = root(base);
     let eng_url = format!("{r}/engines/tts");
-    let eng = client().get(&eng_url).send().await.map_err(|e| anyhow!("{eng_url}: {e}"))?;
+    let eng = client()
+        .get(&eng_url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("{eng_url}: {e}"))?;
     let eng_status = eng.status();
     if !eng_status.is_success() {
         let t = eng.text().await.unwrap_or_default();
@@ -102,7 +115,11 @@ pub async fn voices(base: &str) -> Result<Value> {
     let eng_v: Value = eng.json().await.map_err(|e| anyhow!("{eng_url}: {e}"))?;
 
     let voc_url = format!("{}/audio/voices", normalize(base));
-    let voc = client().get(&voc_url).send().await.map_err(|e| anyhow!("{voc_url}: {e}"))?;
+    let voc = client()
+        .get(&voc_url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("{voc_url}: {e}"))?;
     let voc_status = voc.status();
     if !voc_status.is_success() {
         let t = voc.text().await.unwrap_or_default();

@@ -241,7 +241,8 @@ pub async fn await_answers(
         return Ok(out);
     }
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(ANSWER_TIMEOUT_SECS);
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(ANSWER_TIMEOUT_SECS);
     let mut out: Vec<String> = vec![String::new(); items.len()];
     for (i, mut rx) in rxs.iter_mut().enumerate() {
         loop {
@@ -302,7 +303,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(items.len(), 3, "пустые вопросы убираются");
-        assert_eq!(items[0].options, vec!["карточку".to_string(), "сайдбар".to_string()]);
+        assert_eq!(
+            items[0].options,
+            vec!["карточку".to_string(), "сайдбар".to_string()]
+        );
         assert!(items[0].multi && !items[1].multi);
         assert_eq!(items[2].question, "Третий");
         // одиночная форма тоже работает
@@ -322,14 +326,20 @@ mod tests {
             "questions": [{ "question": "A" }, { "question": "B", "options": ["x", "y"] }]
         }))
         .unwrap();
-        let out = compose(&items, &[ "первое".to_string(), resolve_answer("2", &items[1]) ]);
+        let out = compose(
+            &items,
+            &["первое".to_string(), resolve_answer("2", &items[1])],
+        );
         assert_eq!(out, "1. A\n   ответ: первое\n2. B\n   ответ: y");
         // пропущенный ответ не попадает в текст
         let partial = compose(&items, &["".to_string(), "y".to_string()]);
         assert!(!partial.contains("1. A"));
         // один вопрос — ответ без обёртки
         let single = parse_questions(&json!({ "question": "v" })).unwrap();
-        assert_eq!(compose(&single, &["просто ответ".to_string()]), "просто ответ");
+        assert_eq!(
+            compose(&single, &["просто ответ".to_string()]),
+            "просто ответ"
+        );
     }
 
     #[test]
@@ -337,7 +347,11 @@ mod tests {
         let q = parse_question(&json!({ "question": "v", "options": ["a", "b"] })).unwrap();
         assert_eq!(resolve_answer("2", &q), "b");
         assert_eq!(resolve_answer("1, 2", &q), "a, b");
-        assert_eq!(resolve_answer("9", &q), "9", "несуществующий номер — как написано");
+        assert_eq!(
+            resolve_answer("9", &q),
+            "9",
+            "несуществующий номер — как написано"
+        );
         assert_eq!(resolve_answer("свой текст", &q), "свой текст");
         let plain = parse_question(&json!({ "question": "v" })).unwrap();
         assert_eq!(resolve_answer("просто ответ", &plain), "просто ответ");

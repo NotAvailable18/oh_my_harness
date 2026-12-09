@@ -9,13 +9,25 @@ pub const MAX_FILES: usize = 400;
 pub const MAX_CHARS: usize = 12_000;
 
 const SKIP: [&str; 14] = [
-    "node_modules", "target", "dist", "build", "out", ".git", ".venv", "venv",
-    "__pycache__", ".moh", "shots", "archive", "refs", "assets",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".moh",
+    "shots",
+    "archive",
+    "refs",
+    "assets",
 ];
 
 const TEXT_EXT: [&str; 16] = [
-    "md", "rs", "ts", "tsx", "js", "jsx", "json", "css", "py", "toml", "yaml", "yml",
-    "txt", "html", "sh", "ps1",
+    "md", "rs", "ts", "tsx", "js", "jsx", "json", "css", "py", "toml", "yaml", "yml", "txt",
+    "html", "sh", "ps1",
 ];
 
 const IMAGE_EXT: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
@@ -29,7 +41,11 @@ pub struct FileEntry {
 }
 
 pub fn kind_of(rel: &str) -> String {
-    let ext = Path::new(rel).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
     if TEXT_EXT.contains(&ext.as_str()) {
         "text".into()
     } else if IMAGE_EXT.contains(&ext.as_str()) {
@@ -109,9 +125,19 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<FileEntry>, max: usize) {
             .strip_prefix(root)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or(name.clone());
-        let size = if is_dir { 0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
+        let size = if is_dir {
+            0
+        } else {
+            e.metadata().map(|m| m.len()).unwrap_or(0)
+        };
         let kind = if is_dir { "dir".into() } else { kind_of(&rel) };
-        nodes.push(Node { name, rel, size, kind, is_dir });
+        nodes.push(Node {
+            name,
+            rel,
+            size,
+            kind,
+            is_dir,
+        });
         if out.len() >= max {
             break;
         }
@@ -176,8 +202,14 @@ mod tests {
         let files = list(root, 4000);
         assert!(!files.is_empty(), "в проекте есть файлы");
         assert!(files.iter().any(|f| f.rel == "src/lib.rs"));
-        assert!(!files.iter().any(|f| f.rel.starts_with("target/")), "target пропущен");
-        assert!(!files.iter().any(|f| f.rel.starts_with("node_modules/")), "node_modules пропущен");
+        assert!(
+            !files.iter().any(|f| f.rel.starts_with("target/")),
+            "target пропущен"
+        );
+        assert!(
+            !files.iter().any(|f| f.rel.starts_with("node_modules/")),
+            "node_modules пропущен"
+        );
 
         // папки в списке есть — без них дерево не построить
         assert!(files.iter().any(|f| f.kind == "dir"), "папки в списке");
@@ -191,9 +223,16 @@ mod tests {
         }
 
         // внутри одной группы порядок по имени не убывает
-        let texts: Vec<&FileEntry> = root_level.iter().filter(|f| rank(&f.kind) == 1).map(|f| *f).collect();
+        let texts: Vec<&FileEntry> = root_level
+            .iter()
+            .filter(|f| rank(&f.kind) == 1)
+            .map(|f| *f)
+            .collect();
         for w in texts.windows(2) {
-            assert!(name_of(&w[0].rel) <= name_of(&w[1].rel), "файлы по имени: {texts:?}");
+            assert!(
+                name_of(&w[0].rel) <= name_of(&w[1].rel),
+                "файлы по имени: {texts:?}"
+            );
         }
     }
 
