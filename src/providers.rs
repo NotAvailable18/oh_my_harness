@@ -167,6 +167,9 @@ pub struct GuiSettings {
     /// Поиск в сети: движки keyless с приоритетом, лимиты и блок-лист доменов.
     #[serde(default)]
     pub web: crate::websearch::WebSettings,
+    /// Карточки GenUI в ответах: что модель может рисовать, а что выключено.
+    #[serde(default)]
+    pub genui: GenUiSettings,
     /// Внешность окна (прозрачность/цвет), применяется к CSS-переменным.
     #[serde(default)]
     pub ui: UiPrefs,
@@ -177,6 +180,51 @@ pub struct GuiSettings {
 
 fn default_profile_id() -> String {
     crate::profiles::DEFAULT_PROFILE.to_string()
+}
+
+/// «Карточки» (GenUI): какие структурированные блоки модель рисует в ответах.
+/// Конвенция Moh: всё есть, всё отключается и настраивается.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenUiSettings {
+    /// Главный выключатель: выкл — fence'ы показываются как обычный код.
+    #[serde(default = "default_true")]
+    pub cards: bool,
+    /// chart и plot.
+    #[serde(default = "default_true")]
+    pub charts: bool,
+    /// image, image-group, audio, video.
+    #[serde(default = "default_true")]
+    pub media: bool,
+    /// button, input, select, radio, checkbox, switch, slider, textarea, submit, quiz.
+    #[serde(default = "default_true")]
+    pub interactive: bool,
+    /// Отправка onAction-событий агенту как сообщения [genui-action].
+    #[serde(default)]
+    pub actions: bool,
+    /// mermaid-диаграммы (ленивая зависимость).
+    #[serde(default)]
+    pub mermaid: bool,
+    /// 3D-сцены на three.js (ленивая зависимость).
+    #[serde(default)]
+    pub scene3d: bool,
+}
+
+impl Default for GenUiSettings {
+    fn default() -> Self {
+        Self {
+            cards: true,
+            charts: true,
+            media: true,
+            interactive: true,
+            actions: false,
+            mermaid: false,
+            scene3d: false,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_auto_compact() -> bool {
@@ -219,6 +267,7 @@ impl Default for GuiSettings {
             fake: false,
             stt: crate::stt::SttSettings::default(),
             web: crate::websearch::WebSettings::default(),
+            genui: GenUiSettings::default(),
             ui: UiPrefs::default(),
             profile_id: crate::profiles::DEFAULT_PROFILE.to_string(),
         }

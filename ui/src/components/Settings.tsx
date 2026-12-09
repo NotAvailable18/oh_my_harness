@@ -15,9 +15,9 @@ interface Props {
   onAppCfgSaved: (cfg: AppCfg) => void;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web";
+type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 /** движки поиска: порядок в цепочке задаётся в секции, список фиксирован */
@@ -33,11 +33,23 @@ const WEB_DEFAULT = {
   allow_private: false,
 };
 
+/** карточки GenUI: всё есть, всё отключается; действия агенту — по отдельному тумблеру */
+const GENU_DEFAULT = {
+  cards: true,
+  charts: true,
+  media: true,
+  interactive: true,
+  actions: false,
+  mermaid: false,
+  scene3d: false,
+};
+
 export default function Settings(p: Props) {
   const [draft, setDraft] = useState<GuiSettings>(() => ({
     ...structuredClone(p.settings),
     ui: { ...DEFAULT_UI, ...p.settings.ui },
     web: { ...WEB_DEFAULT, ...p.settings.web },
+    genui: { ...GENU_DEFAULT, ...p.settings.genui },
   }));
   const [tab, setTab] = useState<Tab>("providers");
   const [busy, setBusy] = useState(false);
@@ -219,6 +231,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "web" ? "on" : ""} onClick={() => setTab("web")}>
             🌐 Поиск в сети
+          </button>
+          <button className={tab === "genui" ? "on" : ""} onClick={() => setTab("genui")}>
+            ▦ Карточки
           </button>
         </nav>
 
@@ -603,6 +618,53 @@ export default function Settings(p: Props) {
                 <label>Fake-провайдер (без сети)</label>
                 <input type="checkbox" checked={draft.fake} onChange={(e) => patch((s) => (s.fake = e.target.checked))} />
               </div>
+            </>
+          )}
+
+          {tab === "genui" && (
+            <>
+              <div className="field">
+                <label>Карточки в ответах модели</label>
+                <input
+                  type="checkbox"
+                  checked={draft.genui.cards}
+                  onChange={(e) => patch((s) => (s.genui.cards = e.target.checked))}
+                />
+              </div>
+              <p className="hint">
+                Модель рисует структурированные блоки (таблицы, графики, шаги, callout-выноски) fence-блоками прямо
+                в ответе. Выключенная группа показывается заглушкой с причиной, а не пропускается насквозь.
+              </p>
+              <div className="grid2">
+                <div className="field">
+                  <label>Графики (chart, plot)</label>
+                  <input type="checkbox" checked={draft.genui.charts} onChange={(e) => patch((s) => (s.genui.charts = e.target.checked))} />
+                </div>
+                <div className="field">
+                  <label>Медиа (картинки, аудио, видео)</label>
+                  <input type="checkbox" checked={draft.genui.media} onChange={(e) => patch((s) => (s.genui.media = e.target.checked))} />
+                </div>
+                <div className="field">
+                  <label>Интерактив (кнопки, поля, квизы)</label>
+                  <input type="checkbox" checked={draft.genui.interactive} onChange={(e) => patch((s) => (s.genui.interactive = e.target.checked))} />
+                </div>
+                <div className="field">
+                  <label>Действия агенту ([genui-action])</label>
+                  <input type="checkbox" checked={draft.genui.actions} onChange={(e) => patch((s) => (s.genui.actions = e.target.checked))} />
+                </div>
+                <div className="field">
+                  <label>Mermaid-диаграммы</label>
+                  <input type="checkbox" checked={draft.genui.mermaid} onChange={(e) => patch((s) => (s.genui.mermaid = e.target.checked))} />
+                </div>
+                <div className="field">
+                  <label>3D-сцены (three.js)</label>
+                  <input type="checkbox" checked={draft.genui.scene3d} onChange={(e) => patch((s) => (s.genui.scene3d = e.target.checked))} />
+                </div>
+              </div>
+              <p className="hint">
+                Mermaid и 3D подгружаются лениво: код библиотеки попадает в чанк и скачивается только при первом
+                выключенном→включённом использовании. Кнопки без действия в настройках «Действия» остаются выключенными.
+              </p>
             </>
           )}
 

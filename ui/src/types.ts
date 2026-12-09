@@ -347,6 +347,25 @@ export interface WebSettings {
   allow_private: boolean;
 }
 
+/** настройки «Карточки» (GenUI): что модель может рисовать в ответах.
+ *  Конвенция Moh: всё есть, всё отключается и настраивается. */
+export interface GenUISettings {
+  /** главный выключатель: выкл — fence'ы показываются как обычный код */
+  cards: boolean;
+  /** chart и plot */
+  charts: boolean;
+  /** image, image-group, audio, video */
+  media: boolean;
+  /** button, input, select, radio, checkbox, switch, slider, textarea, submit, quiz */
+  interactive: boolean;
+  /** отправка onAction-событий агенту как сообщения [genui-action] */
+  actions: boolean;
+  /** mermaid-диаграммы (ленивая зависимость) */
+  mermaid: boolean;
+  /** 3D-сцены на three.js (ленивая зависимость) */
+  scene3d: boolean;
+}
+
 export interface GuiSettings {
   providers: Provider[];
   active_provider: string;
@@ -367,6 +386,8 @@ export interface GuiSettings {
   stt: SttSettings;
   /** поиск в сети: движки, лимиты, блок-лист */
   web: WebSettings;
+  /** карточки GenUI в ответах */
+  genui: GenUISettings;
   ui: UiPrefs;
   /** профиль по умолчанию для новых чатов */
   profile_id: string;

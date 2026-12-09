@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Block, ContextReport, FileHit, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, ContextReport, FileHit, GenUISettings, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
+import { GenuiCard } from "./Genui";
+import { splitSegments } from "../lib/genui";
 import { modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
@@ -554,6 +556,13 @@ export default function Chat(p: Props) {
                 readImage={p.readImage}
                 wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
                 onAnswer={p.onAnswer}
+                genui={p.settings?.genui ?? null}
+                onGenuiAction={
+                  p.settings?.genui?.actions
+                    ? (name: string, data: Record<string, unknown>) =>
+                        p.onSend(`[genui-action] ${name} ${JSON.stringify(data)}`, [])
+                    : null
+                }
               />
             ))}
             {p.error && <div className="warn-note">⚠ {p.error}</div>}
@@ -1027,6 +1036,8 @@ export function BlockView({
   readImage,
   wsPath,
   onAnswer,
+  genui,
+  onGenuiAction,
 }: {
   block: Block;
   running: boolean;
@@ -1035,6 +1046,10 @@ export function BlockView({
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
   onAnswer?: (id: string, answers: Record<string, string>) => void;
+  /** настройки «Карточки» (GenUI): null — дефолты */
+  genui?: GenUISettings | null;
+  /** отправка действия карточки агенту; null — действия выключены */
+  onGenuiAction?: ((name: string, data: Record<string, unknown>) => void) | null;
 }) {
   if (block.kind === "round") {
     const n = Number(block.meta?.round ?? 0);
@@ -1153,7 +1168,51 @@ export function BlockView({
       </details>
     );
   }
-  return <div className="turn answer">{block.text}</div>;
+  return <RichAnswer text={block.text ?? ""} genui={genui ?? null} onAction={onGenuiAction ?? null} readImage={readImage} />;
+}
+
+/** Ответ модели: текст и fence-карточки GenUI чередуются в потоке.
+ *  Незакрытый fence (стрим) — плейсхолдер, битый JSON — код-блок с причинами. */
+function RichAnswer({
+  text,
+  genui,
+  onAction,
+  readImage,
+}: {
+  text: string;
+  genui: GenUISettings | null;
+  onAction: ((name: string, data: Record<string, unknown>) => void) | null;
+  readImage: ((rel: string) => Promise<string | null>) | null;
+}) {
+  const cards = genui?.cards !== false;
+  const segs = useMemo(() => (cards ? splitSegments(text) : [{ kind: "text" as const, text }]), [text, cards]);
+  const settings: GenUISettings = genui ?? {
+    cards: true,
+    charts: true,
+    media: true,
+    interactive: true,
+    actions: false,
+    mermaid: false,
+    scene3d: false,
+  };
+  return (
+    <div className="turn answer">
+      {segs.map((s, i) => {
+        if (s.kind === "text") return <div key={i} className="ra-text">{s.text}</div>;
+        if (!s.complete) return <div key={i} className="g-off">карточка собирается…</div>;
+        if (!s.spec)
+          return (
+            <div key={i} className="g-stack">
+              {s.warnings.map((w, j) => (
+                <div key={j} className="g-off">{w}</div>
+              ))}
+              <pre className="g-code">{s.raw}</pre>
+            </div>
+          );
+        return <GenuiCard key={i} spec={s.spec} settings={settings} onAction={onAction} readImage={readImage} />;
+      })}
+    </div>
+  );
 }
 
 /** Человекочитаемое имя вызова: «Чтение файла …» вместо read_file + сырой JSON.

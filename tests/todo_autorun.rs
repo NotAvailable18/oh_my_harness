@@ -11,7 +11,11 @@ use harness::{appcfg, db};
 
 #[test]
 fn auto_run_chain_priority_and_pinned() {
-    let dir = std::env::temp_dir().join(format!("moh-todo-autorun-{}", std::process::id()));
+    // scratch внутри target/: в песочнице процессы из workspace-каталога не
+    // могут создавать каталоги вне workspace, а %TEMP% — как раз вне.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("todo-autorun-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     appcfg::init(&dir);

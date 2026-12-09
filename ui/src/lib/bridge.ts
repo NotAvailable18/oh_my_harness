@@ -657,6 +657,15 @@ export function mockBackend(): Backend {
       blocked_domains: [],
       allow_private: false,
     },
+    genui: {
+      cards: true,
+      charts: true,
+      media: true,
+      interactive: true,
+      actions: false,
+      mermaid: false,
+      scene3d: false,
+    },
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
   };
