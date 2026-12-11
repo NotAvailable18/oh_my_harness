@@ -24,7 +24,11 @@ pub fn create(app: &tauri::App) -> Result<(), String> {
     // devtools только в debug-сборках
     .devtools(cfg!(debug_assertions));
     let child = win
-        .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
+        .add_child(
+            builder,
+            LogicalPosition::new(0.0, 0.0),
+            LogicalSize::new(1.0, 1.0),
+        )
         .map_err(|e| format!("add_child: {e}"))?;
     child.hide().ok();
     CHILD
@@ -54,7 +58,9 @@ pub fn browser_back() -> Result<(), String> {
 
 #[tauri::command]
 pub fn browser_forward() -> Result<(), String> {
-    child()?.eval("history.forward();").map_err(|e| e.to_string())
+    child()?
+        .eval("history.forward();")
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -68,14 +74,11 @@ pub fn browser_reload() -> Result<(), String> {
 pub async fn browser_current_url() -> Result<String, String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     child()?
-        .eval_with_callback(
-            "location.href",
-            move |resp: String| {
-                // WebView2 отдаёт результат как JSON: строка приходит в кавычках
-                let url = serde_json::from_str::<String>(&resp).unwrap_or(resp);
-                let _ = tx.send(url);
-            },
-        )
+        .eval_with_callback("location.href", move |resp: String| {
+            // WebView2 отдаёт результат как JSON: строка приходит в кавычках
+            let url = serde_json::from_str::<String>(&resp).unwrap_or(resp);
+            let _ = tx.send(url);
+        })
         .map_err(|e| e.to_string())?;
     rx.recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| "webview не ответил".to_string())
@@ -93,9 +96,11 @@ pub fn browser_slot(x: f64, y: f64, w: f64, h: f64, visible: bool) -> Result<(),
     if visible {
         // пинк размером +1px: после hide()/show() webview2 может не перерисовать
         // поверхность (чёрный слот), resize форсирует repaint
-        c.set_size(LogicalSize::new(w.max(1.0) + 1.0, h.max(1.0) + 1.0)).ok();
+        c.set_size(LogicalSize::new(w.max(1.0) + 1.0, h.max(1.0) + 1.0))
+            .ok();
         c.show().ok();
-        c.set_size(LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| e.to_string())?;
+        c.set_size(LogicalSize::new(w.max(1.0), h.max(1.0)))
+            .map_err(|e| e.to_string())?;
     } else {
         c.hide().ok();
     }

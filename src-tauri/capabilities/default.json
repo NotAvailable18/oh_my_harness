@@ -2,10 +2,11 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Основное окно: команды приложения + управление окном (drag-регион, трей)",
-  "windows": ["main"],
+  "windows": ["main", "float"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
-    "dialog:default"
+    "dialog:default",
+    "notification:default"
   ]
 }

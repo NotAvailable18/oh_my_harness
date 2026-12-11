@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus, TtsVoicesResp } from "../types";
+import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus, ToolEntry, TtsVoicesResp } from "../types";
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 import { orderedProviders, defaultModelId } from "./ModelPicker";
@@ -126,6 +126,21 @@ export default function Settings(p: Props) {
     mut(next);
     setCfgDraft(next);
   }
+
+  /** каталог инструментов ядра (имя + описание) + дефолтный набор секретаря (config null = дефолт) */
+  const [toolCat, setToolCat] = useState<ToolEntry[]>([]);
+  const [secToolsDef, setSecToolsDef] = useState<string[]>([]);
+  const [secQuery, setSecQuery] = useState("");
+  useEffect(() => {
+    p.backend.toolCatalog().then(setToolCat).catch(() => {});
+    p.backend.secretaryToolsDefault().then(setSecToolsDef).catch(() => {});
+  }, [p.backend]);
+  /** текущий набор (config null → дефолт) и отфильтрованный по поиску список */
+  const secToolsCur = cfgDraft?.secretary_tools ?? secToolsDef;
+  const secQ = secQuery.trim().toLowerCase();
+  const secFiltered = toolCat.filter(
+    (t) => !secQ || t.name.toLowerCase().includes(secQ) || t.description.toLowerCase().includes(secQ),
+  );
 
   /** данные TTS с сервера: модели + движки/голоса (кнопка «получить данные с сервера») */
   const [ttsModels, setTtsModels] = useState<string[] | null>(null);
@@ -456,6 +471,56 @@ export default function Settings(p: Props) {
               <div className="field">
                 <label>Автоотправка голосовой записи</label>
                 <input type="checkbox" checked={cfgDraft.secretary_auto_send_voice ?? false} onChange={(e) => patchCfg((c) => (c.secretary_auto_send_voice = e.target.checked))} />
+              </div>
+              <div className="field">
+                <label>
+                  Инструменты секретаря
+                  <button
+                    className="link"
+                    title="config.json: secretary_tools null — дефолтный набор (проекты, Todo, заметки, transcribe)"
+                    onClick={() => patchCfg((c) => (c.secretary_tools = null))}
+                  >
+                    дефолт
+                  </button>
+                </label>
+                {/* одна ячейка сетки .field на весь пикер: label сверху, список с
+                    поиском и сводкой во всю ширину — иначе сетка раскладывает
+                    их по трём ячейкам и список получает узкую колонку */}
+                <div className="tool-picker">
+                  <input
+                    type="text"
+                    placeholder="Поиск: имя инструмента или описание…"
+                    value={secQuery}
+                    onChange={(e) => setSecQuery(e.target.value)}
+                  />
+                  <div className="tool-list">
+                    {secFiltered.map((t) => (
+                      <label className="tool-row" key={t.name}>
+                        <input
+                          type="checkbox"
+                          checked={secToolsCur.includes(t.name)}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...secToolsCur, t.name]
+                              : secToolsCur.filter((x) => x !== t.name);
+                            patchCfg((c) => (c.secretary_tools = next));
+                          }}
+                        />
+                        <code>{t.name}</code>
+                        <span className="tool-desc">{t.description}</span>
+                      </label>
+                    ))}
+                    {toolCat.length > 0 && secFiltered.length === 0 && (
+                      <p className="set-sub">Ничего не найдено по запросу «{secQuery}».</p>
+                    )}
+                  </div>
+                  <p className="set-sub">
+                    {secToolsCur.length === 0
+                      ? "Ничего не отмечено — секретарь станет чистым чатом без инструментов. "
+                      : `Отмечено ${secToolsCur.length} из ${toolCat.length || "?"}. Остальные модель не увидит, а вызов вернёт ошибку. `}
+                    По умолчанию — проекты, Todo, заметки и расшифровка голоса.
+                  </p>
+                </div>
               </div>
               <p className="set-sub">
                 Секретарь — единый чат без сессий (Задачи + Заметки). Модель — любая из провайдеров;

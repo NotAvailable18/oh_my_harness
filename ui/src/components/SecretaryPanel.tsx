@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
-import { composerInsert } from "../lib/stt";
+import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
 import type { AppCfg, Attachment, GuiSettings, SecretaryMessage } from "../types";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
@@ -16,9 +16,10 @@ function renderSecBody(content: string) {
   });
   return (
     <>
-      {lines.join("\n").trimEnd()}
+      {/* trim: старые записи журнала начинались с «\n» — пустая строка в bubble */}
+      {lines.join("\n").trim()}
       {chips.map((c) => (
-        <span key={c} className="att-media audio" title="закреплённый аудиофайл">
+        <span key={c} className="msg-att" title="закреплённый аудиофайл">
           🎙 {c}
         </span>
       ))}
@@ -69,6 +70,9 @@ export default function SecretaryPanel({
     const offSec = backend.onNamed("secretary://event", (e: any) => {
       // события секретаря помечены областью: мобильный сайт — отдельно
       if (e?.scope && e.scope !== "desktop") return;
+      // сообщение отправлено (в т.ч. из другого окна) — журнал обновляем сразу,
+      // не дожидаясь конца ответа
+      if (e?.type === "message") { reload(); return; }
       if (e?.type === "delta") setStream((s) => s + (e.text ?? ""));
       if (e?.type === "done") {
         setRunning(false);
@@ -169,7 +173,7 @@ export default function SecretaryPanel({
       // insert: расшифровать сервером и положить текст в поле ввода.
       // auto/tool/off: всегда вложением — слышащая модель получит запись как есть,
       // иначе бэкенд расшифрует её (auto) или агент через инструмент transcribe.
-      const asAttachment = (fresh?.secretary_stt_mode ?? "auto") !== "insert";
+      const asAttachment = voiceGoesAsAttachment(fresh?.secretary_stt_mode);
       if (asAttachment) {
         setVoice(rec);
         if (autoSend) void send({ voice: rec });
@@ -202,6 +206,13 @@ export default function SecretaryPanel({
       <header className="head">
         <h1>Агент-секретарь</h1>
         <div className="right">
+          <button
+            className="pill"
+            title="Флоат-ассистент: маленькое окно поверх всех окон"
+            onClick={() => backend.floatOpen().catch((e) => setErr(String(e)))}
+          >
+            🪟 флоат
+          </button>
           <button
             className={`pill ${ttsOn ? "on" : ""}`}
             title={ttsOn ? "озвучка ответов включена — выключить" : "включить озвучку ответов"}
@@ -285,6 +296,18 @@ export default function SecretaryPanel({
             >
               {recording ? "⏹" : "🎙"}
             </button>
+            {running && (
+              <button
+                className="icon stopsec"
+                title="остановить ход секретаря"
+                onClick={() => {
+                  void backend.secretaryStop();
+                  setRunning(false);
+                }}
+              >
+                ⏹
+              </button>
+            )}
             <button className="send" disabled={running || (!text.trim() && !voice)} onClick={() => void send()}>
               ↑
             </button>

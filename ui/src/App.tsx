@@ -17,6 +17,7 @@ import TodoPanel from "./components/TodoPanel";
 import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
 import SkillsPanel from "./components/SkillsPanel";
+import Toasts from "./components/Toasts";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -1450,6 +1451,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* уведомления ядра: «ждёт ответа» / «ответ готов» / «задача выполнена» */}
+      <Toasts backend={backend} />
     </div>
   );
 }

@@ -49,7 +49,10 @@ pub fn start(app: tauri::AppHandle) {
     std::thread::Builder::new()
         .name("moh-api".to_string())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(rt) => rt,
                 Err(e) => {
                     eprintln!("mobile API: runtime не поднялся — {e}");
@@ -97,7 +100,10 @@ fn router(ctx: Ctx) -> Router {
         .route("/api/load_session", post(h_load_session))
         .route("/api/delete_session", post(h_delete_session))
         .route("/api/archive_session", post(h_archive_session))
-        .route("/api/list_archived_sessions", post(h_list_archived_sessions))
+        .route(
+            "/api/list_archived_sessions",
+            post(h_list_archived_sessions),
+        )
         .route("/api/restore_session", post(h_restore_session))
         .route("/api/set_session_profile", post(h_set_session_profile))
         .route("/api/set_session_model", post(h_set_session_model))
@@ -129,7 +135,10 @@ fn router(ctx: Ctx) -> Router {
         .route("/api/todo_queue_list", post(h_todo_queue_list))
         .route("/api/todo_reorder_queue", post(h_todo_reorder_queue))
         .route("/api/todo_start_next", post(h_todo_start_next))
-        .route("/api/todo_remove_from_queue", post(h_todo_remove_from_queue))
+        .route(
+            "/api/todo_remove_from_queue",
+            post(h_todo_remove_from_queue),
+        )
         .route("/api/todo_pin", post(h_todo_pin))
         .route("/api/task_types_list", post(h_task_types_list))
         .route("/api/task_types_upsert", post(h_task_types_upsert))
@@ -142,8 +151,14 @@ fn router(ctx: Ctx) -> Router {
         .route("/api/notes_delete", post(h_notes_delete))
         // ассистент (секретарь): свой журнал и своя озвучка у десктопа и мобильного сайта
         .route("/api/secretary_send", post(h_secretary_send))
-        .route("/api/secretary_messages_list", post(h_secretary_messages_list))
-        .route("/api/secretary_clear_history", post(h_secretary_clear_history))
+        .route(
+            "/api/secretary_messages_list",
+            post(h_secretary_messages_list),
+        )
+        .route(
+            "/api/secretary_clear_history",
+            post(h_secretary_clear_history),
+        )
         .route("/api/tts_speak", post(h_tts_speak))
         .route("/api/stt_status", post(h_stt_status))
         .route("/api/stt_transcribe", post(h_stt_transcribe))
@@ -195,7 +210,11 @@ async fn socket(socket: WebSocket) {
     let forward = tokio::spawn(async move {
         while let Ok(evt) = rx.recv().await {
             // `.into()` — на String (tungstenite ≤0.24) и на Utf8Bytes (0.25+)
-            if sink.send(Message::Text(evt.to_string().into())).await.is_err() {
+            if sink
+                .send(Message::Text(evt.to_string().into()))
+                .await
+                .is_err()
+            {
                 break;
             }
         }
@@ -272,8 +291,7 @@ fn req<T: serde::de::DeserializeOwned>(v: &Value, name: &str) -> Result<T, ApiEr
 }
 
 fn opt<T: serde::de::DeserializeOwned>(v: &Value, name: &str) -> Option<T> {
-    arg(v, name)
-        .and_then(|x| serde_json::from_value(x.clone()).ok())
+    arg(v, name).and_then(|x| serde_json::from_value(x.clone()).ok())
 }
 
 fn ok<T: serde::ser::Serialize>(v: T) -> Json<Value> {
@@ -298,7 +316,9 @@ async fn h_add_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let path = req_str(&b, "path")?;
     let name = opt::<String>(&b, "name");
     let icon = opt::<String>(&b, "icon");
-    crate::add_workspace(state, path, name, icon).map_err(bad).map(ok)
+    crate::add_workspace(state, path, name, icon)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_remove_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -329,7 +349,9 @@ async fn h_restore_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 async fn h_list_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app.state::<AppState>();
     let workspace_id = req_str(&body_json(body), "workspace_id")?;
-    crate::list_sessions(state, workspace_id).map_err(bad).map(ok)
+    crate::list_sessions(state, workspace_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_create_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -350,7 +372,9 @@ async fn h_load_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::load_session(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::load_session(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_delete_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -358,7 +382,9 @@ async fn h_delete_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::delete_session(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::delete_session(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_archive_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -366,13 +392,17 @@ async fn h_archive_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::archive_session(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::archive_session(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_list_archived_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app.state::<AppState>();
     let workspace_id = req_str(&body_json(body), "workspace_id")?;
-    crate::list_archived_sessions(state, workspace_id).map_err(bad).map(ok)
+    crate::list_archived_sessions(state, workspace_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_restore_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -380,7 +410,9 @@ async fn h_restore_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::restore_session(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::restore_session(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_set_session_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -422,10 +454,18 @@ async fn h_run_turn(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let attachments =
         opt::<Vec<harness::attachments::Attachment>>(&b, "attachments").unwrap_or_default();
     let max_rounds = opt::<usize>(&b, "max_rounds");
-    crate::run_turn(app, state, workspace_id, session_id, text, attachments, max_rounds)
-        .await
-        .map_err(bad)
-        .map(ok)
+    crate::run_turn(
+        app,
+        state,
+        workspace_id,
+        session_id,
+        text,
+        attachments,
+        max_rounds,
+    )
+    .await
+    .map_err(bad)
+    .map(ok)
 }
 
 async fn h_stop_turn(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
@@ -446,7 +486,9 @@ async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::context_report(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::context_report(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_session_stats(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -454,7 +496,9 @@ async fn h_session_stats(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::session_stats(state, workspace_id, session_id).map_err(bad).map(ok)
+    crate::session_stats(state, workspace_id, session_id)
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_compact_now(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -462,7 +506,10 @@ async fn h_compact_now(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
-    crate::compact_now(state, workspace_id, session_id).await.map_err(bad).map(ok)
+    crate::compact_now(state, workspace_id, session_id)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_plan_get(_body: Bytes) -> ApiResult {
@@ -506,7 +553,10 @@ async fn h_save_settings(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 async fn h_fetch_models(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app.state::<AppState>();
     let provider_id = req_str(&body_json(body), "provider_id")?;
-    crate::fetch_models(state, provider_id).await.map_err(bad).map(ok)
+    crate::fetch_models(state, provider_id)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 // ── Глобальный Todo ────────────────────────────────────────────────────────────
@@ -610,7 +660,10 @@ async fn h_notes_create(body: Bytes) -> ApiResult {
     let title = req_str(&b, "title")?;
     let content = req_str(&b, "content").unwrap_or_default();
     let tags = opt::<Vec<String>>(&b, "tags");
-    crate::notes_create(title, content, tags).await.map_err(bad).map(ok)
+    crate::notes_create(title, content, tags)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_notes_update(body: Bytes) -> ApiResult {
@@ -619,7 +672,10 @@ async fn h_notes_update(body: Bytes) -> ApiResult {
     let title = opt::<String>(&b, "title");
     let content = opt::<String>(&b, "content");
     let tags = opt::<Vec<String>>(&b, "tags");
-    crate::notes_update(id, title, content, tags).await.map_err(bad).map(ok)
+    crate::notes_update(id, title, content, tags)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_notes_delete(body: Bytes) -> ApiResult {
@@ -648,13 +704,19 @@ async fn h_secretary_messages_list(body: Bytes) -> ApiResult {
     let b = body_json(body);
     let limit = opt::<usize>(&b, "limit");
     let scope = opt::<String>(&b, "scope");
-    crate::secretary_messages_list(limit, scope).await.map_err(bad).map(ok)
+    crate::secretary_messages_list(limit, scope)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_secretary_clear_history(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let app = ctx.app.clone();
     let scope = opt::<String>(&body_json(body), "scope");
-    crate::secretary_clear_history(app, scope).await.map_err(bad).map(ok)
+    crate::secretary_clear_history(app, scope)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_tts_speak(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -662,7 +724,10 @@ async fn h_tts_speak(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let text = req_str(&b, "text")?;
     let scope = opt::<String>(&b, "scope");
-    crate::tts_speak(app, text, scope).await.map_err(bad).map(ok)
+    crate::tts_speak(app, text, scope)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_stt_status(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
@@ -673,7 +738,10 @@ async fn h_stt_status(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
 async fn h_stt_transcribe(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app.state::<AppState>();
     let wav_b64 = req_str(&body_json(body), "wav_b64")?;
-    crate::stt_transcribe(state, wav_b64).await.map_err(bad).map(ok)
+    crate::stt_transcribe(state, wav_b64)
+        .await
+        .map_err(bad)
+        .map(ok)
 }
 
 async fn h_app_cfg_get(_body: Bytes) -> ApiResult {

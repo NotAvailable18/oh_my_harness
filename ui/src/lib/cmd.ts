@@ -84,6 +84,9 @@ function stripShell(command: string): string {
     .trim();
 }
 
+/** навигация — не действие: описание должно называть смысл команды, а не cd */
+const NAV = new Set(["cd", "set-location", "push-location", "popd"]);
+
 /** первое, чем команда полезна: сообщение коммита, файл, узор */
 function aboutOf(verb: string, rest: string): string {
   const quoted = (flag: string): string => {
@@ -102,19 +105,29 @@ export function describeCommand(command: string): string {
   const body = stripShell(command);
   if (!body) return "PowerShell";
 
-  // смотрим на первую стадию конвейера: она и есть действие (& — вызов PowerShell,
-  // его резать нельзя)
-  const stage = (body.split(/[|\n;]/)[0] ?? body).trim();
-  const tokens = stage.split(/\s+/).filter(Boolean);
-  const head = tokens[0] === "&" ? tokens[1] ?? "" : tokens[0] ?? "";
-  // вызов вида & '.\node_modules\.bin\vitest.cmd' run — значимо имя исполняемого файла
-  const verb = (clean(head).split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.(cmd|exe|ps1)$/, "");
-  const sub = (tokens.length > 1 ? clean(tokens[tokens[0] === "&" ? 2 : 1]) : "").toLowerCase();
+  // стадии через ; && | и переводы строки; первая содержательная и есть действие
+  // (& — вызов PowerShell, его резать нельзя). Навигационные стадии (cd,
+  // Set-Location) пропускаем: заголовок должен называть смысл, а не смену папки.
+  const stages = body.split(/&&|[|\n;]/).map((s) => s.trim()).filter(Boolean);
+  let sawNav = false;
+  for (const stage of stages) {
+    const tokens = stage.split(/\s+/).filter(Boolean);
+    const head = tokens[0] === "&" ? tokens[1] ?? "" : tokens[0] ?? "";
+    // вызов вида & '.\node_modules\.bin\vitest.cmd' run — значимо имя исполняемого файла
+    const verb = (clean(head).split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.(cmd|exe|ps1)$/, "");
+    const sub = (tokens.length > 1 ? clean(tokens[tokens[0] === "&" ? 2 : 1]) : "").toLowerCase();
+    if (!verb) continue;
+    if (NAV.has(verb)) {
+      sawNav = true;
+      continue;
+    }
 
-  const label = SUBS[verb]?.[sub] ?? VERBS[verb] ?? verb;
-  if (!label) return "PowerShell";
+    const label = SUBS[verb]?.[sub] ?? VERBS[verb] ?? verb;
+    if (!label) continue;
 
-  // если программу вызывают по пути, этот путь — не объект действия, а сама программа
-  const about = /[\\/]/.test(clean(head)) ? "" : aboutOf(verb, tokens.slice(1).join(" "));
-  return about ? `${label} · ${about.slice(0, 40)}` : label;
+    // если программу вызывают по пути, этот путь — не объект действия, а сама программа
+    const about = /[\\/]/.test(clean(head)) ? "" : aboutOf(verb, tokens.slice(1).join(" "));
+    return about ? `${label} · ${about.slice(0, 40)}` : label;
+  }
+  return sawNav ? VERBS.cd : "PowerShell";
 }

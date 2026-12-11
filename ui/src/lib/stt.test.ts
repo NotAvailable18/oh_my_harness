@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { alreadyTranscribed, composerInsert, insertsTranscript, modelHears, sttDot, sttTitle, sttMode } from "./stt";
+import {
+  alreadyTranscribed,
+  composerInsert,
+  insertsTranscript,
+  modelHears,
+  sttDot,
+  sttTitle,
+  sttMode,
+  voiceGoesAsAttachment,
+} from "./stt";
 import type { Attachment, GuiSettings, ModelInfo, SttStatus } from "../types";
 
 function settings(patch: Partial<GuiSettings["stt"]> = {}): GuiSettings {
@@ -51,6 +60,15 @@ describe("stt", () => {
     const att = (text?: string | null): Attachment => ({ kind: "audio", name: "v.wav", mime: "audio/wav", size: 10, text });
     expect(alreadyTranscribed(att("привет"))).toBe(true);
     expect(alreadyTranscribed(att("  "))).toBe(false);
+  });
+
+  it("голос секретаря: insert — транскрипт в поле, остальные режимы — вложением", () => {
+    expect(voiceGoesAsAttachment("insert")).toBe(false);
+    expect(voiceGoesAsAttachment("auto")).toBe(true);
+    expect(voiceGoesAsAttachment("tool")).toBe(true);
+    // режим не задан — как auto (вложение)
+    expect(voiceGoesAsAttachment(undefined)).toBe(true);
+    expect(voiceGoesAsAttachment(null)).toBe(true);
   });
 
   it("composerInsert: сообщение начинается сразу с текста расшифровки", () => {

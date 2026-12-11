@@ -19,6 +19,14 @@ describe("краткая суть команды", () => {
     expect(describeCommand("git push")).toBe("git: отправляем");
   });
 
+  it("смена папки в начале не прячет смысл команды", () => {
+    expect(describeCommand("Set-Location D:\\AI\\Documents\\oh_my_harness\\ui; npm run build")).toBe("скрипт пакетов");
+    expect(describeCommand("cd ui && cargo test")).toBe("тесты Rust");
+    expect(describeCommand("cd ui; cargo test | Select-Object -Last 5")).toBe("тесты Rust");
+    // если содержательного действия нет — честно говорим про навигацию
+    expect(describeCommand("Set-Location C:\\temp")).toBe("меняем папку");
+  });
+
   it("пустая команда не превращается в пустой заголовок", () => {
     expect(describeCommand("")).toBe("PowerShell");
     expect(describeCommand("   ")).toBe("PowerShell");

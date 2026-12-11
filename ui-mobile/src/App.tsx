@@ -6,6 +6,7 @@ import AssistantTab from "./components/AssistantTab";
 import TasksTab from "./components/TasksTab";
 import NotesTab from "./components/NotesTab";
 import SettingsTab from "./components/SettingsTab";
+import NotifyToast from "./components/NotifyToast";
 
 export type Tab = "chat" | "assistant" | "tasks" | "notes" | "settings";
 
@@ -77,6 +78,8 @@ export default function App() {
 
   return (
     <div className="app">
+      {/* уведомления ядра поверх всего: «ждёт ответа» / «ответ готов» */}
+      <NotifyToast />
       <main className="app-main">
         {tab === "chat" && (
           <ChatTab

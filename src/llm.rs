@@ -273,6 +273,25 @@ fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
     haystack.iter().position(|b| *b == needle)
 }
 
+/// Сервер мог не прислать usage в потоке (тогда токены и скорости хода — нули).
+/// В этом случае оцениваем токены по тексту: те же ~3 символа на токен, что и
+/// в сессионной панели; честная помечается не будет, но нули хуже оценки.
+fn estimate_missing_usage(result: &mut ChatResult, system: &str, history: &[Value]) {
+    if result.usage.prompt_tokens + result.usage.completion_tokens > 0 {
+        return;
+    }
+    let est_prompt = crate::session::estimate_tokens(system)
+        + history
+            .iter()
+            .map(crate::session::request_cost)
+            .sum::<usize>();
+    let est_reasoning = crate::session::estimate_tokens(&result.reasoning);
+    let est_answer = crate::session::estimate_tokens(&result.text);
+    result.usage.prompt_tokens = est_prompt;
+    result.usage.completion_tokens = est_answer + est_reasoning;
+    result.usage.reasoning_tokens = est_reasoning;
+}
+
 /// OpenAI-compatible streaming chat with incremental tool_calls accumulation.
 /// `on_delta` receives content and reasoning slices separately.
 pub async fn chat_stream(
@@ -333,6 +352,7 @@ pub async fn chat_stream_opts(
     result.metrics.answer_ms = first_content
         .map(|c| end.duration_since(c).as_millis())
         .unwrap_or(0);
+    estimate_missing_usage(&mut result, system, history);
     result.metrics.prompt_tokens = result.usage.prompt_tokens;
     result.metrics.completion_tokens = result.usage.completion_tokens;
     result.metrics.reasoning_tokens = result.usage.reasoning_tokens;
@@ -360,6 +380,9 @@ async fn http_stream(
         "model": cfg.model,
         "messages": messages,
         "stream": true,
+        // OpenAI-совместимые серверы отдают usage в последнем кадре только по
+        // этому флагу; без него все токен-метрики хода остаются нулевыми.
+        "stream_options": {"include_usage": true},
     });
     if send_tools {
         body["tools"] = json!(crate::mcp::merged(
@@ -579,5 +602,33 @@ mod tests {
         assert_eq!(r.reasoning, "r");
         assert_eq!(r.usage.prompt_tokens, 10);
         assert_eq!(r.usage.reasoning_tokens, 2);
+    }
+
+    #[test]
+    fn estimates_usage_when_server_sends_none() {
+        let mut r = ChatResult {
+            text: "длинный ответ".to_string(),
+            reasoning: "думал".to_string(),
+            tool_calls: Vec::new(),
+            finish: "stop".to_string(),
+            usage: Usage::default(),
+            metrics: RoundMetrics::default(),
+        };
+        let history = vec![json!({"role": "user", "content": "вопрос"})];
+        estimate_missing_usage(&mut r, "система", &history);
+        assert!(
+            r.usage.prompt_tokens > 0,
+            "prompt оценён по системе+истории"
+        );
+        assert!(r.usage.completion_tokens > 0);
+        assert_eq!(
+            r.usage.completion_tokens,
+            r.usage.reasoning_tokens + crate::session::estimate_tokens("длинный ответ")
+        );
+        // серверные usage не перетираются оценкой
+        r.usage.prompt_tokens = 5;
+        r.usage.completion_tokens = 3;
+        estimate_missing_usage(&mut r, "система", &history);
+        assert_eq!((r.usage.prompt_tokens, r.usage.completion_tokens), (5, 3));
     }
 }

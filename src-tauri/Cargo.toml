@@ -13,6 +13,10 @@ tauri-build = { version = "2", features = [] }
 harness = { path = "../" }
 tauri = { version = "2", features = ["tray-icon", "unstable", "webview-data-url"] }
 tauri-plugin-dialog = "2"
+# системные уведомления Windows: тост, когда главное окно свёрнуто/скрыто
+tauri-plugin-notification = "2"
+# реестр HKCU: брендирование тостов (DisplayName/IconUri), чтобы винда показывала «Moh»
+winreg = "0.52"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

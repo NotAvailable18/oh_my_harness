@@ -5,6 +5,8 @@ import { mockBackend } from "../lib/bridge";
 
 async function mount(autoSend: boolean) {
   const backend = mockBackend();
+  // журнал секретаря — состояние модуля: чистим, чтобы не текло между тестами
+  await backend.secretaryClear();
   const cfg = await backend.appCfgGet();
   await backend.appCfgSet({ ...cfg, secretary_auto_send_voice: autoSend });
   const { container } = render(<SecretaryPanel backend={backend} settings={null} />);
@@ -18,8 +20,24 @@ describe("Секретарь: автоотправка голосовой зап
     fireEvent.click(screen.getByTitle(/говорить/));
     await waitFor(() => expect(screen.getByTitle(/остановить/)).toBeTruthy());
     fireEvent.click(screen.getByTitle(/остановить/));
-    // автоотправка: оптимистичный пузырь с голосом появляется без нажатия «↑»
-    await waitFor(() => expect(container.textContent).toContain("🎙 голосовая запись"));
+    // автоотправка: сообщение появляется в журнале без нажатия «↑»
+    // (событие message подменяет оптимистичный пузырь каноническим из журнала)
+    await waitFor(() => {
+      const user = container.querySelector(".sec-msg.user");
+      expect(user).toBeTruthy();
+      expect(user!.textContent).toContain("voice-");
+    });
+  });
+
+  it("кнопка «стоп» гасит ход секретаря", async () => {
+    const { container } = await mount(false);
+    const ta = container.querySelector("textarea")!;
+    fireEvent.change(ta, { target: { value: "привет" } });
+    fireEvent.keyDown(ta, { key: "Enter" });
+    // во время хода появляется красный «стоп» рядом с «отправить»
+    await waitFor(() => expect(screen.getByTitle(/остановить ход секретаря/)).toBeTruthy());
+    fireEvent.click(screen.getByTitle(/остановить ход секретаря/));
+    await waitFor(() => expect(screen.queryByTitle(/остановить ход секретаря/)).toBeNull());
   });
 
   it("без галочки запись просто ложится в чип, ничего не отправляется", async () => {
@@ -28,6 +46,6 @@ describe("Секретарь: автоотправка голосовой зап
     await waitFor(() => expect(screen.getByTitle(/остановить/)).toBeTruthy());
     fireEvent.click(screen.getByTitle(/остановить/));
     await waitFor(() => expect(container.textContent).toContain("запись ≈"));
-    expect(container.textContent).not.toContain("🎙 голосовая запись");
+    expect(container.querySelector(".sec-msg.user")).toBeNull();
   });
 });

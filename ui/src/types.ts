@@ -96,9 +96,17 @@ export interface AppCfg {
   secretary_stt_mode: string;
   /** после остановки записи сразу отправлять запись без кнопки «отправить» */
   secretary_auto_send_voice?: boolean;
+  /** инструменты секретаря; null — дефолтный набор (backend.secretaryToolsDefault) */
+  secretary_tools?: string[] | null;
   /** автовыполнение todo-списка: после завершения следующая запускается
    *  из всего списка (вне очереди → приоритет → время создания) */
   auto_run_tasks?: boolean;
+}
+
+/** Запись каталога инструментов ядра: имя + описание из схемы. */
+export interface ToolEntry {
+  name: string;
+  description: string;
 }
 
 /** Движок TTS с сервера (GET {base}/engines/tts → backends[]). */

@@ -25,6 +25,8 @@ pub struct SelfTestBrowser {
 
 impl Drop for SelfTestBrowser {
     fn drop(&mut self) {
+        // Задача-обработчик CDP умирает вместе с нами, а не висит до выхода.
+        self.handler.abort();
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.user_data);
@@ -39,8 +41,8 @@ impl SelfTestBrowser {
             "chrome.exe не найден: установи Google Chrome или укажи путь в CHROME_PATH".to_string()
         })?;
         let port = free_port().map_err(|e| format!("не удалось занять свободный порт: {e}"))?;
-        let user_data = std::env::temp_dir()
-            .join(format!("moh-selftest-{}-{port}", std::process::id()));
+        let user_data =
+            std::env::temp_dir().join(format!("moh-selftest-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&user_data).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&exe);
         cmd.arg(format!("--remote-debugging-port={port}"))
@@ -65,15 +67,15 @@ impl SelfTestBrowser {
 
     /// Запуск + подключение по CDP + первый tab.
     async fn spawn() -> Result<Self, String> {
-        let (child, user_data, ws) = tokio::task::spawn_blocking(SelfTestBrowser::spawn_blocking_part)
+        let (child, user_data, ws) =
+            tokio::task::spawn_blocking(SelfTestBrowser::spawn_blocking_part)
+                .await
+                .map_err(|e| format!("задача запуска chrome упала: {e}"))??;
+        let (browser, mut handler) = Browser::connect(&ws)
             .await
-            .map_err(|e| format!("задача запуска chrome упала: {e}"))??;
-        let (browser, mut handler) =
-            Browser::connect(&ws).await.map_err(|e| format!("CDP connect: {e}"))?;
+            .map_err(|e| format!("CDP connect: {e}"))?;
         // Handler обязан вычитываться, иначе команды зависают.
-        let handler_task = tokio::spawn(async move {
-            while handler.next().await.is_some() {}
-        });
+        let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
         let page = browser
             .new_page("about:blank")
             .await
@@ -135,7 +137,9 @@ pub async fn run(action: String, args: Value, out_dir: PathBuf) -> Result<String
         let b = SelfTestBrowser::spawn().await?;
         *g = Some(b);
     }
-    let st = g.as_mut().ok_or_else(|| "браузер не поднялся".to_string())?;
+    let st = g
+        .as_mut()
+        .ok_or_else(|| "браузер не поднялся".to_string())?;
     match action.as_str() {
         "open_url" => {
             let url = arg_str(&args, "url")?;
@@ -166,7 +170,10 @@ pub async fn run(action: String, args: Value, out_dir: PathBuf) -> Result<String
                 .type_str(&text)
                 .await
                 .map_err(|e| format!("type failed «{sel}»: {e}"))?;
-            Ok(format!("введено {} символов в «{sel}»", text.chars().count()))
+            Ok(format!(
+                "введено {} символов в «{sel}»",
+                text.chars().count()
+            ))
         }
         "screenshot" => {
             let rel = arg_str(&args, "path")?;
@@ -237,7 +244,8 @@ fn wait_debugger(port: u16, timeout: Duration) -> Result<String, String> {
                     let body = String::from_utf8_lossy(&buf);
                     if let Some((_, json)) = body.split_once("\r\n\r\n") {
                         if let Ok(v) = serde_json::from_str::<Value>(json) {
-                            if let Some(ws) = v.get("webSocketDebuggerUrl").and_then(Value::as_str) {
+                            if let Some(ws) = v.get("webSocketDebuggerUrl").and_then(Value::as_str)
+                            {
                                 return Ok(ws.to_string());
                             }
                         }

@@ -1,50 +1,46 @@
-# Стек
+# 02 — Стек
 
-Решение по файлам: `Cargo.toml`, `src-tauri/Cargo.toml`, `package.json`, `ui/package.json`,
-`ui/vite.config.ts`, `ui/tsconfig.json`, `src-tauri/tauri.conf.json`.
+## Языки и рантаймы
 
-## Rust — ядро (crate `harness`, edition 2021)
+- **Rust** edition 2021 (корневой crate `harness` + отдельный workspace `src-tauri`/`moh-shell`)
+- **TypeScript / React 18** (два Vite-проекта: `ui/` десктоп, `ui-mobile/` мобильный)
+- **Node.js** v26.x (проверено на v26.13.0), npm
 
-| crate | зачем |
-|---|---|
-| `tokio` 1 (`rt-multi-thread`, `macros`, `time`, `process`, `io-util`, `io-std`) | агентный цикл, стриминг, запуск shell |
-| `reqwest` 0.12 (no default features; `stream`, `json`, `rustls-tls`) | OpenAI-compatible SSE-запросы |
-| `serde` + `serde_json` | JSONL-сессии, схемы инструментов, конфиги |
-| `anyhow` | ошибки по всему ядру |
-| `chrono` (feature `serde`) | метки времени сессий/архива |
-| `dirs` | домашние/прикладные пути |
-| `futures-util` | потоки SSE |
-| `xcap` 0.9 | снимки экранов/окон (Windows 8.1+, X11, macOS) — Phase 3 |
-| `base64` 0.22 | PNG/аудио в `image_url` / `input_audio` |
-| `cpal` 0.18.2 | нативный захват микрофона → WAV PCM16 (вместо WebM из MediaRecorder) |
+## Rust — ключевые зависимости (Cargo.toml)
 
-Конвенция проекта: никаких лишних зависимостей — только tokio/reqwest/serde/anyhow/chrono
-(+ xcap, base64, cpal, dirs).
+| Crate | Версия | Назначение |
+|---|---|---|
+| tokio | 1 | async-рантайм (rt-multi-thread, process, net) |
+| reqwest | 0.12 | HTTP/SSE к LLM, rustls-tls |
+| serde / serde_json | 1 | сериализация |
+| rusqlite | 0.31 (bundled) | глобальный Todo (todo.db) |
+| rmcp | 3.12.1 | MCP-клиент (transport-child-process) |
+| xcap | 0.9 | снимки экрана/окон |
+| image | 0.25 (png) | PNG-ресайз снимков |
+| cpal | 0.18.2 | звук (микрофон/STT) |
+| windows | 0.62 | DPI-awareness, память процесса |
+| anyhow / chrono / dirs / base64 / futures-util | — | утилиты |
 
-## Rust — GUI-оболочка (`src-tauri`, пакет `moh-shell`, отдельный `[workspace]`)
+Особенность: `[profile.dev.package."ring"]` и `"libsqlite3-sys"` с `debug = false` —
+обход D8050 (длинная командная строка cl.exe в debug); override продублирован в
+`src-tauri/Cargo.toml` (отдельный workspace).
 
-- `tauri` 2 с feature `tray-icon` (трей: «Показать/скрыть», «Выход»); `build.rs` → `tauri-build`.
-- `tauri-plugin-dialog` 2 — выбор папки проекта (браузерные `confirm/alert` в WebView2 не используются).
-- `harness = { path = "../" }` — оболочка переиспользует то же ядро.
-- `src-tauri/.cargo/config.toml`: `target-dir = "../target"` — MSVC падает (D8050) на длинных
-  путях `src-tauri/target/...` при компиляции C из `ring`.
+## GUI — src-tauri (moh-shell)
 
-## Frontend (`ui`, `moh-ui`)
+- tauri 2 (tray-icon, unstable, webview-data-url), tauri-plugin-dialog 2
+- chromiumoxide 0.9 — встроенный браузер
+- axum 0.7 + tower-http 0.5 — HTTP/WS-мост для ui-mobile (:8787)
 
-- **React 18** + **TypeScript 5.6** (`strict`, `noEmit`, `jsx: react-jsx`, target ES2022).
-- **Vite 5.4** (dev-сервер на `127.0.0.1:5173`, `strictPort`, build target `es2021`, outDir `dist`);
-  watch игнорирует `.tmpdir`/`*.tmp`, иначе chokidar ловит EBUSY от write/edit и роняет сервер.
-- `@tauri-apps/api` ^2.1 — invoke/события; `@tauri-apps/cli` ^2.13 в корневом package.json.
-- Тесты: **vitest 2** (environment `jsdom`, `include: src/**/*.test.{ts,tsx}`) + `@testing-library/react` 16.
+## Фронтенд — ui/ (moh-ui)
 
-## Прочее
+- react/react-dom ^18.3.1, three ^0.187, mermaid ^12.4.1
+- vite ^5.4, typescript ^5.6, vitest ^2.1 + @testing-library/react ^16, jsdom ^25
 
-- Иконки: Node-скрипты `src-tauri/make-icon.mjs` / `make-ico.mjs` (PNG-in-ICO), `assets/make_icon.py`;
-  полный набор `src-tauri/icons/` (Win/macOS/iOS/Android). `bundle.active = false` — установщика нет.
-- Отладка окна: `run_debug.ps1` (сборка + vite + `target/debug/moh-shell.exe`).
-- LLM-транспорт: OpenAI-compatible chat completions с SSE; разбираются `reasoning_content` /
-  `reasoning` / `reasoning_text`, `tool_calls` накапливаются по `index`, `usage.timings` (llama.cpp).
+## ui-mobile/ (moh-mobile)
 
-## Версии на этой машине
+- react/react-dom ^18.3, vite ^5.4, typescript ^5.6 — отдельный mobile-first проект,
+  свои стили/компоненты; тестов нет.
 
-rustc 1.99.1, cargo 1.99.1, node v26.13.0. pwsh не установлен → `exec` использует Windows PowerShell.
+## Корневой package.json (oh-my-harness)
+
+- @tauri-apps/cli ^2.13.0 (dev), скрипты-прокси в ui/ и ui-mobile/

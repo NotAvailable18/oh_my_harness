@@ -3,9 +3,9 @@
 
 use harness::agent::{self, StreamEvent};
 use harness::config::{data_root, discover_root, gui_dir, migrate_gui, Config};
-use harness::providers::{self, GuiSettings, ModelInfo};
 use harness::profiles::{self, Profile};
-use harness::session::{Session, session_model, session_profile, session_provider};
+use harness::providers::{self, GuiSettings, ModelInfo};
+use harness::session::{session_model, session_profile, session_provider, Session};
 use harness::skills::{SkillRegistry, SkillScope};
 use harness::tools;
 use harness::workspaces::{self, ArchivedWorkspace, ProjectDirs, SessionMeta, Workspace};
@@ -15,6 +15,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 
 mod api;
 mod embedded_browser;
@@ -33,6 +34,9 @@ struct AppState {
     /// отмена хода: «стоп» в GUI поднимает этот флаг, цикл смотрит на него
     /// на каждом фрагменте потока, а не только между раундами
     stop: harness::cancel::StopRef,
+    /// отмена хода секретаря: свой флаг, чтобы «стоп» у секретаря не гасил
+    /// чат и наоборот (секретарь может работать, пока чат молчит, и наоборот)
+    sec_stop: harness::cancel::StopRef,
     /// отмена хода отдельной задачи: task_id → её флаг. «Остановить» на карточке
     /// задачи гасит именно её ход, не трогая чат и другие задачи
     task_stops: std::sync::Mutex<std::collections::HashMap<i64, harness::cancel::StopRef>>,
@@ -57,43 +61,52 @@ struct FileIndexState {
 
 /// Инструкция про план сессии — добавляется в системный промпт сессий,
 /// запущенных из глобального Todo (`todo_start`).
-const PLAN_INSTRUCTION: &str = "Если задача сложная (больше одного шага) — вызови `plan_set` в начале \
+const PLAN_INSTRUCTION: &str =
+    "Если задача сложная (больше одного шага) — вызови `plan_set` в начале \
 работы (название плана + список шагов), затем по ходу продвижения отмечай шаги через \
 `plan_update_step` (`doing` при начале шага, `done` по завершении; можно `skipped`). \
 Это нужно для отображения прогресса пользователю.";
 
-/// Секретарь: единый чат без сессий, только Todo и Заметки, без exec/file-инструментов.
-const SECRETARY_PROMPT: &str = "Ты — агент-секретарь харнесса «Moh». Ты ведёшь один непрерывный чат \
-с пользователем и помогаешь с его задачами и заметками. Ты НЕ пишешь код и НЕ трогаешь файлы: \
-твои инструменты — project_list (список проектов), глобальный Todo (todo_list/todo_get/todo_add/todo_update/todo_delete/\
-todo_start/todo_stop/todo_complete/todo_queue_list/todo_remove_from_queue) и Заметки \
-(note_list/note_get/note_create/note_update/note_delete). \
-Отвечай коротко по-русски. Список проектов (имя и путь) — tool project_list. \
-Запуская задачу (todo_start), сначала убедишись, что у неё есть \
+/// Секретарь: единый чат без сессий. Набор инструментов — из config.json
+/// (`secretary_tools`, редактор в Настройках → Секретарь); промпт перечисляет
+/// именно доступные инструменты, подсказки по usage — только если соответствующий
+/// инструмент выдан.
+fn secretary_prompt(tools: &[String]) -> String {
+    let mut p = String::from(
+        "Ты — агент-секретарь харнесса «Moh». Ты ведёшь один непрерывный чат \
+с пользователем и помогаешь с его задачами и заметками. Базово ты НЕ пишешь код \
+и НЕ трогаешь файлы — но набор инструментов может быть расширен настройками. \
+Отвечай коротко по-русски. Твои инструменты: ",
+    );
+    p.push_str(&tools.join(", "));
+    p.push('.');
+    if tools.iter().any(|t| t == "project_list") {
+        p.push_str(" Список проектов (имя и путь) — tool project_list.");
+    }
+    if tools.iter().any(|t| t == "todo_start") {
+        p.push_str(
+            " Запуская задачу (todo_start), сначала убедись, что у неё есть \
 workspace_path (проект): возьми путь из project_list; если непонятно, в какой проект \
-ставить — спроси. \
-Задаче, которую ты создаёшь для запуска, обязательно заполни prompt — «что надо сделать».";
+ставить — спроси. Задаче, которую ты создаёшь для запуска, обязательно заполни prompt \
+— «что надо сделать».",
+        );
+    }
+    p
+}
 
-const SECRETARY_TOOLS: &[&str] = &[
-    "project_list",
-    "todo_list",
-    "todo_get",
-    "todo_add",
-    "todo_update",
-    "todo_delete",
-    "todo_start",
-    "todo_stop",
-    "todo_complete",
-    "todo_queue_list",
-    "todo_remove_from_queue",
-    "note_list",
-    "note_get",
-    "note_create",
-    "note_update",
-    "note_delete",
-    // голос: в режиме `tool` запись приходит вложением — агент расшифрует сам
-    "transcribe",
-];
+/// Дефолтные инструменты секретаря для редактора настроек: в config.json
+/// `secretary_tools: null` означает именно этот набор.
+#[tauri::command]
+fn secretary_tools_default() -> Vec<String> {
+    harness::appcfg::default_secretary_tools()
+}
+
+/// Каталог инструментов ядра (имя + описание из схемы): редактор настроек
+/// показывает список с поиском, описания не дублируются руками.
+#[tauri::command]
+fn tool_catalog() -> Vec<harness::tools::ToolEntry> {
+    harness::tools::catalog()
+}
 
 /// Пути данных проекта (созданы; старые данные из папки проекта переезжают сюда).
 fn project(state: &AppState, ws: &Workspace) -> ProjectDirs {
@@ -140,7 +153,11 @@ fn project_slug(state: &AppState, workspace_id: Option<&str>) -> Result<Option<S
         Some(id) => {
             let ws = find_ws(state, id)?;
             let dirs = project(state, &ws);
-            Ok(dirs.root.file_name().and_then(|s| s.to_str()).map(String::from))
+            Ok(dirs
+                .root
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(String::from))
         }
     }
 }
@@ -186,8 +203,11 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 fn mic_start(state: State<AppState>, silence_ms: Option<u64>) -> Result<(), String> {
     let mut slot = state.mic.lock().map_err(err)?;
-    if slot.is_some() {
-        return Ok(());
+    // Устаревший слот: прошлая запись не была забрана mic_stop (например, VAD
+    // авто-останов по тишине, а GUI не обработал событие) — выбрасываем её,
+    // иначе новая запись молча не стартовала бы и авто-останов не пришёл бы.
+    if let Some(mut old) = slot.take() {
+        harness::mic::stop(&mut old);
     }
     *slot = Some(harness::mic::start_with_vad(silence_ms.unwrap_or(0)).map_err(err)?);
     Ok(())
@@ -206,11 +226,86 @@ fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
     main_window(&app)?.hide().map_err(err)
 }
 
+/// Флоат-ассистент: отдельное окно (label `float`), которое всегда поверх других —
+/// главное окно можно спрятать, останется только флоат. Закрытие скрывает окно
+/// (приложение живёт в трей), повторный вызов показывает его обратно.
+const FLOAT_LABEL: &str = "float";
+const FLOAT_W: f64 = 380.0;
+const FLOAT_H: f64 = 520.0;
+
+fn float_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window(FLOAT_LABEL)
+}
+
+// ВАЖНО: async — на Windows создание окна из синхронной команды вызывает
+// deadlock WebView2 (wry#583): HWND появляется, а контроллер webview не
+// инициализируется — получается белое окно. Асинхронная команда выполняется
+// вне main thread, deadlock уходит.
+#[tauri::command]
+async fn float_open(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = float_window(&app) {
+        w.show().map_err(err)?;
+        w.set_focus().ok();
+        return Ok(());
+    }
+    let w = tauri::WebviewWindowBuilder::new(
+        &app,
+        FLOAT_LABEL,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Moh — флоат-ассистент")
+    .inner_size(FLOAT_W, FLOAT_H)
+    .min_inner_size(300.0, 360.0)
+    .decorations(false)
+    .always_on_top(true)
+    .resizable(true)
+    // НЕ прозрачное: через скруглённые вырезы прозрачного окна проступал
+    // бэкграунд позади и радиус не совпадал с панелью. Окно непрозрачное,
+    // скругление даёт DWM, тёмный фон — чтобы не мигало белым при загрузке.
+    .background_color(tauri::window::Color(18, 20, 28, 255))
+    .build()
+    .map_err(err)?;
+    // правый нижний угол основного монитора: флоат не перекрывает центр экрана
+    if let Ok(Some(mon)) = w.primary_monitor() {
+        let scale = mon.scale_factor();
+        let size = mon.size();
+        let x = mon.position().x as f64 + (size.width as f64 - FLOAT_W - 24.0) * scale;
+        let y = mon.position().y as f64 + (size.height as f64 - FLOAT_H - 64.0) * scale;
+        let _ = w.set_position(tauri::PhysicalPosition::new(
+            x.max(0.0) as i32,
+            y.max(0.0) as i32,
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn float_close(app: tauri::AppHandle) -> Result<(), String> {
+    match float_window(&app) {
+        Some(w) => w.hide().map_err(err),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn float_state(app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(float_window(&app)
+        .map(|w| w.is_visible().unwrap_or(false))
+        .unwrap_or(false))
+}
+
 /// Файлы проекта для правой панели: список с типами (text/image/other).
 #[tauri::command]
-fn project_files(state: State<AppState>, workspace_id: String, limit: Option<usize>) -> Result<Vec<harness::files::FileEntry>, String> {
+fn project_files(
+    state: State<AppState>,
+    workspace_id: String,
+    limit: Option<usize>,
+) -> Result<Vec<harness::files::FileEntry>, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    Ok(harness::files::list(&ws.path, limit.unwrap_or(harness::files::MAX_FILES)))
+    Ok(harness::files::list(
+        &ws.path,
+        limit.unwrap_or(harness::files::MAX_FILES),
+    ))
 }
 
 /// Текстовый файл проекта для просмотра (с подсветкой в панели).
@@ -237,6 +332,14 @@ fn read_text(
 #[tauri::command]
 fn stop_turn(state: State<AppState>) -> bool {
     state.stop.stop();
+    true
+}
+
+/// «Стоп» у секретаря: у него свой флаг (`sec_stop`) — остановка хода
+/// секретаря не гасит чат и задачи, и наоборот.
+#[tauri::command]
+fn secretary_stop(state: State<AppState>) -> bool {
+    state.sec_stop.stop();
     true
 }
 
@@ -339,28 +442,43 @@ fn list_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<Ses
 /// Удалить сессию: файл jsonl стирается. Медиа остаётся — на него могут
 /// ссылаться другие чаты этого проекта.
 #[tauri::command]
-fn delete_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+fn delete_session(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::delete_session(&state.data, &ws, &session_id).map_err(err)
 }
 
 /// Сессию в архив проекта: файл переезжает в `archive_sessions/`, из списка пропадает.
 #[tauri::command]
-fn archive_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+fn archive_session(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::archive_session(&state.data, &ws, &session_id).map_err(err)
 }
 
 /// Архивированные сессии проекта (для раздела «Архив сессий» в сайдбаре).
 #[tauri::command]
-fn list_archived_sessions(state: State<AppState>, workspace_id: String) -> Result<Vec<SessionMeta>, String> {
+fn list_archived_sessions(
+    state: State<AppState>,
+    workspace_id: String,
+) -> Result<Vec<SessionMeta>, String> {
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::list_archived_sessions(&state.data, &ws).map_err(err)
 }
 
 /// Вернуть сессию из архива.
 #[tauri::command]
-fn restore_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<bool, String> {
+fn restore_session(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::restore_session(&state.data, &ws, &session_id).map_err(err)
 }
@@ -368,19 +486,30 @@ fn restore_session(state: State<AppState>, workspace_id: String, session_id: Str
 /// Таймлайн сессии для GUI: сообщения, раздумья, вызовы инструментов с выводами
 /// и сохранённое медиа (для предпросмотра картинок и голоса).
 #[tauri::command]
-fn load_session(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Vec<Value>, String> {
+fn load_session(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<Vec<Value>, String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let path = session_file(&dirs, &ws, &session_id);
     let session = Session::load(path).map_err(err)?;
     // media лежит в корне папки данных: `<exe>/.moh/projects/<проект>/media/…`
-    Ok(harness::session::timeline_blocks(&session.messages, &dirs.root))
+    Ok(harness::session::timeline_blocks(
+        &session.messages,
+        &dirs.root,
+    ))
 }
 
 /// Превью PNG из папки данных проекта (`temp/…png` после screenshot-инструмента)
 /// или из старой папки `<проект>/shots`. `None`, если файла нет или он крупнее лимита.
 #[tauri::command]
-fn read_image(state: State<AppState>, workspace_id: String, rel: String) -> Result<Option<String>, String> {
+fn read_image(
+    state: State<AppState>,
+    workspace_id: String,
+    rel: String,
+) -> Result<Option<String>, String> {
     let ws = find_ws(&state, &workspace_id)?;
     let clean = rel.replace('\\', "/").trim_start_matches('/').to_string();
     if clean.split('/').any(|part| part == ".." || part.is_empty()) {
@@ -409,8 +538,15 @@ fn create_session(
     let chosen = profile
         .or_else(|| Some(providers::load_settings(&state.conf).profile_id))
         .filter(|p| profiles::find(&profiles, Some(p)).is_some());
-    workspaces::create_session(&state.data, &ws, title.as_deref(), chosen.as_deref(), provider.as_deref(), model.as_deref())
-        .map_err(err)
+    workspaces::create_session(
+        &state.data,
+        &ws,
+        title.as_deref(),
+        chosen.as_deref(),
+        provider.as_deref(),
+        model.as_deref(),
+    )
+    .map_err(err)
 }
 
 /// Список профилей (встроенные + пользовательские).
@@ -442,7 +578,8 @@ fn set_session_model(
     model_id: String,
 ) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
-    workspaces::set_session_model(&state.data, &ws, &session_id, &provider_id, &model_id).map_err(err)
+    workspaces::set_session_model(&state.data, &ws, &session_id, &provider_id, &model_id)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -462,7 +599,10 @@ fn list_mcp(state: State<AppState>) -> Vec<harness::mcp::McpServer> {
 }
 
 #[tauri::command]
-fn save_mcp(state: State<AppState>, server: harness::mcp::McpServer) -> Result<harness::mcp::McpServer, String> {
+fn save_mcp(
+    state: State<AppState>,
+    server: harness::mcp::McpServer,
+) -> Result<harness::mcp::McpServer, String> {
     harness::mcp::upsert_server(&state.conf, server).map_err(err)
 }
 
@@ -474,7 +614,10 @@ fn delete_mcp(state: State<AppState>, id: String) -> Result<bool, String> {
 /// tools/list по-настоящему: поднимает сервер, спрашивает его и сохраняет список —
 /// именно этот список потом попадает в контекст включённого профиля.
 #[tauri::command]
-async fn mcp_tools(state: State<'_, AppState>, id: String) -> Result<Vec<harness::mcp::McpTool>, String> {
+async fn mcp_tools(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<harness::mcp::McpTool>, String> {
     let servers = harness::mcp::load_servers(&state.conf).map_err(err)?;
     let server = match harness::mcp::find(&servers, &id) {
         Some(s) => s.clone(),
@@ -492,9 +635,15 @@ async fn mcp_tools(state: State<'_, AppState>, id: String) -> Result<Vec<harness
 }
 
 /// Серверы, включённые в профиль хода: пусто — MCP не занимает контекст.
-fn mcp_for(conf: &std::path::Path, profiles: &[Profile], profile_id: &str) -> Vec<harness::mcp::McpServer> {
+fn mcp_for(
+    conf: &std::path::Path,
+    profiles: &[Profile],
+    profile_id: &str,
+) -> Vec<harness::mcp::McpServer> {
     let servers = harness::mcp::load_servers(conf).unwrap_or_default();
-    let mcp = profiles::find(profiles, Some(profile_id)).map(|p| p.mcp.clone()).unwrap_or_default();
+    let mcp = profiles::find(profiles, Some(profile_id))
+        .map(|p| p.mcp.clone())
+        .unwrap_or_default();
     harness::mcp::enabled_servers(&servers, &mcp)
 }
 
@@ -531,14 +680,19 @@ fn session_ctx(
     let session = Session::load(session_path.clone()).map_err(err)?;
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    let mut cfg =
+        settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     // скилы: активный проект — папка данных этой сессии; реестр пересканируется
     // и инжектится в конфиг (агент регистрирует list_skills/load_skill динамически)
-    let slug = dirs.root.file_name().and_then(|s| s.to_str()).map(String::from);
+    let slug = dirs
+        .root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(String::from);
     refresh_skills(state, slug.as_deref());
     cfg.skills = Some(state.skills.clone());
     Ok((cfg, session))
@@ -547,7 +701,11 @@ fn session_ctx(
 /// Сводка по сессии для нижней панели: метрики записанных ходов (ходы, шаги, токены,
 /// время модели/инструментов) плюс бюджет и модель.
 #[tauri::command]
-fn session_stats(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
+fn session_stats(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<Value, String> {
     let (cfg, session) = session_ctx(&state, &workspace_id, &session_id)?;
     let mut settings = providers::load_settings(&state.conf);
     apply_session_binding(&mut settings, &session.messages);
@@ -573,7 +731,11 @@ async fn compact_now(
         .await
         .ok_or_else(|| "сжимать нечего: история короткая или конспект не получился".to_string())?;
     session
-        .push(harness::session::compact_line(&sum.text, sum.covered, sum.count))
+        .push(harness::session::compact_line(
+            &sum.text,
+            sum.covered,
+            sum.count,
+        ))
         .map_err(err)?;
     Ok(json!({
         "covered": sum.covered,
@@ -585,7 +747,11 @@ async fn compact_now(
 /// Что занимает контекст: системный промпт, схемы инструментов, история (+конспект
 /// сжатия), бюджет и модель. Для нижней панели метрик.
 #[tauri::command]
-fn context_report(state: State<AppState>, workspace_id: String, session_id: String) -> Result<Value, String> {
+fn context_report(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+) -> Result<Value, String> {
     let ws = find_ws(&state, &workspace_id)?;
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
@@ -593,7 +759,8 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     let session = Session::load(session_path.clone()).map_err(err)?;
     apply_session_binding(&mut settings, &session.messages);
     let profiles = profiles::load_profiles(&state.conf);
-    let mut cfg = settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
+    let mut cfg =
+        settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
     cfg.media_dir = dirs.root.clone();
@@ -601,12 +768,17 @@ fn context_report(state: State<AppState>, workspace_id: String, session_id: Stri
     let system = harness::prompt::build_system_prompt(&cfg);
     let schemas = tools::schemas_for(&cfg.allowed_tools);
     let summary = harness::session::read_summary(&session.messages);
-    let mut rep = harness::session::breakdown(&system, &schemas, &session.messages, summary.as_ref());
+    let mut rep =
+        harness::session::breakdown(&system, &schemas, &session.messages, summary.as_ref());
     rep["budget"] = json!(cfg.context_budget_tokens);
     // откуда бюджет: окно активной модели или настройка
     rep["budgetSource"] = json!(providers::context_source(settings.active_model()));
     rep["model"] = json!(cfg.model);
-    rep["messages_total"] = json!(session.messages.iter().filter(|m| !harness::session::is_meta(m)).count());
+    rep["messages_total"] = json!(session
+        .messages
+        .iter()
+        .filter(|m| !harness::session::is_meta(m))
+        .count());
     Ok(rep)
 }
 
@@ -622,7 +794,10 @@ fn save_settings(state: State<AppState>, settings: GuiSettings) -> Result<(), St
 
 /// Live model discovery: GET {base_url}/models, results stored back into settings.
 #[tauri::command]
-async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result<Vec<ModelInfo>, String> {
+async fn fetch_models(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<Vec<ModelInfo>, String> {
     let mut settings = providers::load_settings(&state.conf);
     let provider = settings
         .providers
@@ -634,7 +809,10 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
     let merged = providers::merge_models(&provider.models, fetched);
     if let Some(p) = settings.providers.iter_mut().find(|p| p.id == provider_id) {
         p.models = merged.clone();
-        if p.selected_model.as_deref().is_none_or(|m| !merged.iter().any(|x| x.id == m)) {
+        if p.selected_model
+            .as_deref()
+            .is_none_or(|m| !merged.iter().any(|x| x.id == m))
+        {
             // активная — первая живая; «остановленные» (missing) в конец
             p.selected_model = merged
                 .iter()
@@ -645,6 +823,132 @@ async fn fetch_models(state: State<'_, AppState>, provider_id: String) -> Result
     }
     providers::save_settings(&state.conf, &settings).map_err(err)?;
     Ok(merged)
+}
+
+/// Уведомление всем клиентам: событие `moh://notify` (в окне и во флоате — тост,
+/// по WS — мобильный сайт) + системный тост Windows, только когда главное окно
+/// не видно (свёрнуто/скрыто) — на экране пользователь и так видит карточку/ответ.
+fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str) {
+    let payload = json!({ "kind": kind, "title": title, "body": body });
+    api::bus_send("moh://notify", payload.clone());
+    app.emit("moh://notify", payload).ok();
+    let hidden = main_window(app)
+        .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+        .unwrap_or(true);
+    if hidden {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
+/// Тело уведомления — «живой» превью ответа, а не сырой текст: вырезаем
+/// fenced-код, маркеры markdown и ссылки, берём первый осмысленный фрагмент
+/// до ~max символов по границе слова. Пустой вход → пустая строка (вызов
+/// решит, слать ли); ответ целиком из кода → человеческая заглушка.
+fn notify_excerpt(s: &str, max: usize) -> String {
+    if s.trim().is_empty() {
+        return String::new();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut in_fence = false;
+    for line in s.lines() {
+        let t = line.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let cleaned = clean_markdown_line(t);
+        if !cleaned.is_empty() {
+            parts.push(cleaned);
+        }
+    }
+    let flat = parts
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if flat.is_empty() {
+        return "готово — в ответе был код, подробности в чате".to_string();
+    }
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut cut: String = flat.chars().take(max).collect();
+    if let Some(sp) = cut.rfind(' ') {
+        cut.truncate(sp);
+    }
+    format!("{}…", cut.trim())
+}
+
+/// Строка без markdown: заголовки, цитаты, маркеры списков, код, жирный, ссылки.
+fn clean_markdown_line(t: &str) -> String {
+    let mut l = t.to_string();
+    while let Some(rest) = l.strip_prefix('#') {
+        l = rest.trim_start().to_string();
+    }
+    if let Some(rest) = l.strip_prefix('>') {
+        l = rest.trim_start().to_string();
+    }
+    // маркеры списков: "- item", "* item", "+ item", "1. item"; звёздочка
+    // без пробела — это не маркер, а часть жирного/курсива
+    if matches!(l.as_bytes().first(), Some(b'-') | Some(b'*') | Some(b'+'))
+        && l.as_bytes().get(1) == Some(&b' ')
+    {
+        l = l[1..].trim_start().to_string();
+    } else if let Some(pos) = l.find('.') {
+        let head = &l[..pos];
+        if !head.is_empty()
+            && head.len() <= 3
+            && head.chars().all(|c| c.is_ascii_digit())
+            && l[pos + 1..].starts_with(' ')
+        {
+            l = l[pos + 1..].trim_start().to_string();
+        }
+    }
+    let l = l.replace('`', "").replace("**", "");
+    strip_md_links(&l)
+}
+
+/// `[text](url)` → `text`; одиночные скобки остаются как есть.
+fn strip_md_links(l: &str) -> String {
+    let chars: Vec<char> = l.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            let mut j = i + 1;
+            let mut text = String::new();
+            let mut closed = false;
+            while j < chars.len() {
+                if chars[j] == ']' && j + 1 < chars.len() && chars[j + 1] == '(' {
+                    closed = true;
+                    break;
+                }
+                text.push(chars[j]);
+                j += 1;
+            }
+            if closed {
+                let mut k = j + 2;
+                let mut depth = 1;
+                while k < chars.len() && depth > 0 {
+                    if chars[k] == '(' {
+                        depth += 1;
+                    } else if chars[k] == ')' {
+                        depth -= 1;
+                    }
+                    k += 1;
+                }
+                out.push_str(&text);
+                i = k;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.trim().to_string()
 }
 
 /// Один ход: текст + вложения, прогресс приходит как `moh://event`.
@@ -699,14 +1003,33 @@ async fn run_text(
         cfg.max_tool_rounds = r.max(cfg.max_tool_rounds);
     }
     // скилы: активный проект — папка данных проекта этого хода
-    let slug = dirs.root.file_name().and_then(|s| s.to_str()).map(String::from);
+    let slug = dirs
+        .root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(String::from);
     refresh_skills(&state, slug.as_deref());
     cfg.skills = Some(state.skills.clone());
 
     // sid в каждом событии: GUI различает ходы разных сессий (задачи в фоне и чат)
+    // acc — накопленный ответ: тело уведомления «ответ готов»
+    let acc = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let acc2 = acc.clone();
     let emit = |ev: &StreamEvent<'_>| {
         let mut payload = event_payload(ev);
         payload["sid"] = json!(session_id);
+        if payload["type"] == "delta" {
+            if let Some(t) = payload["text"].as_str() {
+                acc2.lock().unwrap_or_else(|e| e.into_inner()).push_str(t);
+            }
+        }
+        // вопрос пользователю: ход стоит и ждёт ответа — уведомляем, даже если окно свёрнуто
+        if payload["type"] == "question" {
+            let q = payload["items"][0]["question"]
+                .as_str()
+                .unwrap_or("нужен твой ответ");
+            send_notify(&app, "question", "Агент ждёт ответа", q);
+        }
         api::bus_send("moh://event", payload.clone());
         app.emit("moh://event", payload).ok();
     };
@@ -716,25 +1039,45 @@ async fn run_text(
     let done = json!({"type": "done", "sid": session_id, "error": result.as_ref().err().map(|e| format!("{e:#}"))});
     api::bus_send("moh://event", done.clone());
     app.emit("moh://event", done).ok();
+    match &result {
+        Ok(_) => {
+            let body = notify_excerpt(&acc.lock().unwrap_or_else(|e| e.into_inner()), 140);
+            if !body.is_empty() {
+                send_notify(&app, "answer", "Ответ готов", &body);
+            }
+        }
+        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}")),
+    }
     result.map_err(err)
 }
 
 /// StreamEvent → JSON для webview (общий для чата сессий и секретаря).
 fn event_payload(ev: &StreamEvent<'_>) -> Value {
     match ev {
-        StreamEvent::RoundStart { round, max_rounds, last } => json!({
+        StreamEvent::RoundStart {
+            round,
+            max_rounds,
+            last,
+        } => json!({
             "type": "round",
             "round": round,
             "max": max_rounds,
             "last": last
         }),
         StreamEvent::Reasoning(s) => json!({"type": "reasoning", "text": s}),
-        StreamEvent::ReasoningEnd { chars, ms } => json!({"type": "reasoning_end", "chars": chars, "ms": ms}),
+        StreamEvent::ReasoningEnd { chars, ms } => {
+            json!({"type": "reasoning_end", "chars": chars, "ms": ms})
+        }
         StreamEvent::Delta(s) => json!({"type": "delta", "text": s}),
         StreamEvent::ToolStart { name, arguments } => {
             json!({"type": "tool_start", "name": name, "arguments": arguments})
         }
-        StreamEvent::ToolEnd { name, ok, ms, output } => {
+        StreamEvent::ToolEnd {
+            name,
+            ok,
+            ms,
+            output,
+        } => {
             json!({"type": "tool_end", "name": name, "ok": ok, "ms": ms, "output": output})
         }
         StreamEvent::RoundEnd { round, stats } => json!({
@@ -748,7 +1091,9 @@ fn event_payload(ev: &StreamEvent<'_>) -> Value {
             "id": id,
             "items": items
         }),
-        StreamEvent::CompactStart { messages } => json!({"type": "compact_start", "messages": messages}),
+        StreamEvent::CompactStart { messages } => {
+            json!({"type": "compact_start", "messages": messages})
+        }
         StreamEvent::CompactEnd {
             messages,
             freed_tokens,
@@ -902,7 +1247,10 @@ async fn todo_add(input: TaskNew) -> Result<harness::db::Task, String> {
 }
 
 #[tauri::command]
-async fn todo_update(id: i64, patch: harness::db::TaskPatch) -> Result<Option<harness::db::Task>, String> {
+async fn todo_update(
+    id: i64,
+    patch: harness::db::TaskPatch,
+) -> Result<Option<harness::db::Task>, String> {
     blocking_db(move || harness::db::update(id, &patch)).await
 }
 
@@ -920,7 +1268,12 @@ async fn todo_start(id: i64) -> Result<Value, String> {
 async fn todo_stop(id: i64, state: State<'_, AppState>) -> Result<Value, String> {
     let out = blocking_db(move || harness::db::stop(id)).await?;
     // гасим и сам ход задачи: db-стоп только помечает статус, генерация жила бы дальше
-    if let Some(flag) = state.task_stops.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+    if let Some(flag) = state
+        .task_stops
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
+    {
         flag.stop();
     }
     Ok(out)
@@ -983,7 +1336,11 @@ async fn notes_get(id: String) -> Result<Option<harness::notes::Note>, String> {
 }
 
 #[tauri::command]
-async fn notes_create(title: String, content: String, tags: Option<Vec<String>>) -> Result<harness::notes::Note, String> {
+async fn notes_create(
+    title: String,
+    content: String,
+    tags: Option<Vec<String>>,
+) -> Result<harness::notes::Note, String> {
     blocking_db(move || harness::notes::create(&title, &content, tags.unwrap_or_default())).await
 }
 
@@ -994,7 +1351,8 @@ async fn notes_update(
     content: Option<String>,
     tags: Option<Vec<String>>,
 ) -> Result<Option<harness::notes::Note>, String> {
-    blocking_db(move || harness::notes::update(&id, title.as_deref(), content.as_deref(), tags)).await
+    blocking_db(move || harness::notes::update(&id, title.as_deref(), content.as_deref(), tags))
+        .await
 }
 
 #[tauri::command]
@@ -1018,7 +1376,11 @@ fn sec_scope(scope: Option<&str>) -> &'static str {
 }
 
 fn secretary_file(app_data: &std::path::Path, scope: &str) -> std::path::PathBuf {
-    app_data.join(if scope == "mobile" { "secretary-mobile.jsonl" } else { "secretary.jsonl" })
+    app_data.join(if scope == "mobile" {
+        "secretary-mobile.jsonl"
+    } else {
+        "secretary.jsonl"
+    })
 }
 
 #[tauri::command]
@@ -1031,7 +1393,10 @@ async fn secretary_messages_list(
 }
 
 #[tauri::command]
-async fn secretary_clear_history(app: tauri::AppHandle, scope: Option<String>) -> Result<usize, String> {
+async fn secretary_clear_history(
+    app: tauri::AppHandle,
+    scope: Option<String>,
+) -> Result<usize, String> {
     let s = sec_scope(scope.as_deref());
     let n = blocking_db(move || harness::db::secretary_clear(s)).await?;
     // чат без сессий: jsonl секретаря тоже обнуляется
@@ -1055,7 +1420,7 @@ async fn secretary_send(
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut atts = attachments.unwrap_or_default();
-    state.stop.reset();
+    state.sec_stop.reset();
     let sc = sec_scope(scope.as_deref());
     let path = secretary_file(&state.app_data, sc);
     let mut session = Session::load(path.clone()).map_err(err)?;
@@ -1066,11 +1431,21 @@ async fn secretary_send(
         state.app_data.clone(),
         path,
         &profiles,
-        state.stop.clone(),
+        state.sec_stop.clone(),
     );
     cfg.profile_id = "secretary".to_string();
-    cfg.profile_prompt = Some(SECRETARY_PROMPT.to_string());
-    cfg.allowed_tools = SECRETARY_TOOLS.iter().map(|t| t.to_string()).collect();
+    // инструменты секретаря — из настроек; None — дефолтный набор.
+    // Пустой список = «ни одного инструмента»: allowed_tools пустой трактует
+    // как «все», поэтому передаём имя, которое не совпадает ни с чем.
+    let sec_tools: Vec<String> = harness::appcfg::load()
+        .secretary_tools
+        .unwrap_or_else(harness::appcfg::default_secretary_tools);
+    cfg.profile_prompt = Some(secretary_prompt(&sec_tools));
+    cfg.allowed_tools = if sec_tools.is_empty() {
+        vec!["__none__".to_string()]
+    } else {
+        sec_tools
+    };
     cfg.mcp_servers = Vec::new();
     cfg.ask = state.ask.clone();
     cfg.media_dir = state.app_data.clone();
@@ -1095,7 +1470,8 @@ async fn secretary_send(
             cfg.vision = mi.images.unwrap_or(false);
             cfg.audio = mi.audio.unwrap_or(false);
             cfg.max_tokens = mi.max_output;
-            cfg.context_budget_tokens = providers::context_budget(Some(mi), settings.context_budget_tokens);
+            cfg.context_budget_tokens =
+                providers::context_budget(Some(mi), settings.context_budget_tokens);
         } else {
             eprintln!("[secretary] модель '{model_id}' не найдена у провайдеров — используется модель по умолчанию");
         }
@@ -1104,31 +1480,51 @@ async fn secretary_send(
     // авто + модель не слышит аудио: СНАЧАЛА расшифровка (STT-сервер), потом в чат
     // уходит транскрипт + закреплённый аудиофайл; агенту — транскрипт с вложением
     let sec_stt_mode = harness::appcfg::load().secretary_stt_mode;
-    let mut echo = text.clone();
+    // Эхо в журнал: только непустые части через перевод строки. Раньше echo
+    // начинался с «\n» при голосовой отправке без текста — в bubble выходила
+    // пустая первая строка.
+    let mut echo_parts: Vec<String> = Vec::new();
+    let typed = text.trim().to_string();
+    if !typed.is_empty() {
+        echo_parts.push(typed);
+    }
     for a in atts.iter_mut() {
-        if a.is_audio() && sec_stt_mode == "auto" && !cfg.audio && cfg.stt.enabled && a.data.is_some() {
+        if a.is_audio()
+            && sec_stt_mode == "auto"
+            && !cfg.audio
+            && cfg.stt.enabled
+            && a.data.is_some()
+        {
             match harness::stt::transcribe_b64(&cfg.stt, a.data.as_deref().unwrap_or("")).await {
                 Ok(tr) => {
                     let tr = tr.text.trim().to_string();
                     if !tr.is_empty() {
                         a.text = Some(tr.clone());
-                        echo.push('\n');
-                        echo.push_str(&tr);
+                        echo_parts.push(tr);
                     } else {
-                        echo.push_str("\n[расшифровка пуста — запись уходит вложением]");
+                        echo_parts
+                            .push("[расшифровка пуста — запись уходит вложением]".to_string());
                     }
                 }
                 Err(e) => {
                     eprintln!("[secretary] расшифровка не удалась: {e:#}");
-                    echo.push_str("\n[расшифровка не удалась — запись уходит вложением]");
+                    echo_parts
+                        .push("[расшифровка не удалась — запись уходит вложением]".to_string());
                 }
             }
         }
         if a.is_audio() || a.is_image() {
-            echo.push_str(&format!("\n[вложение: {}]", a.name));
+            echo_parts.push(format!("[вложение: {}]", a.name));
         }
     }
+    let echo = echo_parts.join("\n");
     harness::db::secretary_append("user", &echo, sc).map_err(err)?;
+    // live-обновление: другие клиенты (флоат, мобильный сайт) видят сообщение
+    // в журнале сразу, не дожидаясь конца ответа — иначе их список обновляется
+    // только на событии done
+    let sent = json!({ "type": "message", "scope": sc, "role": "user", "text": echo });
+    api::bus_send("secretary://event", sent.clone());
+    app.emit("secretary://event", sent).ok();
 
     let answer: std::sync::Arc<std::sync::Mutex<String>> = Default::default();
     let acc = answer.clone();
@@ -1138,6 +1534,13 @@ async fn secretary_send(
         }
         let mut payload = event_payload(&ev);
         payload["scope"] = json!(sc);
+        // вопрос пользователю: ход секретаря стоит и ждёт ответа
+        if payload["type"] == "question" {
+            let q = payload["items"][0]["question"]
+                .as_str()
+                .unwrap_or("нужен твой ответ");
+            send_notify(&app, "question", "Секретарь ждёт ответа", q);
+        }
         api::bus_send("secretary://event", payload.clone());
         app.emit("secretary://event", payload).ok();
     };
@@ -1146,6 +1549,18 @@ async fn secretary_send(
     api::bus_send("secretary://event", done.clone());
     app.emit("secretary://event", done).ok();
     let full = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
+    match &result {
+        Ok(_) if !full.trim().is_empty() => {
+            send_notify(
+                &app,
+                "answer",
+                "Секретарь ответил",
+                &notify_excerpt(&full, 140),
+            );
+        }
+        Err(e) => send_notify(&app, "error", "Ошибка секретаря", &format!("{e:#}")),
+        _ => {}
+    }
     if !full.trim().is_empty() {
         harness::db::secretary_append("assistant", &full, sc).ok();
     }
@@ -1181,7 +1596,11 @@ async fn secretary_send(
 /// Мобильная озвучка следует только мастер-переключателю `tts_enabled`;
 /// десктопная — прежнему гейту с учётом mute.
 #[tauri::command]
-async fn tts_speak(app: tauri::AppHandle, text: String, scope: Option<String>) -> Result<Option<String>, String> {
+async fn tts_speak(
+    app: tauri::AppHandle,
+    text: String,
+    scope: Option<String>,
+) -> Result<Option<String>, String> {
     let cfg = harness::appcfg::load();
     let sc = sec_scope(scope.as_deref());
     let gated = if sc == "mobile" {
@@ -1242,7 +1661,11 @@ fn app_cfg_set(cfg: harness::appcfg::AppCfg) -> Result<harness::appcfg::AppCfg, 
 
 /// Базовая папка скилов области: `global` → `<data>/skills`,
 /// `project` → `<data>/projects/<slug>/skills` (нужен workspace_id).
-fn skill_base(state: &AppState, scope: &str, workspace_id: Option<&str>) -> Result<PathBuf, String> {
+fn skill_base(
+    state: &AppState,
+    scope: &str,
+    workspace_id: Option<&str>,
+) -> Result<PathBuf, String> {
     match scope {
         "global" => Ok(state.data.join("skills")),
         "project" => {
@@ -1259,7 +1682,10 @@ fn skill_base(state: &AppState, scope: &str, workspace_id: Option<&str>) -> Resu
 fn skills_list(state: State<AppState>, workspace_id: Option<String>) -> Result<Value, String> {
     let slug = project_slug(&state, workspace_id.as_deref())?;
     refresh_skills(&state, slug.as_deref());
-    let reg = state.skills.read().map_err(|_| "реестр скилов отравлен".to_string())?;
+    let reg = state
+        .skills
+        .read()
+        .map_err(|_| "реестр скилов отравлен".to_string())?;
     let items: Vec<Value> = reg
         .all()
         .iter()
@@ -1300,8 +1726,8 @@ fn skill_read(
     }
     let base = skill_base(&state, &scope, workspace_id.as_deref())?;
     let path = base.join(&name).join("SKILL.md");
-    let content =
-        std::fs::read_to_string(&path).map_err(|e| format!("не удалось прочитать SKILL.md: {e}"))?;
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("не удалось прочитать SKILL.md: {e}"))?;
     Ok(json!({ "content": content }))
 }
 
@@ -1521,7 +1947,9 @@ fn skills_watcher(app: tauri::AppHandle) {
             if let Ok(mut reg) = state.skills.write() {
                 reg.refresh(&state.data, active.as_deref());
             }
-            let _ = app.emit("moh://event", json!({ "type": "skills_changed" })).ok();
+            let _ = app
+                .emit("moh://event", json!({ "type": "skills_changed" }))
+                .ok();
             api::bus_send("moh://event", json!({ "type": "skills_changed" }));
             // файловый индекс: если он уже построен — сверяем отпечаток корня
             // workspace и пересобираем при изменениях (опрос ~700 мс ≈ дебаунс).
@@ -1546,7 +1974,54 @@ fn skills_watcher(app: tauri::AppHandle) {
     });
 }
 
+// Атрибуция тостов Windows. Без явного AppUserModelID система подписывает
+// уведомления тем приложением, которое запустило процесс (терминал →
+// «Windows PowerShell»), а не Moh. shell32, без лишних крейтов.
+#[cfg(windows)]
+#[link(name = "shell32")]
+extern "system" {
+    fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+}
+
+/// Branding тостов: HKCU\Software\Classes\AppUserModelId\<AUMID> с DisplayName
+/// и IconUri (схема из CommunityToolkit ToastNotificationManagerCompat) —
+/// админ-права не нужны, пишется в HKCU при старте.
+#[cfg(windows)]
+fn windows_toast_identity() {
+    const AUMID: &str = "app.moh.harness";
+    let wid: Vec<u16> = AUMID.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(wid.as_ptr());
+    }
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let Ok((key, _)) = hkcu.create_subkey(format!("Software\\Classes\\AppUserModelId\\{AUMID}"))
+    else {
+        return;
+    };
+    let _ = key.set_value("DisplayName", &"Moh");
+    // иконка: dev — src-tauri/icons рядом с target; packaged — icons рядом с exe
+    let mut icon: Option<std::path::PathBuf> = None;
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for cand in [
+                dir.join(r"..\..\src-tauri\icons\128x128@2x.png"),
+                dir.join(r"icons\128x128@2x.png"),
+            ] {
+                if cand.exists() {
+                    icon = Some(cand);
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(p) = icon {
+        let _ = key.set_value("IconUri", &p.to_string_lossy().to_string());
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    windows_toast_identity();
     let exe = std::env::current_exe().ok();
     let root = discover_root(
         &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -1571,6 +2046,7 @@ fn main() {
     let skills = std::sync::Arc::new(std::sync::RwLock::new(SkillRegistry::scan(&data, None)));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             root,
             data,
@@ -1578,6 +2054,7 @@ fn main() {
             conf,
             mic: std::sync::Mutex::new(None),
             stop: harness::cancel::stop_ref(),
+            sec_stop: harness::cancel::stop_ref(),
             task_stops: std::sync::Mutex::new(std::collections::HashMap::new()),
             ask: harness::ask::AskRegistry::new(),
             skills,
@@ -1600,7 +2077,8 @@ fn main() {
             api::start(app.handle().clone());
             // watcher скилов: правки SKILL.md обновляют реестр без перезапуска
             skills_watcher(app.handle().clone());
-            let toggle = MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
+            let toggle =
+                MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
@@ -1649,8 +2127,30 @@ fn main() {
             let ev_app = app.handle().clone();
             harness::events::set_emitter(move |name, payload| {
                 api::bus_send(name, payload.clone());
-                ev_app.emit(name, payload).ok();
+                ev_app.emit(name, payload.clone()).ok();
+                // завершение/провал задачи: уведомление — пользователь может быть
+                // не за компьютером; статус/ошибка уже в payload
+                if name == "task_updated" && payload["status"] == "done" {
+                    let id = payload["task_id"].as_i64().unwrap_or(0);
+                    let title = harness::db::get(id)
+                        .ok()
+                        .flatten()
+                        .map(|t| t.title)
+                        .unwrap_or_else(|| format!("задача #{id}"));
+                    send_notify(&ev_app, "answer", "Задача выполнена", &title);
+                }
+                if name == "task_error" {
+                    send_notify(
+                        &ev_app,
+                        "error",
+                        "Ошибка задачи",
+                        payload["error"].as_str().unwrap_or(""),
+                    );
+                }
             });
+            // Разрешение на тосты Windows живёт в настройках ОС; плагинный
+            // request_permission резолвится в Granted без промпта — в старте
+            // запрашивать нечего, просто показываем тост когда окно свёрнуто.
 
             // Встроенный браузер: child webview в главном окне + мост для
             // инструментов preview_html и self_test_browser.
@@ -1677,7 +2177,8 @@ fn main() {
                     .ok_or_else(|| "задача без workspace_path — некуда запускать".to_string())?;
                 let state = app.state::<AppState>();
                 // совпадение с уже зарегистрированным проектом или регистрация нового
-                let ws = workspaces::add_workspace(&state.conf, ws_path, None, None).map_err(err)?;
+                let ws =
+                    workspaces::add_workspace(&state.conf, ws_path, None, None).map_err(err)?;
                 let settings = providers::load_settings(&state.conf);
                 let provider = task
                     .model_id
@@ -1784,6 +2285,7 @@ fn main() {
             delete_mcp,
             mcp_tools,
             list_tools,
+            tool_catalog,
             context_report,
             session_stats,
             compact_now,
@@ -1794,6 +2296,9 @@ fn main() {
             win_minimize,
             win_toggle_maximize,
             win_hide,
+            float_open,
+            float_close,
+            float_state,
             mic_start,
             mic_stop,
             stt_status,
@@ -1825,6 +2330,8 @@ fn main() {
             plan_get_cmd,
             secretary_messages_list,
             secretary_send,
+            secretary_stop,
+            secretary_tools_default,
             secretary_clear_history,
             tts_speak,
             tts_set_muted,
@@ -1842,4 +2349,38 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notify_excerpt;
+
+    #[test]
+    fn excerpt_strips_code_and_markdown() {
+        let s = "# Заголовок\n\n```rust\nfn main() {}\n```\n\n**Жирный** текст с `кодом` и [ссылкой](https://ex.am).\n- пункт списка";
+        assert_eq!(
+            notify_excerpt(s, 200),
+            "Заголовок Жирный текст с кодом и ссылкой. пункт списка"
+        );
+    }
+
+    #[test]
+    fn excerpt_code_only_fallback() {
+        assert_eq!(
+            notify_excerpt("```rust\nfn main() {}\n```", 200),
+            "готово — в ответе был код, подробности в чате"
+        );
+    }
+
+    #[test]
+    fn excerpt_truncates_at_word_boundary() {
+        let out = notify_excerpt("alpha beta gamma delta epsilon zeta", 12);
+        assert!(out.ends_with('…'));
+        assert!(!out.contains("gamma"));
+    }
+
+    #[test]
+    fn excerpt_empty_input_is_empty() {
+        assert_eq!(notify_excerpt("   \n  ", 200), "");
+    }
 }

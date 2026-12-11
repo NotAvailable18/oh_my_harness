@@ -323,6 +323,33 @@ pub fn all_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Запись каталога инструментов для редакторов настроек: имя + описание из схемы.
+#[derive(serde::Serialize, Clone)]
+pub struct ToolEntry {
+    pub name: String,
+    pub description: String,
+}
+
+/// Каталог ядра (имя + описание): редактор настроек показывает его целиком,
+/// описание берётся из той же схемы, что и спецификация инструмента.
+pub fn catalog() -> Vec<ToolEntry> {
+    schemas()
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| {
+                    let f = &s["function"];
+                    let name = f["name"].as_str()?.to_string();
+                    Some(ToolEntry {
+                        name,
+                        description: f["description"].as_str().unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Список разрешённых имён (пустой `allowed` = всё). Порядок — как в схемах.
 pub fn allowed_names(allowed: &[String]) -> Vec<String> {
     if allowed.is_empty() {
@@ -1376,6 +1403,19 @@ fn is_root_path_token(t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_covers_all_names_with_descriptions() {
+        let cat = catalog();
+        let names: Vec<String> = cat.iter().map(|e| e.name.clone()).collect();
+        // каталог — тот же состав, что и all_names(), без дублей
+        assert_eq!(names.len(), all_names().len());
+        let mut seen = std::collections::HashSet::new();
+        assert!(names.iter().all(|n| seen.insert(n.clone())));
+        assert!(cat.iter().all(|e| all_names().contains(&e.name)));
+        // у каждого инструмента есть описание — редактор Settings его показывает
+        assert!(cat.iter().all(|e| !e.description.trim().is_empty()));
+    }
 
     #[test]
     fn profile_filter_drops_other_tools() {

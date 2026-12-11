@@ -268,8 +268,17 @@ export default function AssistantTab() {
           {recording ? "⏹" : "🎙"}
         </button>
         {running ? (
-          <button type="button" className="send-btn" disabled aria-label="Идёт ход">
-            …
+          <button
+            type="button"
+            className="send-btn stop"
+            aria-label="Остановить ход ассистента"
+            title="Остановить ход ассистента"
+            onClick={() => {
+              void invoke("secretary_stop");
+              setRunning(false);
+            }}
+          >
+            ⏹
           </button>
         ) : (
           <button

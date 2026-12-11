@@ -1,102 +1,72 @@
-# Запуск, сборка, тесты
+# 04 — Запуск
 
-Все команды — из корня репозитория (`D:\AI\Documents\oh_my_harness`). Проверено на этой машине:
-rustc/cargo 199.1, node v26.13.0.
+Источники команд: `package.json` (корень), `ui/package.json`, `ui-mobile/package.json`,
+`src-tauri/Cargo.toml`, `tauri.conf.json`, `README.md`.
 
-## 1. Ядро (Rust)
+## Сборка
 
-```powershell
-cargo build                 # crate harness (lib + bin)
-cargo test                  # 74 unit (src) + 6 integration (tests/) — без сети
-cargo test --offline        # то же, без обращения к registry
-cargo run                   # REPL: чат с моделью из harness.json
+```bash
+# Ядро (CLI/библиотека harness):
+cargo build
+
+# GUI (moh-shell, Tauri 2) — сборка вместе с фронтендами:
+npm install                      # корень (tauri-cli)
+npm install --prefix ui          # десктоп-фронтенд
+npm install --prefix ui-mobile   # мобильный фронтенд
+npm run tauri build              # или: cargo build внутри src-tauri/
+
+# Только фронтенды:
+npm run ui:build                 # ui/dist
+npm run mobile:build             # ui-mobile/dist (для moh-shell)
 ```
 
-REPL-команды: `/status`, `/reset`, `/compact`, `/reasoning`, `/pretty`, `/help`, `/exit`.
+## Запуск
 
-Конфиг ядра — `harness.json` в корне проекта (`api_key_env` задаёт имя env-переменной; ключ
-в файле не хранится). Задача агента — `harness.md`, читается в системный промпт.
-Для живого запроса нужен OpenAI-compatible сервер на `base_url` (в `harness.json` —
-`http://127.0.0.1:8080/v1`):
-
-```powershell
-set DEEPSEEK_API_KEY=...    # если провайдер облачный и api_key_env так указан
+```bash
+# CLI/ядро локально:
+set DEEPSEEK_API_KEY=...         # имя переменной задаёт api_key_env в harness.json
 cargo run
+
+# GUI в dev-режиме (vite-сервер :5173 + окно Tauri):
+npm run tauri dev
+
+# Прод: собрать ui (npm run ui:build) и запустить moh-shell из src-tauri/
+# — он раздаёт уже собранный ui/dist.
+
+# Мобильная версия (из LAN):
+npm run tauri dev                # бэкенд + API-мост уже слушает 0.0.0.0:8787
+npm run mobile:dev               # vite-dev мобильного UI: http://<ip-ПК>:5174
+# прод: http://<ip-ПК>:8787 (moh-shell раздаёт ui-mobile/dist)
 ```
 
-GUI без живых запросов (fake-провайдер, `fake: true` в настройках или `MOH_FAKE=1` для ядра):
+Переменные окружения:
 
-```powershell
-MOH_FAKE=1; cargo run       # PowerShell: $env:MOH_FAKE = "1"
+- `<PROVIDER>_API_KEY` — ключ LLM; имя переменной указано в `api_key_env` файла
+  `harness.json` (сам ключ в файле не хранится). Пример из README: `DEEPSEEK_API_KEY`.
+- `MOH_API_HOST` / `MOH_API_PORT` — переопределение адреса HTTP/WS-моста :8787.
+
+Файл `.env.example` в репозитории нет; конфиг — `harness.json` в корне workspace.
+
+## Тестирование
+
+```bash
+npm run core:test    # cargo test --workspace (Rust-ядро)
+npm run ui:test      # vitest run в ui/ (jsdom, src/**/*.test.{ts,tsx})
+
+# Вручную:
+cargo test                                  # ядро
+cd src-tauri && cargo test                 # moh-shell
 ```
 
-Снимки экрана без агента (smoke-тест Phase 3, PNG ложатся в `temp/` проекта):
+Линтеры/форматтеры (clippy, rustfmt, eslint) в скриптах и CI не настроены.
 
-```powershell
-cargo run -- shot --target list
-cargo run -- shot --window "Moh" --label settings
-cargo run -- shot --monitor 0 --label full-screen
-```
+## Версии окружения
 
-## 2. Frontend
+- rustc 1.99.1 (проверено на машине), edition 2021; файл `rust-toolchain.toml` отсутствует.
+- Node.js v26.13.0 (проверено); `.nvmrc` / `.python-version` отсутствуют.
+- Платформа сборки: Windows (PowerShell/pwsh для exec-инструмента агента).
 
-```powershell
-npm install                 # в корне нужен только @tauri-apps/cli
-cd ui; npm install          # react/vite/vitest/testing-library
-npm run build               # vite build → ui/dist (обязателен перед tauri build)
-npm run dev                 # dev-сервер http://127.0.0.1:5173 (strictPort)
-npm test                    # vitest run: 50 тестов в 8 файлах
-```
+## CI
 
-Из корня те же действия через обёртки:
-
-```powershell
-npm run ui:dev
-npm run ui:build
-npm run ui:test
-npm run core:test           # cargo test --workspace
-```
-
-UI в браузере на mock-мосте (тот же React-код, без Tauri и без модели):
-
-```powershell
-cd ui; npx vite preview --port 4173 --host 127.0.0.1
-# затем открыть http://127.0.0.1:4173/?demo=1
-```
-
-## 3. Нативное окно (Tauri 2)
-
-```powershell
-npm run tauri dev           # хук beforeDevCommand сам поднимает vite на 5173
-npm run tauri build         # требует собранного ui/dist; bundle.active = false → без установщика
-```
-
-Запасной путь (ручная сборка + dev-сервер + exe):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run_debug.ps1
-```
-
-Он делает: `cargo build -p moh-shell` в `src-tauri/`, затем `node ui/node_modules/vite/bin/vite.js
---port 5173 --strictPort --host 127.0.0.1`, затем `target\debug\moh-shell.exe`.
-
-Важно: нативное окно **не стартует из песочницы** (`Failed to setup app: os error 5` при создании
-WebView2) — только в обычном терминале.
-
-## 4. Порядок типичной проверки
-
-```powershell
-cargo build && cargo test            # ядро
-cd ui; npm install; npm run build    # frontend
-npm test                             # vitest
-cd ..; npm run tauri dev             # окно (вне песочницы)
-```
-
-## 5. Где искать артефакты и данные
-
-- Бинарники: `target/debug/harness.exe`, `target/debug/moh-shell.exe`
-  (`src-tauri/.cargo/config.toml` задаёт `target-dir = ../target`).
-- Данные runtime: `<exe>/.moh/projects/<slug>-<wsid>/{sessions,media,temp}` и `<exe>/.moh/gui/`;
-  в dev — `src-tauri/target/debug/.moh`.
-- Скриншоты инструмента: `temp/` проекта; курируемые скриншоты UI — `UI_Plan/shots/`.
-- `shots/`, `.moh/`, `gui/`, `target/`, `node_modules/`, `dist/`, `refs/` — в gitignore.
+CI-конфигурации отсутствуют: нет `.github/workflows/`, `.gitlab-ci.yml`,
+Dockerfile, docker-compose.yml. Сборка/тесты только локальные (команды выше).

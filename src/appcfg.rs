@@ -41,6 +41,11 @@ pub struct AppCfg {
     /// после остановки записи сразу отправлять запись, не дожидаясь кнопки «отправить»
     #[serde(default)]
     pub secretary_auto_send_voice: bool,
+    /// Инструменты секретаря (имена из каталога ядра). None — дефолтный набор
+    /// (проекты, Todo, заметки, transcribe); Some(list) — ровно этот список;
+    /// пустой список — секретарь без инструментов.
+    #[serde(default)]
+    pub secretary_tools: Option<Vec<String>>,
     /// Автовыполнение todo-списка: по завершении задачи следующая запускается
     /// автоматически из всего списка (сначала «вне очереди», затем приоритет,
     /// затем время создания). Выключено — автозапуск только из очереди.
@@ -78,9 +83,40 @@ impl Default for AppCfg {
             secretary_model: None,
             secretary_stt_mode: default_sec_stt_mode(),
             secretary_auto_send_voice: false,
+            secretary_tools: None,
             auto_run_tasks: false,
         }
     }
+}
+
+/// Дефолтные инструменты секретаря: проекты, глобальный Todo, заметки,
+/// расшифровка голоса. Редактор настроек показывает этот набор, пока в
+/// config.json не сохранён явный список.
+pub const DEFAULT_SECRETARY_TOOLS: &[&str] = &[
+    "project_list",
+    "todo_list",
+    "todo_get",
+    "todo_add",
+    "todo_update",
+    "todo_delete",
+    "todo_start",
+    "todo_stop",
+    "todo_complete",
+    "todo_queue_list",
+    "todo_remove_from_queue",
+    "note_list",
+    "note_get",
+    "note_create",
+    "note_update",
+    "note_delete",
+    "transcribe",
+];
+
+pub fn default_secretary_tools() -> Vec<String> {
+    DEFAULT_SECRETARY_TOOLS
+        .iter()
+        .map(|t| (*t).to_string())
+        .collect()
 }
 
 static CFG_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -106,6 +142,40 @@ pub fn load() -> AppCfg {
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secretary_tools_roundtrip_and_old_files_parse() {
+        // дефолт: None — «пользователь ничего не менял»
+        let cfg = AppCfg::default();
+        assert_eq!(cfg.secretary_tools, None);
+        let raw = serde_json::to_string(&cfg).unwrap();
+        let back: AppCfg = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.secretary_tools, None);
+        // явный список сохраняется и читается
+        let cfg = AppCfg {
+            secretary_tools: Some(vec!["note_list".to_string()]),
+            ..AppCfg::default()
+        };
+        let raw = serde_json::to_string(&cfg).unwrap();
+        let back: AppCfg = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.secretary_tools, Some(vec!["note_list".to_string()]));
+        // пустой список — «ни одного инструмента», не путать с None
+        let back: AppCfg = serde_json::from_str(r#"{"secretary_tools":[]}"#).unwrap();
+        assert_eq!(back.secretary_tools, Some(vec![]));
+        // старый файл без поля — тоже парсится
+        let back: AppCfg = serde_json::from_str(r#"{"tts_enabled":false}"#).unwrap();
+        assert_eq!(back.secretary_tools, None);
+        assert!(!back.tts_enabled);
+        // дефолтный набор содержит рабочие инструменты секретаря
+        let d = default_secretary_tools();
+        assert!(d.contains(&"todo_start".to_string()));
+        assert!(d.contains(&"transcribe".to_string()));
+    }
 }
 
 /// Сохранить атомарно: temp + rename.

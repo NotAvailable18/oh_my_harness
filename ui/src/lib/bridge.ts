@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -140,6 +140,8 @@ export interface Backend {
   // ── секретарь ──
   secretaryList(limit?: number | null): Promise<SecretaryMessage[]>;
   secretarySend(text: string, attachments?: Attachment[]): Promise<void>;
+  /** остановка хода секретаря (свой флаг, чат не трогает) */
+  secretaryStop(): Promise<boolean>;
   secretaryClear(): Promise<number>;
   // ── TTS / настройки data/config.json ──
   ttsSpeak(text: string): Promise<string | null>;
@@ -150,12 +152,20 @@ export interface Backend {
   ttsFetchVoices(base: string): Promise<TtsVoicesResp>;
   appCfgGet(): Promise<AppCfg>;
   appCfgSet(cfg: AppCfg): Promise<AppCfg>;
+  /** дефолтные инструменты секретаря: config.json `secretary_tools: null` = этот набор */
+  secretaryToolsDefault(): Promise<string[]>;
+  /** каталог инструментов ядра (имя + описание): список с поиском в настройках */
+  toolCatalog(): Promise<ToolEntry[]>;
   /** управление нативным окном (в mock — no-op) */
   win: {
     minimize(): Promise<void>;
     toggleMaximize(): Promise<void>;
     hideToTray(): Promise<void>;
   };
+  /** флоат-ассистент: отдельное always-on-top окно (десктоп; в mock — no-op) */
+  floatOpen(): Promise<void>;
+  floatClose(): Promise<void>;
+  floatState(): Promise<boolean>;
 }
 
 export function isTauri(): boolean {
@@ -289,6 +299,7 @@ async function tauriBridge(): Promise<Backend> {
     planGet: (sessionId) => invoke<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>("plan_get_cmd", { sessionId }),
     secretaryList: (limit) => invoke<SecretaryMessage[]>("secretary_messages_list", { limit: limit ?? null }),
     secretarySend: (text, attachments) => invoke<void>("secretary_send", { text, attachments: attachments ?? [] }),
+    secretaryStop: () => invoke<boolean>("secretary_stop"),
     secretaryClear: () => invoke<number>("secretary_clear_history"),
     ttsSpeak: (text) => invoke<string | null>("tts_speak", { text }),
     ttsSetMuted: (muted) => invoke<boolean>("tts_set_muted", { muted }),
@@ -296,11 +307,16 @@ async function tauriBridge(): Promise<Backend> {
     ttsFetchVoices: (base) => invoke<TtsVoicesResp>("tts_fetch_voices", { base }),
     appCfgGet: () => invoke<AppCfg>("app_cfg_get"),
     appCfgSet: (cfg) => invoke<AppCfg>("app_cfg_set", { cfg }),
+    secretaryToolsDefault: () => invoke<string[]>("secretary_tools_default"),
+    toolCatalog: () => invoke<ToolEntry[]>("tool_catalog"),
     win: {
       minimize: () => invoke<void>("win_minimize"),
       toggleMaximize: () => invoke<void>("win_toggle_maximize"),
       hideToTray: () => invoke<void>("win_hide"),
     },
+    floatOpen: () => invoke<void>("float_open"),
+    floatClose: () => invoke<void>("float_close"),
+    floatState: () => invoke<boolean>("float_state"),
   };
 }
 
@@ -340,12 +356,61 @@ let mockNotes: Note[] = [
 ];
 let mockSecretaryMsgs: SecretaryMessage[] = [];
 let mockSecretarySeq = 1;
+/** мок-«стоп» секретаря: обрывает имитацию стрима до done */
+let mockSecStopped = false;
+/** каталог ядра с описаниями — зеркало harness::tools::catalog() (схемы инструментов) */
+const MOCK_TOOL_CATALOG: ToolEntry[] = [
+  { name: "read_file", description: "Читает текстовый файл построчно: offset/limit." },
+  { name: "write_file", description: "Создаёт или перезаписывает файл." },
+  { name: "edit_file", description: "Заменяет точный фрагмент old_text на new_text в файле." },
+  { name: "exec", description: "Выполняет shell-команду в корне workspace." },
+  { name: "list_dir", description: "Список файлов проекта." },
+  { name: "search", description: "Подстрочный поиск по файлам (glob + контекст)." },
+  { name: "web_search", description: "Поиск в сети." },
+  { name: "web_fetch", description: "Загружает web-страницу как текст." },
+  { name: "screenshot", description: "Снимок экрана." },
+  { name: "transcribe", description: "Расшифровывает аудио-запись STT-сервером." },
+  { name: "self_test_browser", description: "Самопроверка агента headless-браузером." },
+  { name: "preview_html", description: "Показ HTML во вкладке встроенного браузера." },
+  { name: "ask_user", description: "Задаёт пользователю вопрос и ждёт ответа." },
+  { name: "project_list", description: "Список зарегистрированных проектов (имя и путь)." },
+  { name: "todo_list", description: "Список задач глобального Todo." },
+  { name: "todo_get", description: "Задача по id." },
+  { name: "todo_add", description: "Создать задачу." },
+  { name: "todo_update", description: "Обновить поля задачи." },
+  { name: "todo_delete", description: "Удалить задачу." },
+  { name: "todo_start", description: "Запустить задачу в сессии проекта." },
+  { name: "todo_stop", description: "Остановить запущенную задачу." },
+  { name: "todo_complete", description: "Отметить задачу выполненной." },
+  { name: "todo_queue_list", description: "Задачи в очереди автовыполнения." },
+  { name: "todo_remove_from_queue", description: "Убрать задачу из очереди." },
+  { name: "note_list", description: "Список заметок." },
+  { name: "note_get", description: "Заметка по id." },
+  { name: "note_create", description: "Создать заметку." },
+  { name: "note_update", description: "Обновить заметку." },
+  { name: "note_delete", description: "Удалить заметку." },
+  { name: "plan_set", description: "Задать план сессии: шаги со статусами." },
+  { name: "plan_update_step", description: "Отметить статус шага плана." },
+  { name: "plan_get", description: "Текущий план сессии." },
+  { name: "list_skills", description: "Список доступных скилов." },
+  { name: "load_skill", description: "Загрузить скил в контекст." },
+];
+
+/** дефолтные инструменты секретаря — зеркало harness::appcfg::DEFAULT_SECRETARY_TOOLS */
+const MOCK_SEC_TOOLS_DEFAULT = [
+  "project_list",
+  "todo_list", "todo_get", "todo_add", "todo_update", "todo_delete",
+  "todo_start", "todo_stop", "todo_complete", "todo_queue_list", "todo_remove_from_queue",
+  "note_list", "note_get", "note_create", "note_update", "note_delete",
+  "transcribe",
+];
 let mockCfg: AppCfg = {
   max_concurrent_tasks: 1, tts_enabled: true, tts_muted: false, stt_auto_stop_ms: 700,
   tts_base_url: "http://127.0.0.1:8080", tts_model: null, tts_voice: null,
   secretary_model: null,
   secretary_stt_mode: "auto",
   secretary_auto_send_voice: false,
+  secretary_tools: null,
   auto_run_tasks: false,
 };
 const mockPlans = new Map<string, PlanStep[]>();
@@ -515,7 +580,17 @@ export function mockBackend(): Backend {
   const sessionArchive: Record<string, SessionMeta[]> = {};
   // «собрать информацию о проекте» в mock: записанная Project_Docs появляется в панели
   const projectDocs: Record<string, DocFile[]> = {};
-  const TOOLS = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot", "ask_user"];
+  // каталог ядра — зеркало harness::tools::all_names() (схемы инструментов)
+  const TOOLS = [
+    "read_file", "write_file", "edit_file", "exec", "list_dir", "search",
+    "web_search", "web_fetch", "screenshot", "transcribe", "self_test_browser",
+    "preview_html", "ask_user", "project_list",
+    "todo_list", "todo_get", "todo_add", "todo_update", "todo_delete",
+    "todo_start", "todo_stop", "todo_complete", "todo_queue_list", "todo_remove_from_queue",
+    "note_list", "note_get", "note_create", "note_update", "note_delete",
+    "plan_set", "plan_update_step", "plan_get",
+    "list_skills", "load_skill",
+  ];
   /* MCP: mock-сервер не поднимается, но показывает, как выглядит реестр и что
      в контекст попадают только серверы, включённые в профиль */
   const MOCK_MCP: McpServer[] = [
@@ -1531,17 +1606,29 @@ export function mockBackend(): Backend {
     },
     secretaryList: async () => [...mockSecretaryMsgs],
     secretarySend: async (text, attachments) => {
-      const attNote = attachments?.length ? ` [вложений: ${attachments.length}]` : "";
-      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content: text + attNote, created_at: nowIso() });
+      // формат как у реального бэкенда: вложения — строками «[вложение: имя]»;
+      // событие message даёт другим окнам обновить журнал, не дожидаясь ответа
+      const attLines = (attachments ?? []).map((a) => `[вложение: ${a.name}]`).join("\n");
+      const content = attLines ? (text.trim() ? `${text.trim()}\n${attLines}` : attLines) : text;
+      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content, created_at: nowIso() });
+      emitNamedMock("secretary://event", { type: "message", scope: "desktop", role: "user", text: content });
       const doing = mockTasks.filter((t) => t.status === "doing").length;
       const answer = `Принято. Задач в работе: ${doing}, в очереди: ${mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).length}, заметок: ${mockNotes.length}. (мок-секретарь)`;
+      mockSecStopped = false;
       await sleep(120);
       for (const part of answer.match(/.{1,24}/g) ?? []) {
+        if (mockSecStopped) break;
         emitNamedMock("secretary://event", { type: "delta", text: part });
         await sleep(24);
       }
-      mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "assistant", content: answer, created_at: nowIso() });
+      if (!mockSecStopped) {
+        mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "assistant", content: answer, created_at: nowIso() });
+      }
       emitNamedMock("secretary://event", { type: "done", error: null });
+    },
+    secretaryStop: async () => {
+      mockSecStopped = true;
+      return true;
     },
     secretaryClear: async () => {
       const n = mockSecretaryMsgs.length;
@@ -1572,11 +1659,16 @@ export function mockBackend(): Backend {
       mockCfg = cfg;
       return cfg;
     },
+    secretaryToolsDefault: async () => [...MOCK_SEC_TOOLS_DEFAULT],
+    toolCatalog: async () => MOCK_TOOL_CATALOG.map((t) => ({ ...t })),
     win: {
       minimize: async () => {},
       toggleMaximize: async () => {},
       hideToTray: async () => {},
     },
+    floatOpen: async () => {},
+    floatClose: async () => {},
+    floatState: async () => false,
   };
 }
 
