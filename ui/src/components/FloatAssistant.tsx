@@ -194,8 +194,9 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   /** ответ на вопрос сессии из флоата: закрыли вопрос — убрали карточку */
   async function answerAsk(it: NotifyQuestion, text: string) {
     if (!text.trim()) return;
-    const ok = await backend.answerQuestion(it.id, text.trim());
-    if (!ok) return; // вопрос уже закрыт (ход остановлен или отвечен в чате)
+    await backend.answerQuestion(it.id, text.trim());
+    // вопрос закрыт в любом случае: ход мог остановиться, а ядро — ответить false;
+    // карточку всё равно убираем, иначе она висит с уже мёртвым вопросом
     setAsk((a) => {
       if (!a) return a;
       const items = a.items.filter((x) => x.id !== it.id);

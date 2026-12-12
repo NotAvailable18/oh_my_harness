@@ -1,12 +1,22 @@
 import { useEffect, useState } from "react";
-import { onEvent } from "../lib/api";
+import { invoke, onEvent } from "../lib/api";
 
-/** Уведомление ядра: `moh://notify` {kind, title, body} — ход агента ждёт ответа /
- *  готов ответ / ошибка, секретарь, выполненные задачи. */
+/** Вопрос `ask_user` в контексте уведомления: отвечаем прямо с телефона. */
+interface NotifyQuestion {
+  id: string;
+  question: string;
+  options?: string[];
+  multi?: boolean;
+}
+
+/** Уведомление ядра: `moh://notify` {kind, title, body, ws?, ask?} — ход агента
+ *  ждёт ответа / готов ответ / ошибка, секретарь, выполненные задачи. */
 interface NotifyPayload {
   kind: string;
   title: string;
   body: string;
+  ws?: string;
+  ask?: NotifyQuestion[];
 }
 
 interface Toast extends NotifyPayload {
@@ -46,6 +56,9 @@ function systemNotify(p: NotifyPayload) {
  */
 export default function NotifyToast() {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  /** вопрос сессии: карточка с ответом прямо на телефоне */
+  const [ask, setAsk] = useState<{ ws?: string; items: NotifyQuestion[] } | null>(null);
+  const [askAnswers, setAskAnswers] = useState<Record<string, string>>({});
   const [perm, setPerm] = useState<string>(
     () => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"),
   );
@@ -55,12 +68,32 @@ export default function NotifyToast() {
       if (evt.name !== "moh://notify") return;
       const p = evt.payload as NotifyPayload | undefined;
       if (!p || typeof p.title !== "string") return;
-      const id = nextId++;
-      setToasts((t) => [...t, { ...p, id }]);
-      window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 9000);
+      // вопрос с сессии — карточка с ответом вместо короткого тоста
+      if (p.kind === "question" && p.ask?.length) {
+        setAsk({ ws: p.ws, items: p.ask });
+      } else {
+        const id = nextId++;
+        setToasts((t) => [...t, { ...p, id }]);
+        window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 9000);
+      }
       systemNotify({ kind: p.kind ?? "info", title: p.title, body: p.body ?? "" });
     });
   }, []);
+
+  /** ответ на вопрос сессии: закрыли — убрали из карточки */
+  async function answer(it: NotifyQuestion, text: string) {
+    if (!text.trim()) return;
+    try {
+      await invoke("answer_question", { id: it.id, answer: text.trim() });
+    } catch {
+      return; // вопрос уже закрыт или ход остановлен
+    }
+    setAsk((a) => {
+      if (!a) return a;
+      const items = a.items.filter((x) => x.id !== it.id);
+      return items.length ? { ...a, items } : null;
+    });
+  }
 
   async function askPermission() {
     if (typeof Notification === "undefined") return;
@@ -72,9 +105,44 @@ export default function NotifyToast() {
     }
   }
 
-  if (!toasts.length && perm !== "default") return null;
+  if (!toasts.length && !ask && perm !== "default") return null;
   return (
     <div className="nt-stack" role="status" aria-live="polite">
+      {ask && (
+        <div className="nt-ask">
+          <div className="nt-ask-head">
+            <span>❓ {ask.ws ? `проект «${ask.ws}» ждёт ответа` : "агент ждёт ответа"}</span>
+            <button title="скрыть" onClick={() => setAsk(null)}>
+              ×
+            </button>
+          </div>
+          {ask.items.map((it) => (
+            <div key={it.id} className="nt-ask-item">
+              <div className="nt-ask-q">{it.question}</div>
+              {!!it.options?.length && (
+                <div className="nt-ask-opts">
+                  {it.options.map((o) => (
+                    <button key={o} onClick={() => void answer(it, o)}>
+                      {o}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="nt-ask-row">
+                <input
+                  value={askAnswers[it.id] ?? ""}
+                  placeholder={it.multi ? "несколько — через запятую" : "свой ответ…"}
+                  onChange={(e) => setAskAnswers((m) => ({ ...m, [it.id]: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void answer(it, askAnswers[it.id] ?? "");
+                  }}
+                />
+                <button onClick={() => void answer(it, askAnswers[it.id] ?? "")}>↑</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {perm === "default" && !toasts.length && (
         <button className="nt-perm" onClick={() => void askPermission()}>
           🔔 Включить системные уведомления

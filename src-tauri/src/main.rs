@@ -844,6 +844,15 @@ fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str, extr
     if hidden {
         let _ = app.notification().builder().title(title).body(body).show();
     }
+    // вопрос агент/секретаря: флоат — always-on-top окно; если он уже открыт,
+    // поднимаем его на вид, чтобы карточка вопроса с ответом была перед глазами
+    if kind == "question" {
+        if let Some(w) = float_window(app) {
+            if !w.is_visible().unwrap_or(false) {
+                let _ = w.show();
+            }
+        }
+    }
 }
 
 /// Тело уведомления — «живой» превью ответа, а не сырой текст: вырезаем
@@ -911,12 +920,14 @@ fn project_name_from(title: &str, id: i64) -> String {
     }
 }
 
-/// Задача без проекта: создать проект в папке по умолчанию (Settings →
-/// «Папка проектов по умолчанию», иначе `<data>/projects`), имя — из заголовка,
-/// путь записать в задачу (db::update). Вызывается хуком db::start под замком
-/// соединения уже снятым — дедлока с SQLite нет.
-fn auto_project_for_task(app: &tauri::AppHandle, task: &harness::db::Task) -> anyhow::Result<()> {
-    let state = app.state::<AppState>();
+/// Создать проект в папке по умолчанию (Settings → «Папка проектов по
+/// умолчанию», иначе `<data>/projects`) под заданным именем и записать путь
+/// в задачу. Коллизии — суффиксами `-2`, `-3`, …
+fn create_project_named(
+    state: &State<'_, AppState>,
+    task: &harness::db::Task,
+    name: &str,
+) -> anyhow::Result<()> {
     let settings = providers::load_settings(&state.conf);
     let base = settings
         .projects_dir
@@ -926,15 +937,14 @@ fn auto_project_for_task(app: &tauri::AppHandle, task: &harness::db::Task) -> an
         .map(PathBuf::from)
         .unwrap_or_else(|| state.data.join("projects"));
     std::fs::create_dir_all(&base)?;
-    let name0 = project_name_from(&task.title, task.id);
-    let mut path = base.join(&name0);
+    let mut path = base.join(name);
     let mut n = 2;
     while path.exists() {
-        path = base.join(format!("{name0}-{n}"));
+        path = base.join(format!("{name}-{n}"));
         n += 1;
     }
     std::fs::create_dir_all(&path)?;
-    let ws = workspaces::add_workspace(&state.conf, path.clone(), None, None)?;
+    let ws = workspaces::add_workspace(&state.conf, path, None, None)?;
     harness::db::update(
         task.id,
         &harness::db::TaskPatch {
@@ -943,6 +953,55 @@ fn auto_project_for_task(app: &tauri::AppHandle, task: &harness::db::Task) -> an
         },
     )?;
     Ok(())
+}
+
+/// Задача без проекта: создать проект в папке по умолчанию, имя — из заголовка
+/// (эвристика). Вызывается хуком db::start под снятым замком соединения —
+/// дедлока с SQLite нет.
+fn auto_project_for_task(app: &tauri::AppHandle, task: &harness::db::Task) -> anyhow::Result<()> {
+    create_project_named(
+        &app.state::<AppState>(),
+        task,
+        &project_name_from(&task.title, task.id),
+    )
+}
+
+/// Имя проекта, придуманное моделью: короткий промпт «имя папки по формулировке
+/// задачи», одна строка ответа без кавычек и мусора. Ошибка/таймаут/пустой
+/// ответ — None, вызывающий берёт эвристику `project_name_from`.
+async fn llm_project_name(state: &State<'_, AppState>, title: &str) -> Option<String> {
+    let settings = providers::load_settings(&state.conf);
+    let profiles = profiles::load_profiles(&state.conf);
+    let cfg = settings.effective_config(
+        PathBuf::from("."),
+        PathBuf::from("naming.jsonl"),
+        &profiles,
+        harness::cancel::stop_ref(),
+    );
+    let system = "Ты придумываешь имя папки-проекта по формулировке задачи. \
+                  Ответь ТОЛЬКО именем: до 40 символов, без слешей, кавычек и точек в конце, \
+                  на языке формулировки.";
+    let history = vec![json!({ "role": "user", "content": title })];
+    let mut noop = |_: &harness::llm::LlmDelta| {};
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        harness::llm::chat_stream_opts(&cfg, system, &history, &mut noop, false),
+    )
+    .await;
+    let text = match res {
+        Ok(Ok(r)) => r.text,
+        _ => return None,
+    };
+    let line = text.lines().next().unwrap_or("").trim();
+    let cleaned: String = line
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '`' | '\n'))
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('"').trim().to_string();
+    if cleaned.is_empty() || cleaned.chars().count() > 60 {
+        return None;
+    }
+    Some(cleaned)
 }
 
 /// Строка без markdown: заголовки, цитаты, маркеры списков, код, жирный, ссылки.
@@ -1330,7 +1389,18 @@ async fn todo_delete(id: i64) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn todo_start(id: i64) -> Result<Value, String> {
+async fn todo_start(id: i64, state: State<'_, AppState>) -> Result<Value, String> {
+    // задача без проекта: сначала создаём проект (имя придумывает модель,
+    // фолбэк — эвристика из заголовка), потом запускаем: db::start увидит
+    // готовый путь, и хук автосоздания останется no-op
+    if let Some(task) = harness::db::get(id).map_err(err)? {
+        if task.workspace_path.as_deref().unwrap_or("").trim().is_empty() {
+            let name = llm_project_name(&state, &task.title)
+                .await
+                .unwrap_or_else(|| project_name_from(&task.title, task.id));
+            create_project_named(&state, &task, &name).map_err(err)?;
+        }
+    }
     blocking_db(move || harness::db::start(id)).await
 }
 
@@ -2201,14 +2271,30 @@ fn main() {
                 ev_app.emit(name, payload.clone()).ok();
                 // завершение/провал задачи: уведомление — пользователь может быть
                 // не за компьютером; статус/ошибка уже в payload
-                if name == "task_updated" && payload["status"] == "done" {
+                if name == "task_updated" {
                     let id = payload["task_id"].as_i64().unwrap_or(0);
-                    let title = harness::db::get(id)
-                        .ok()
-                        .flatten()
-                        .map(|t| t.title)
-                        .unwrap_or_else(|| format!("задача #{id}"));
-                    send_notify(&ev_app, "answer", "Задача выполнена", &title, None);
+                    let status = payload["status"].as_str().unwrap_or("");
+                    if status == "done" {
+                        let title = harness::db::get(id)
+                            .ok()
+                            .flatten()
+                            .map(|t| t.title)
+                            .unwrap_or_else(|| format!("задача #{id}"));
+                        send_notify(&ev_app, "answer", "Задача выполнена", &title, None);
+                    } else if status == "doing" && harness::db::watch_list().contains(&id) {
+                        // проактивное слежение (секретарь: tool task_watch):
+                        // каждый шаг плана — уведомление «шаг X/Y — стадия»
+                        if let Some(t) = harness::db::get(id).ok().flatten() {
+                            let stage = t.current_stage.as_deref().unwrap_or("работает");
+                            let prog = t.plan_progress.as_deref().unwrap_or("");
+                            let body = if prog.is_empty() {
+                                format!("«{}»: {}", t.title, stage)
+                            } else {
+                                format!("«{}»: шаг {} — {}", t.title, prog, stage)
+                            };
+                            send_notify(&ev_app, "task", "Прогресс задачи", &body, None);
+                        }
+                    }
                 }
                 if name == "task_error" {
                     send_notify(

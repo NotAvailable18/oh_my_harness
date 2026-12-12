@@ -176,6 +176,13 @@ pub fn schemas() -> Value {
             }}
         }},
         {"type": "function", "function": {
+            "name": "task_watch",
+            "description": "Следить за задачей: оболочка будет уведомлять о каждом шаге плана \
+    задачи и об изменении статуса (когда пользователь просит «присмотри за задачей»). \
+    id — номер задачи из todo_list.",
+            "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
             "name": "todo_get",
             "description": "Одна задача целиком (title, prompt, workspace, тип, модель, статус, очередь, план).",
             "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
@@ -183,7 +190,8 @@ pub fn schemas() -> Value {
         {"type": "function", "function": {
             "name": "todo_add",
             "description": "Новая задача в глобальный Todo: title обязательно; prompt — «что надо сделать» \
-    (уходит агенту при запуске); workspace_path — проект (для запуска обязателен; бери из project_list); \
+    (уходит агенту при запуске); workspace_path — проект (бери из project_list; если не задан, \
+    при запуске проект создастся в папке по умолчанию); \
     task_type — имя типа \
     (Баг/Доработка/… — создаётся, если нет); model_id — модель из настроек (пусто = активная); \
     priority low/normal/high.",

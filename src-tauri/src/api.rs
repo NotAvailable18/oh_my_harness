@@ -588,9 +588,10 @@ async fn h_todo_delete(body: Bytes) -> ApiResult {
     crate::todo_delete(id).await.map_err(bad).map(ok)
 }
 
-async fn h_todo_start(body: Bytes) -> ApiResult {
+async fn h_todo_start(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let state = ctx.app.state::<AppState>();
     let id = req(&body_json(body), "id")?;
-    crate::todo_start(id).await.map_err(bad).map(ok)
+    crate::todo_start(id, state).await.map_err(bad).map(ok)
 }
 
 async fn h_todo_stop(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {

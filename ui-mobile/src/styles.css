@@ -1138,6 +1138,87 @@ body {
 .nt-toast.nt-question { border-color: rgba(234, 179, 8, 0.5); }
 .nt-toast.nt-answer { border-color: rgba(62, 207, 142, 0.5); }
 .nt-toast.nt-error { border-color: var(--danger-border); }
+/* карточка вопроса сессии: ответ прямо с телефона */
+.nt-ask {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid rgba(234, 179, 8, 0.5);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.nt-ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.nt-ask-head button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.nt-ask-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nt-ask-q {
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.nt-ask-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nt-ask-opts button {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.nt-ask-row {
+  display: flex;
+  gap: 6px;
+}
+.nt-ask-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--input-bg);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.nt-ask-row input:focus {
+  border-color: var(--accent);
+}
+.nt-ask-row button {
+  flex: none;
+  width: 38px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent-2);
+  color: var(--on-accent);
+  font-size: 15px;
+  cursor: pointer;
+}
 .nt-perm {
   pointer-events: auto;
   align-self: center;

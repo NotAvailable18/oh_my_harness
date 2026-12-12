@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FloatAssistant from "./FloatAssistant";
-import { mockBackend } from "../lib/bridge";
+import { mockAsked, mockBackend, mockEmitNamed } from "../lib/bridge";
 
 async function mount(autoSend: boolean, sttMode = "auto") {
   const backend = mockBackend();
@@ -43,6 +43,25 @@ describe("Флоат-ассистент: голосовой ввод", () => {
     // имитация отправки из другого окна: журнал флоата должен обновиться
     void backend.secretarySend("привет из главного окна");
     await waitFor(() => expect(container.textContent).toContain("привет из главного окна"));
+  });
+
+  it("вопрос сессии: карточка с вариантами, клик по варианту закрывает вопрос", async () => {
+    const { container } = await mount(false);
+    mockAsked.length = 0;
+    mockEmitNamed("moh://notify", {
+      kind: "question",
+      title: "Агент ждёт ответа",
+      body: "Продолжить?",
+      ws: "moh",
+      ask: [{ id: "q1", question: "Продолжить?", options: ["да", "нет"] }],
+    });
+    await waitFor(() => expect(container.querySelector(".float-ask")).toBeTruthy());
+    expect(container.textContent).toContain("проект «moh» ждёт ответа");
+    expect(container.textContent).toContain("Продолжить?");
+    fireEvent.click(screen.getByText("да"));
+    // ответ ушёл в answer_question, карточка исчезла
+    await waitFor(() => expect(container.querySelector(".float-ask")).toBeNull());
+    expect(mockAsked).toEqual([{ id: "q1", answer: "да" }]);
   });
 
   it("режим insert: транскрипт встраивается в поле ввода", async () => {

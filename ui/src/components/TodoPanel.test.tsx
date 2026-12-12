@@ -325,8 +325,14 @@ describe("TodoPanel: сортировка, «вне очереди», автов
     expect(onAppCfg).toHaveBeenCalled();
   });
 
-  it("завершённая задача: кнопка «👁 Обзор» открывает сессию", () => {
-    const done = base({ id: 9, title: "Готово", status: "done", session_id: "s9" });
+  it("завершённая задача: бейдж «готова», полоска прогресса и кнопка «отчёт»", () => {
+    const done = base({
+      id: 9,
+      title: "Готово",
+      status: "done",
+      session_id: "s9",
+      plan_progress: "2/2",
+    });
     const opened: Task[] = [];
     const { container } = render(
       <TodoPanel
@@ -340,8 +346,11 @@ describe("TodoPanel: сортировка, «вне очереди», автов
         onAppCfg={() => {}}
       />,
     );
+    // статус «готова» и полоска плана видны на карточке
+    expect(container.textContent).toContain("✔ готова");
+    expect(container.querySelector(".task-prog")).toBeTruthy();
     const col = container.querySelectorAll(".kan-col")[2];
-    const btn = Array.from(col.querySelectorAll("button")).find((b) => b.textContent?.includes("Обзор"))!;
+    const btn = Array.from(col.querySelectorAll("button")).find((b) => b.textContent?.includes("отчёт"))!;
     expect(btn).toBeTruthy();
     fireEvent.click(btn);
     expect(opened.map((t) => t.id)).toEqual([9]);

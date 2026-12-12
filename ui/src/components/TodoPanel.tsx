@@ -364,8 +364,11 @@ export default function TodoPanel(p: Props) {
               actions={
                 <>
                   {t.session_id && (
-                    <button title="перейти в сессию этой задачи" onClick={() => p.onOpenSession(t)}>
-                      👁 Обзор
+                    <button
+                      title="посмотреть отчёт — переход в сессию этой задачи"
+                      onClick={() => p.onOpenSession(t)}
+                    >
+                      📋 отчёт
                     </button>
                   )}
                   <button onClick={() => void act(p.backend.todoUpdate(t.id, { status: "todo" }))}>↩ вернуть</button>
@@ -517,6 +520,7 @@ function Card({
         );
       })()}
       <div className="task-meta">
+        {task.status === "done" && <span className="badge done">✔ готова</span>}
         {task.task_type_name && <span className="badge">{task.task_type_name}</span>}
         {wsName && <span className="badge ws">⧉ {wsName}</span>}
         {modelBadge}

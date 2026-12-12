@@ -26,8 +26,9 @@ export type NotifyPayload = {
 export function onNotify(backend: Backend | null, cb: (p: NotifyPayload) => void): () => void {
   if (!backend) return () => {};
   return backend.onNamed("moh://notify", (p) => {
+    // payload целиком: у вопроса там ещё ws/sid/ask — карточка отвечает прямо у клиента
     if (p && typeof p.title === "string" && typeof p.body === "string") {
-      cb({ kind: p.kind ?? "info", title: p.title, body: p.body });
+      cb(p as NotifyPayload);
     }
   });
 }

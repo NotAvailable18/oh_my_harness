@@ -418,6 +418,12 @@ const namedBus = new Map<string, Set<(p: any) => void>>();
 function emitNamedMock(name: string, payload: any) {
   namedBus.get(name)?.forEach((cb) => cb(payload));
 }
+/** Тест-хук: разослать mock-событие подписчикам named-шины. */
+export function mockEmitNamed(name: string, payload: any) {
+  emitNamedMock(name, payload);
+}
+/** Тест-хук: ответы, ушедшие в мок `answer_question`. */
+export const mockAsked: { id: string; answer: string }[] = [];
 function mockTaskEvent(t: Task) {
   emitNamedMock("task_updated", { task_id: t.id, status: t.status, current_stage: t.current_stage, plan_progress: t.plan_progress });
 }
@@ -1405,6 +1411,7 @@ export function mockBackend(): Backend {
     },
     stopTurn: async () => true,
     answerQuestion: async (id, answer) => {
+      mockAsked.push({ id, answer });
       const resolve = pendingAnswers.get(id);
       if (!resolve) return false;
       pendingAnswers.delete(id);

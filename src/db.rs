@@ -93,6 +93,37 @@ pub fn set_project_ensure(f: Box<ProjectEnsure>) {
     let _ = PROJECT_ENSURE.set(f);
 }
 
+/// Задачи под проактивным наблюдением (инструмент секретаря `task_watch`):
+/// оболочка шлёт уведомление на каждый апдейт шага/статуса по ним.
+static WATCHED: OnceLock<Mutex<std::collections::HashSet<i64>>> = OnceLock::new();
+
+pub fn watch_add(id: i64) {
+    WATCHED
+        .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id);
+}
+
+pub fn watch_list() -> Vec<i64> {
+    WATCHED
+        .get()
+        .map(|m| {
+            m.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn watch_clear() {
+    if let Some(m) = WATCHED.get() {
+        m.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 pub fn set_starter(f: Box<Starter>) {
     STARTER.set(f).ok();
 }
@@ -306,6 +337,19 @@ pub struct TaskPatch {
     pub model_id: Option<Option<String>>,
     pub priority: Option<String>,
     pub status: Option<String>,
+}
+
+/// Задача по session_id (событие plan_updated, уведомления наблюдения).
+pub fn by_session(session_id: &str) -> anyhow::Result<Option<Task>> {
+    let c = conn().lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = c.prepare(&format!(
+        "{TASK_SELECT} WHERE t.session_id = ?1 ORDER BY t.id DESC LIMIT 1"
+    ))?;
+    let mut rows = st.query_map(params![session_id], map_task)?;
+    match rows.next() {
+        Some(r) => Ok(Some(r?)),
+        None => Ok(None),
+    }
 }
 
 pub fn update(id: i64, patch: &TaskPatch) -> anyhow::Result<Option<Task>> {
@@ -1026,6 +1070,14 @@ pub fn exec_tool(name: &str, args: &Value, session_id: Option<&str>) -> anyhow::
             let id = arg_id(args)?;
             Ok(json!({ "deleted": delete(id)? }).to_string())
         }
+        "task_watch" => {
+            let id = arg_id(args)?;
+            watch_add(id);
+            Ok(
+                json!({ "watching": id, "note": "оболочка будет сообщать прогресс шагов задачи" })
+                    .to_string(),
+            )
+        }
         "todo_start" => Ok(start(arg_id(args)?)?.to_string()),
         "todo_stop" => Ok(stop(arg_id(args)?)?.to_string()),
         "todo_complete" => Ok(complete(arg_id(args)?)?.to_string()),
@@ -1371,5 +1423,19 @@ mod tests {
         assert_eq!(n, 2);
         assert!(secretary_list(None, "desktop").unwrap().is_empty());
         secretary_clear("mobile").ok();
+    }
+
+    #[test]
+    fn watch_registry_and_by_session() {
+        fresh("watch");
+        watch_clear();
+        let t = add(&unique_title(), None, None, None, None, None, None).unwrap();
+        // реестр наблюдения секретаря (tool task_watch): add/list/clear
+        watch_add(t.id);
+        assert!(watch_list().contains(&t.id), "watch_add записал задачу");
+        watch_clear();
+        assert!(!watch_list().contains(&t.id), "watch_clear очищает набор");
+        // сессия без задачи: поиск возвращает None (по нему идут plan_updated-уведомления)
+        assert!(by_session("no-such-session").unwrap().is_none());
     }
 }

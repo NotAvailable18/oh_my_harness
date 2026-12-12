@@ -104,6 +104,7 @@ pub const DEFAULT_SECRETARY_TOOLS: &[&str] = &[
     "todo_complete",
     "todo_queue_list",
     "todo_remove_from_queue",
+    "task_watch",
     "note_list",
     "note_get",
     "note_create",

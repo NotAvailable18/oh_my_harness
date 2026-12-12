@@ -4298,6 +4298,11 @@ input[type="color"] {
 .badge.hi {
   color: #e0655f;
 }
+.badge.done {
+  color: var(--ok);
+  border-color: rgba(89, 217, 140, 0.5);
+  background: rgba(89, 217, 140, 0.12);
+}
 .task-prompt {
   font-size: 0.78rem;
   color: var(--text-2, #9aa);
