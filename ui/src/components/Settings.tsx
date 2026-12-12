@@ -628,6 +628,16 @@ export default function Settings(p: Props) {
           {tab === "ui" && (
             <>
               <div className="field">
+                <label>Папка проектов по умолчанию</label>
+                <input
+                  type="text"
+                  placeholder="<data>/projects — если пусто"
+                  value={draft.projects_dir ?? ""}
+                  onChange={(e) => patch((s) => (s.projects_dir = e.target.value.trim() || null))}
+                  title="Задача без проекта при запуске получает проект здесь: имя папки генерируется из заголовка задачи"
+                />
+              </div>
+              <div className="field">
                 <label>Прозрачность окна</label>
                 <div className="range">
                   <input

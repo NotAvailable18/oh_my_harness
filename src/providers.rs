@@ -159,6 +159,10 @@ pub struct GuiSettings {
     pub show_reasoning: bool,
     pub pretty: bool,
     pub reasoning_mode: Option<String>,
+    /// Папка для проектов по умолчанию: задача без проекта при запуске получает
+    /// проект здесь (имя — из заголовка задачи). None — `<data>/projects`.
+    #[serde(default)]
+    pub projects_dir: Option<String>,
     /// Scripted provider: no network, for tests and UI screenshots.
     pub fake: bool,
     /// Локальный STT-сервер (voice_input / GigaAM-v4): url, режим, язык и головка (e2e/raw).
@@ -264,6 +268,7 @@ impl Default for GuiSettings {
             show_reasoning: true,
             pretty: true,
             reasoning_mode: Some("on".into()),
+            projects_dir: None,
             fake: false,
             stt: crate::stt::SttSettings::default(),
             web: crate::websearch::WebSettings::default(),
@@ -526,8 +531,24 @@ impl GuiSettings {
         profiles: &[crate::profiles::Profile],
         stop: crate::cancel::StopRef,
     ) -> Config {
-        let p = self.provider();
         let model = self.active_model();
+        // Модель может принадлежать провайдеру, отличному от глобально активного
+        // (привязка сессии, поиск по всем провайдерам в active_model). Ход должен
+        // уйти на base_url и ключ ВЛАДЕЛЬЦА модели: иначе GUI показывает одну
+        // модель, а запрос долбится в айпишник другого провайдера.
+        let p = model
+            .and_then(|m| {
+                self.provider()
+                    .filter(|pr| pr.models.iter().any(|x| x.id == m.id))
+            })
+            .or_else(|| {
+                model.and_then(|m| {
+                    self.providers
+                        .iter()
+                        .find(|pr| pr.models.iter().any(|x| x.id == m.id))
+                })
+            })
+            .or_else(|| self.provider());
         let profile = crate::profiles::find(profiles, Some(&self.profile_id));
         // уровень раздумий — из таблицы самой модели (её выбранный уровень)
         let (effort, wire) = reasoning_for(model, self.reasoning_mode.as_deref());
@@ -827,5 +848,16 @@ mod tests {
             .expect("модель находится по всем провадерам");
         assert_eq!(m.id, "vision-x");
         assert_eq!(m.images, Some(true));
+        // ход уходит на base_url ВЛАДЕЛЬЦА модели, а не активного провайдера:
+        // иначе GUI показывает vision-x, а запрос летит в http://x/v1
+        let cfg = s.effective_config(
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp/s.jsonl"),
+            &crate::profiles::default_profiles(),
+            crate::cancel::stop_ref(),
+        );
+        assert_eq!(cfg.model, "vision-x");
+        assert_eq!(cfg.base_url, "http://y/v1");
+        assert_eq!(cfg.name, "Vision");
     }
 }

@@ -389,6 +389,8 @@ export interface GuiSettings {
   show_reasoning: boolean;
   pretty: boolean;
   reasoning_mode: string | null;
+  /** папка для проектов по умолчанию: задача без проекта при запуске получает проект здесь */
+  projects_dir: string | null;
   fake: boolean;
   /** STT-движок: url сервера, режим поведения с аудио */
   stt: SttSettings;

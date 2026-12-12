@@ -84,6 +84,15 @@ static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
 type Starter = dyn Fn(i64) -> Result<String, String> + Send + Sync + 'static;
 static STARTER: OnceLock<Box<Starter>> = OnceLock::new();
 
+/// Хук «создать проект на лету»: задача без workspace_path при запуске получает
+/// проект в папке по умолчанию (оболочка), путь записывается в задачу.
+type ProjectEnsure = dyn Fn(&Task) -> anyhow::Result<()> + Send + Sync + 'static;
+static PROJECT_ENSURE: OnceLock<Box<ProjectEnsure>> = OnceLock::new();
+
+pub fn set_project_ensure(f: Box<ProjectEnsure>) {
+    let _ = PROJECT_ENSURE.set(f);
+}
+
 pub fn set_starter(f: Box<Starter>) {
     STARTER.set(f).ok();
 }
@@ -441,7 +450,7 @@ pub fn start(id: i64) -> anyhow::Result<Value> {
             map_task,
         )
         .ok();
-    let Some(task) = task else {
+    let Some(mut task) = task else {
         return Err(anyhow::anyhow!("задача не найдена: {id}"));
     };
     if task.status == "doing" {
@@ -470,9 +479,16 @@ pub fn start(id: i64) -> anyhow::Result<Value> {
     // есть слот: сессия создаётся стартером оболочки (нужен workspace_path)
     drop(c);
     if task.workspace_path.as_deref().unwrap_or("").is_empty() {
-        return Err(anyhow::anyhow!(
-            "нельзя запустить: у задачи нет workspace_path (задача должна ссылаться на проект)"
-        ));
+        // проекта нет: оболочка могла зарегистрировать хук автосоздания
+        if let Some(hook) = PROJECT_ENSURE.get() {
+            hook(&task)?;
+            task = get(id)?.ok_or_else(|| anyhow::anyhow!("задача не найдена: {id}"))?;
+        }
+        if task.workspace_path.as_deref().unwrap_or("").is_empty() {
+            return Err(anyhow::anyhow!(
+                "нельзя запустить: у задачи нет workspace_path (задача должна ссылаться на проект)"
+            ));
+        }
     }
     let starter = STARTER
         .get()

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
 import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
-import type { AppCfg, Attachment, GuiSettings, SecretaryMessage } from "../types";
+import type { AppCfg, Attachment, GuiSettings, SecretaryMessage, Task } from "../types";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
 function renderSecBody(content: string) {
@@ -38,10 +38,15 @@ export default function SecretaryPanel({
   backend,
   settings,
   onOpenSettings,
+  tasks,
+  onOpenSession,
 }: {
   backend: Backend;
   settings: GuiSettings | null;
   onOpenSettings?: () => void;
+  /** активные задачи: карточка «сейчас работает над…» с прогрессом плана */
+  tasks?: Task[];
+  onOpenSession?: (t: Task) => void;
 }) {
   const [msgs, setMsgs] = useState<SecretaryMessage[]>([]);
   const [stream, setStream] = useState("");
@@ -234,6 +239,40 @@ export default function SecretaryPanel({
       </header>
 
       {err && <div className="warn-note">⚠ {err}</div>}
+
+      {/* активные задачи: следить за ходом задачи можно, не заходя в Todo */}
+      {!!tasks?.some((t) => t.status === "doing") && (
+        <div className="sec-tasks">
+          {tasks
+            .filter((t) => t.status === "doing")
+            .map((t) => {
+              const m = t.plan_progress?.match(/^(\d+)\/(\d+)$/);
+              const total = m ? Number(m[2]) : 0;
+              const pct = total ? Math.round((Number(m![1]) / total) * 100) : 0;
+              return (
+                <div
+                  key={t.id}
+                  className="sec-task"
+                  title="перейти в сессию задачи"
+                  onClick={() => onOpenSession?.(t)}
+                >
+                  <div className="sec-task-title">⚙ сейчас работает: {t.title}</div>
+                  {t.current_stage && <div className="sec-task-stage">▸ {t.current_stage}</div>}
+                  {m && (
+                    <>
+                      <div className="task-prog" title={`план: ${m[1]} из ${m[2]} шагов`}>
+                        <i style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="sec-task-prog">
+                        {m[1]}/{m[2]} шагов
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
 
       <div className="sec-log" ref={scroller}>
         {msgs.length === 0 && !stream && (

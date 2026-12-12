@@ -828,8 +828,14 @@ async fn fetch_models(
 /// Уведомление всем клиентам: событие `moh://notify` (в окне и во флоате — тост,
 /// по WS — мобильный сайт) + системный тост Windows, только когда главное окно
 /// не видно (свёрнуто/скрыто) — на экране пользователь и так видит карточку/ответ.
-fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str) {
-    let payload = json!({ "kind": kind, "title": title, "body": body });
+fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str, extra: Option<Value>) {
+    let mut payload = json!({ "kind": kind, "title": title, "body": body });
+    // контекст для клиентов: у вопроса — проект/сессия/сами вопросы (флоат отвечает прямо у себя)
+    if let Some(Value::Object(m)) = extra {
+        for (k, v) in m {
+            payload[k] = v;
+        }
+    }
     api::bus_send("moh://notify", payload.clone());
     app.emit("moh://notify", payload).ok();
     let hidden = main_window(app)
@@ -880,6 +886,63 @@ fn notify_excerpt(s: &str, max: usize) -> String {
         cut.truncate(sp);
     }
     format!("{}…", cut.trim())
+}
+
+/// Имя проекта из заголовка задачи: запрещённые для путей символы прочь,
+/// пробелы схлопнуты, потолок ~48 символов по границе слова; пусто — `проект-<id>`.
+fn project_name_from(title: &str, id: i64) -> String {
+    let cleaned: String = title
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let mut name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 48 {
+        let mut cut: String = name.chars().take(48).collect();
+        if let Some(sp) = cut.rfind(' ') {
+            cut.truncate(sp);
+        }
+        name = cut;
+    }
+    let name = name.trim_matches(|c: char| c == '.' || c == ',' || c == '-' || c == ' ');
+    if name.is_empty() {
+        format!("проект-{id}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Задача без проекта: создать проект в папке по умолчанию (Settings →
+/// «Папка проектов по умолчанию», иначе `<data>/projects`), имя — из заголовка,
+/// путь записать в задачу (db::update). Вызывается хуком db::start под замком
+/// соединения уже снятым — дедлока с SQLite нет.
+fn auto_project_for_task(app: &tauri::AppHandle, task: &harness::db::Task) -> anyhow::Result<()> {
+    let state = app.state::<AppState>();
+    let settings = providers::load_settings(&state.conf);
+    let base = settings
+        .projects_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.data.join("projects"));
+    std::fs::create_dir_all(&base)?;
+    let name0 = project_name_from(&task.title, task.id);
+    let mut path = base.join(&name0);
+    let mut n = 2;
+    while path.exists() {
+        path = base.join(format!("{name0}-{n}"));
+        n += 1;
+    }
+    std::fs::create_dir_all(&path)?;
+    let ws = workspaces::add_workspace(&state.conf, path.clone(), None, None)?;
+    harness::db::update(
+        task.id,
+        &harness::db::TaskPatch {
+            workspace_path: Some(Some(ws.path.to_string_lossy().to_string())),
+            ..Default::default()
+        },
+    )?;
+    Ok(())
 }
 
 /// Строка без markdown: заголовки, цитаты, маркеры списков, код, жирный, ссылки.
@@ -1028,7 +1091,14 @@ async fn run_text(
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
-            send_notify(&app, "question", "Агент ждёт ответа", q);
+            // контекст: откуда вопрос и сами вопросы — флоат/тост могут ответить прямо у себя
+            send_notify(
+                &app,
+                "question",
+                "Агент ждёт ответа",
+                q,
+                Some(json!({ "ws": ws.name, "sid": session_id, "ask": payload["items"] })),
+            );
         }
         api::bus_send("moh://event", payload.clone());
         app.emit("moh://event", payload).ok();
@@ -1043,10 +1113,10 @@ async fn run_text(
         Ok(_) => {
             let body = notify_excerpt(&acc.lock().unwrap_or_else(|e| e.into_inner()), 140);
             if !body.is_empty() {
-                send_notify(&app, "answer", "Ответ готов", &body);
+                send_notify(&app, "answer", "Ответ готов", &body, None);
             }
         }
-        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}")),
+        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}"), None),
     }
     result.map_err(err)
 }
@@ -1539,7 +1609,7 @@ async fn secretary_send(
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
-            send_notify(&app, "question", "Секретарь ждёт ответа", q);
+            send_notify(&app, "question", "Секретарь ждёт ответа", q, None);
         }
         api::bus_send("secretary://event", payload.clone());
         app.emit("secretary://event", payload).ok();
@@ -1556,9 +1626,10 @@ async fn secretary_send(
                 "answer",
                 "Секретарь ответил",
                 &notify_excerpt(&full, 140),
+                None,
             );
         }
-        Err(e) => send_notify(&app, "error", "Ошибка секретаря", &format!("{e:#}")),
+        Err(e) => send_notify(&app, "error", "Ошибка секретаря", &format!("{e:#}"), None),
         _ => {}
     }
     if !full.trim().is_empty() {
@@ -2137,7 +2208,7 @@ fn main() {
                         .flatten()
                         .map(|t| t.title)
                         .unwrap_or_else(|| format!("задача #{id}"));
-                    send_notify(&ev_app, "answer", "Задача выполнена", &title);
+                    send_notify(&ev_app, "answer", "Задача выполнена", &title, None);
                 }
                 if name == "task_error" {
                     send_notify(
@@ -2145,6 +2216,7 @@ fn main() {
                         "error",
                         "Ошибка задачи",
                         payload["error"].as_str().unwrap_or(""),
+                        None,
                     );
                 }
             });
@@ -2160,6 +2232,13 @@ fn main() {
                 Box::pin(async move { self_test_browser::run(action, args, out_dir).await })
             });
 
+            // Задача без проекта: при запуске бэк создаёт проект в папке по
+            // умолчанию (настройки → «Папка проектов по умолчанию», иначе
+            // <data>/projects), имя — из заголовка, путь записывает в задачу
+            let ap = app.handle().clone();
+            harness::db::set_project_ensure(Box::new(move |task: &harness::db::Task| {
+                auto_project_for_task(&ap, task)
+            }));
             // Стартер задач: todo_start создаёт НОВУЮ сессию в workspace проекта
             // (регистрация проекта при отсутствии — активный workspace не меняется)
             // и запускает prompt задачи фоном. Синхронная часть возвращает session_id.

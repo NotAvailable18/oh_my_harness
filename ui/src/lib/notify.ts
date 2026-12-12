@@ -2,10 +2,23 @@ import type { Backend } from "./bridge";
 
 /** Уведомление ядра: `moh://notify` (ход агента ждёт ответа / готов ответ /
  *  ошибка; секретарь ждёт ответа / ответил / ошибка; задача выполнена/ошибка). */
+/** Вопрос `ask_user` в контексте уведомления: Флоат отвечает прямо у себя. */
+export type NotifyQuestion = {
+  id: string;
+  question: string;
+  options?: string[];
+  multi?: boolean;
+};
+
 export type NotifyPayload = {
   kind: string;
   title: string;
   body: string;
+  /** у вопроса: проект и сессия-отправитель */
+  ws?: string;
+  sid?: string;
+  /** у вопроса: сами вопросы — Флоат рендерит карточку с ответом */
+  ask?: NotifyQuestion[];
 };
 
 /** Подписка на уведомления ядра; возвращает off-функцию.

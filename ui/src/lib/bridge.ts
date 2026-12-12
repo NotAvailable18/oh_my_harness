@@ -712,6 +712,7 @@ export function mockBackend(): Backend {
     show_reasoning: true,
     pretty: true,
     reasoning_mode: "on",
+    projects_dir: null,
     fake: true,
     stt: {
       enabled: false,

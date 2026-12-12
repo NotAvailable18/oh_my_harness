@@ -3395,6 +3395,60 @@ input[type="color"] {
   animation: mic-pulse 1.1s ease-in-out infinite;
 }
 
+/* карточки активных задач в панели секретаря: клик — в сессию */
+.sec-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 0;
+}
+.sec-task {
+  border: 1px solid var(--hair-2, rgba(255, 255, 255, 0.1));
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.sec-task:hover {
+  border-color: var(--accent);
+}
+.sec-task-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sec-task-stage {
+  font-size: 0.78rem;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.sec-task-prog {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+/* полоска прогресса плана задачи (карточка Todo): шаг из шагов */
+.task-prog {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--panel-2);
+  overflow: hidden;
+  margin: 6px 0 2px;
+}
+.task-prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 0.3s;
+}
+.task-prog i.done {
+  background: var(--ok);
+}
+
 /* «стоп» у секретаря: красный кружок рядом с «отправить» */
 .icon.stopsec {
   color: #ef6a6a;

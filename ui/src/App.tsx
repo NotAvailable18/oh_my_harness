@@ -1277,7 +1277,13 @@ export default function App() {
       ) : globalView === "notes" && backend ? (
         <NotesPanel backend={backend} />
       ) : globalView === "secretary" && backend ? (
-        <SecretaryPanel backend={backend} settings={settings} onOpenSettings={() => setShowSettings(true)} />
+        <SecretaryPanel
+          backend={backend}
+          settings={settings}
+          tasks={tasks}
+          onOpenSession={openTaskSession}
+          onOpenSettings={() => setShowSettings(true)}
+        />
       ) : wsId && !sessionId && !draft ? (
         <ProjectPanel
           workspace={workspaces.find((w) => w.id === wsId) ?? null}

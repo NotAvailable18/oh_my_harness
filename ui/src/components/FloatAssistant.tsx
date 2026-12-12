@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
 import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
-import { notifyIcon, onNotify, type NotifyPayload } from "../lib/notify";
+import { notifyIcon, onNotify, type NotifyPayload, type NotifyQuestion } from "../lib/notify";
 import type { AppCfg, Attachment, SecretaryMessage } from "../types";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст. */
@@ -50,6 +50,9 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   const [err, setErr] = useState<string | null>(null);
   /** баннер уведомления: «секретарь ждёт ответа», «ответ готов»… */
   const [toast, setToast] = useState<NotifyPayload | null>(null);
+  /** вопрос из сессии: отвечаем прямо здесь, не заходя в чат */
+  const [ask, setAsk] = useState<{ ws?: string; items: NotifyQuestion[] } | null>(null);
+  const [askAnswers, setAskAnswers] = useState<Record<string, string>>({});
   const scroller = useRef<HTMLDivElement>(null);
   const recordingRef = useRef(false);
 
@@ -82,6 +85,13 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
     // даже когда главное окно свёрнуто и системный тост Windows рядом
     let toastTimer = 0;
     const offNotify = onNotify(backend, (p) => {
+      // вопрос сессии — карточка с ответом; остальное — короткий баннер
+      if (p.kind === "question" && p.ask?.length) {
+        setToast(null);
+        window.clearTimeout(toastTimer);
+        setAsk({ ws: p.ws, items: p.ask });
+        return;
+      }
       setToast(p);
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => setToast(null), 9000);
@@ -181,6 +191,18 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
     }
   }
 
+  /** ответ на вопрос сессии из флоата: закрыли вопрос — убрали карточку */
+  async function answerAsk(it: NotifyQuestion, text: string) {
+    if (!text.trim()) return;
+    const ok = await backend.answerQuestion(it.id, text.trim());
+    if (!ok) return; // вопрос уже закрыт (ход остановлен или отвечен в чате)
+    setAsk((a) => {
+      if (!a) return a;
+      const items = a.items.filter((x) => x.id !== it.id);
+      return items.length ? { ...a, items } : null;
+    });
+  }
+
   const secMode = cfg?.secretary_stt_mode ?? "auto";
 
   return (
@@ -208,6 +230,41 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
         {running && stream && <div className="float-msg float-assistant">{stream}</div>}
         {err && <div className="float-err">{err}</div>}
       </div>
+      {ask && (
+        <div className="float-ask">
+          <div className="float-ask-head">
+            <span>❓ {ask.ws ? `проект «${ask.ws}» ждёт ответа` : "агент ждёт ответа"}</span>
+            <button title="скрыть" onClick={() => setAsk(null)}>
+              ×
+            </button>
+          </div>
+          {ask.items.map((it) => (
+            <div key={it.id} className="float-ask-item">
+              <div className="float-ask-q">{it.question}</div>
+              {!!it.options?.length && (
+                <div className="float-ask-opts">
+                  {it.options.map((o) => (
+                    <button key={o} onClick={() => void answerAsk(it, o)}>
+                      {o}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="float-ask-row">
+                <input
+                  value={askAnswers[it.id] ?? ""}
+                  placeholder={it.multi ? "несколько — через запятую" : "свой ответ…"}
+                  onChange={(e) => setAskAnswers((m) => ({ ...m, [it.id]: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void answerAsk(it, askAnswers[it.id] ?? "");
+                  }}
+                />
+                <button onClick={() => void answerAsk(it, askAnswers[it.id] ?? "")}>↑</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {toast && (
         <div
           className={`float-toast toast-${toast.kind}`}
@@ -333,6 +390,24 @@ const FLOAT_CSS = `
 .float-send:disabled{opacity:.4;cursor:default}
 .float-body::-webkit-scrollbar{width:8px}
 .float-body::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:4px}
+ /* карточка вопроса сессии: ответ прямо во флоате, без захода в чат */
+.float-ask{flex:0 0 auto;margin:8px 8px 0;padding:8px 9px;border-radius:10px;
+  background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.5);
+  display:flex;flex-direction:column;gap:6px}
+.float-ask-head{display:flex;align-items:center;justify-content:space-between;gap:6px;
+  font-size:12px;font-weight:600}
+.float-ask-head button{border:0;background:transparent;color:inherit;font-size:14px;cursor:pointer}
+.float-ask-item{display:flex;flex-direction:column;gap:5px}
+.float-ask-q{font-size:12px;white-space:pre-wrap;word-break:break-word}
+.float-ask-opts{display:flex;flex-wrap:wrap;gap:4px}
+.float-ask-opts button{border:1px solid rgba(255,255,255,.18);border-radius:999px;
+  background:rgba(255,255,255,.06);color:inherit;font-size:12px;padding:2px 9px;cursor:pointer}
+.float-ask-opts button:hover{background:rgba(255,255,255,.14)}
+.float-ask-row{display:flex;gap:5px}
+.float-ask-row input{flex:1;background:rgba(255,255,255,.06);color:inherit;
+  border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:4px 8px;font:inherit;font-size:12px;outline:none}
+.float-ask-row input:focus{border-color:#2f6feb}
+.float-ask-row button{flex:0 0 auto;width:30px;border:0;border-radius:8px;background:#2f6feb;color:#fff;cursor:pointer}
  /* баннер уведомления над полем ввода: «ждёт ответа» / «ответ готов» */
 .float-toast{flex:0 0 auto;display:flex;gap:8px;align-items:flex-start;margin:8px 8px 0;
   padding:7px 9px;border-radius:10px;background:rgba(47,111,235,.18);

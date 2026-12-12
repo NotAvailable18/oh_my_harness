@@ -502,6 +502,20 @@ function Card({
       onDragStart={(e) => e.preventDefault()}
     >
       <div className="task-title">{task.title}</div>
+      {(() => {
+        // план сессии: «done/total» → полоска прогресса (шаги пишет агент plan_update_step)
+        const m = task.plan_progress?.match(/^(\d+)\/(\d+)$/);
+        if (!m) return null;
+        const done = Number(m[1]);
+        const total = Number(m[2]);
+        if (!total) return null;
+        const pct = task.status === "done" ? 100 : Math.round((done / total) * 100);
+        return (
+          <div className="task-prog" title={`план: ${done} из ${total} шагов`}>
+            <i className={task.status === "done" ? "done" : ""} style={{ width: `${pct}%` }} />
+          </div>
+        );
+      })()}
       <div className="task-meta">
         {task.task_type_name && <span className="badge">{task.task_type_name}</span>}
         {wsName && <span className="badge ws">⧉ {wsName}</span>}
