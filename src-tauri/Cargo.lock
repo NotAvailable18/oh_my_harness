@@ -3019,6 +3019,7 @@ dependencies = [
  "chromiumoxide",
  "futures-util",
  "harness",
+ "notify-rust",
  "serde",
  "serde_json",
  "tauri",

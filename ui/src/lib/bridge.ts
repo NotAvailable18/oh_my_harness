@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -109,6 +109,8 @@ export interface Backend {
   stopTurn(): Promise<boolean>;
   /** ответ на вопрос `ask_user`: выбранный вариант (или несколько) либо свой текст */
   answerQuestion(id: string, answer: string): Promise<boolean>;
+  /** открытые вопросы сессии: перерисовать карточки при входе в сессию */
+  pendingQuestions(sessionId: string): Promise<PendingAsk[]>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** подписка на именованные события ядра (plan_updated/task_updated/queue_updated/
       task_started/secretary://event/tts_audio/mic_auto_stopped) */
@@ -256,6 +258,7 @@ async function tauriBridge(): Promise<Backend> {
     sttTranscribe: (wavB64) => invoke<SttTranscript>("stt_transcribe", { wavB64 }),
     stopTurn: () => invoke<boolean>("stop_turn"),
     answerQuestion: (id, answer) => invoke<boolean>("answer_question", { id, answer }),
+    pendingQuestions: (sessionId) => invoke<PendingAsk[]>("pending_questions", { sessionId }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -1418,6 +1421,7 @@ export function mockBackend(): Backend {
       resolve(answer);
       return true;
     },
+    pendingQuestions: async () => [],
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

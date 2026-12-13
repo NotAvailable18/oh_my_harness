@@ -15,6 +15,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+// Windows-тосты шлём сами через notify-rust (свой AUMID); плагин нужен только не на Windows
+#[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 
 mod api;
@@ -42,6 +44,10 @@ struct AppState {
     task_stops: std::sync::Mutex<std::collections::HashMap<i64, harness::cancel::StopRef>>,
     /// открытые вопросы `ask_user`: GUI отвечает командой answer_question
     ask: harness::ask::AskRegistry,
+    /// открытые вопросы по сессиям (session_id → [{id, items}]): карточка вопроса
+    /// жива только пока идёт поток событий; после перезахода в сессию история с
+    /// диска карточку не содержит — GUI перерисовывает её из этого реестра
+    pending_asks: std::sync::Mutex<std::collections::HashMap<String, Vec<Value>>>,
     /// реестр скилов: `<exe>/.moh/skills` (глобальные, trusted) +
     /// `<exe>/.moh/projects/<проект>/skills` (проектные, untrusted);
     /// обновляется watcher'ом и при смене проекта, читается агентом через `cfg.skills`
@@ -347,7 +353,24 @@ fn secretary_stop(state: State<AppState>) -> bool {
 /// свой текст. false — такого открытого вопроса нет: ход уже закрыт или остановлен.
 #[tauri::command]
 fn answer_question(state: State<AppState>, id: String, answer: String) -> bool {
-    state.ask.answer(&id, &answer)
+    let ok = state.ask.answer(&id, &answer);
+    if ok {
+        // закрытый вопрос убираем из «открытых» реестра сессии
+        let mut map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
+        for list in map.values_mut() {
+            list.retain(|q| q["id"] != id);
+        }
+        map.retain(|_, list| !list.is_empty());
+    }
+    ok
+}
+
+/// Открытые вопросы сессии: GUI перерисовывает карточки при входе в сессию
+/// (живой поток событий теряется, если пользователь вышел из чата).
+#[tauri::command]
+fn pending_questions(state: State<AppState>, session_id: String) -> Value {
+    let map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
+    json!(map.get(&session_id).cloned().unwrap_or_default())
 }
 
 #[tauri::command]
@@ -842,7 +865,21 @@ fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str, extr
         .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
         .unwrap_or(true);
     if hidden {
-        let _ = app.notification().builder().title(title).body(body).show();
+        #[cfg(windows)]
+        {
+            // notify-rust без app_id подписывает тост «Windows PowerShell», а
+            // плагин notification отдаёт app_id только собранному приложению —
+            // шлём сами со своим AUMID (DisplayName «Moh» пишет windows_toast_identity)
+            let mut n = notify_rust::Notification::new();
+            n.summary(title);
+            n.body(body);
+            n.app_id("app.moh.harness");
+            let _ = n.show();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = app.notification().builder().title(title).body(body).show();
+        }
     }
     // вопрос агент/секретаря: флоат — always-on-top окно; если он уже открыт,
     // поднимаем его на вид, чтобы карточка вопроса с ответом была перед глазами
@@ -1147,6 +1184,13 @@ async fn run_text(
         }
         // вопрос пользователю: ход стоит и ждёт ответа — уведомляем, даже если окно свёрнуто
         if payload["type"] == "question" {
+            // реестр открытых вопросов: при перезаходе в сессию карточка с
+            // вариантами ответа перерисовывается из него (история их не хранит)
+            let mut map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(session_id.clone()).or_default().push(json!({
+                "id": payload["id"],
+                "items": payload["items"],
+            }));
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
@@ -1165,6 +1209,12 @@ async fn run_text(
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
     let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
+    // ход закончился (ответили или остановили): открытые вопросы этой сессии закрыты
+    state
+        .pending_asks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&session_id);
     let done = json!({"type": "done", "sid": session_id, "error": result.as_ref().err().map(|e| format!("{e:#}"))});
     api::bus_send("moh://event", done.clone());
     app.emit("moh://event", done).ok();
@@ -2198,6 +2248,7 @@ fn main() {
             sec_stop: harness::cancel::stop_ref(),
             task_stops: std::sync::Mutex::new(std::collections::HashMap::new()),
             ask: harness::ask::AskRegistry::new(),
+            pending_asks: Default::default(),
             skills,
             active_project: std::sync::RwLock::new(None),
             file_index: std::sync::RwLock::new(FileIndexState {
@@ -2470,6 +2521,7 @@ fn main() {
             stt_transcribe,
             stop_turn,
             answer_question,
+            pending_questions,
             pick_folder,
             todo_list,
             todo_get,

@@ -573,6 +573,7 @@ export default function App() {
     try {
       const raw = await backend.loadSession(wsId, id);
       setBlocks(raw.map((b) => ({ ...b, id: nid() })));
+      appendPending(id, () => loadedRef.current === id);
     } catch (e) {
       setError(`сессия не загрузилась: ${String(e)}`);
     }
@@ -595,6 +596,7 @@ export default function App() {
       .then((raw) => {
         if (!alive) return;
         setBlocks(raw.map((b) => ({ ...b, id: nid() })));
+        appendPending(sessionId, () => alive && loadedRef.current === sessionId);
       })
       .catch((e) => {
         if (alive) setError(`сессия не загрузилась: ${String(e)}`);
@@ -619,6 +621,28 @@ export default function App() {
         bl.kind === "question" && bl.meta?.id === askId ? { ...bl, meta: { ...bl.meta, answers: done } } : bl,
       ),
     );
+  }
+
+  /** Перерисовка открытых карточек вопросов: история на диске карточку не хранит,
+   *  при входе в сессию берём её из реестра открытых вопросов бэкенда */
+  function appendPending(id: string, alive: () => boolean) {
+    if (!backend) return;
+    backend
+      .pendingQuestions(id)
+      .then((list) => {
+        if (!alive() || !list.length) return;
+        setBlocks((b) => [
+          ...b,
+          ...list
+            .filter((q) => !b.some((x) => x.kind === "question" && x.meta?.id === q.id))
+            .map((q) => ({
+              kind: "question" as const,
+              id: nid(),
+              meta: { id: q.id, items: q.items, answers: {} },
+            })),
+        ]);
+      })
+      .catch(() => {});
   }
 
   function applyEvent(e: MohEvent) {

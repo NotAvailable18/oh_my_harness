@@ -547,6 +547,12 @@ export interface ToolCallView {
   output?: string;
 }
 
+/** Открытый вопрос сессии: id вызова ask_user + сами вопросы с вариантами. */
+export interface PendingAsk {
+  id: string;
+  items: QuestionItem[];
+}
+
 /** Один вопрос `ask_user` с вариантами; answered — текст ответа, когда он пришёл. */
 export interface QuestionItem {
   id: string;
