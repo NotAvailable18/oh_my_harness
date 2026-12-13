@@ -167,6 +167,24 @@ pub fn schemas() -> Value {
             "parameters": {"type": "object", "properties": {}}
         }},
         {"type": "function", "function": {
+            "name": "profile_save",
+            "description": "Создать или обновить профиль агента (постоянный системный промпт + \
+    разрешённые инструменты + MCP). Не вызывай сразу: сначала обсуди с пользователем через \
+    ask_user — для чего профиль, какие постоянные правила работы (например «работаем через MCP \
+    <сервер>», «всегда отвечай по-русски»), что агент должен знать о теме; предложи набор \
+    инструментов и выбери его вместе с пользователем. tools — пустой список означает все \
+    инструменты ядра; mcp — id MCP-серверов из настроек. id — slug строчными латинскими \
+    буквами/цифрами/-/_, name — человеческое название, prompt — постоянные инструкции профиля.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "prompt": {"type": "string"},
+                "tools": {"type": "array", "items": {"type": "string"}},
+                "mcp": {"type": "array", "items": {"type": "string"}}
+            }, "required": ["id", "name"]}
+        }},
+        {"type": "function", "function": {
             "name": "todo_list",
             "description": "Глобальный Todo: список задач (не привязан к текущему workspace). \
     Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
@@ -553,6 +571,11 @@ pub async fn execute_in_out_session(
     // Список проектов (реестр GUI): для выбора workspace_path при создании задач.
     if name == "project_list" {
         let text = crate::workspaces::list_for_agent()?;
+        return Ok(ok_out(text));
+    }
+    // Профили агента: создание/правка через реестр GUI (conf инициализирован в main)
+    if name == "profile_save" {
+        let text = crate::profiles::exec_tool(args)?;
         return Ok(ok_out(text));
     }
     // Глобальные инструменты задачи 41226 (todo/notes/plan): не трогает файловую

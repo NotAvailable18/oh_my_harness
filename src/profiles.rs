@@ -187,6 +187,103 @@ pub fn delete_profile(conf: &Path, id: &str) -> Result<bool> {
     Ok(items.len() < before)
 }
 
+/// Каталог конфигурации GUI: инициализируется один раз при старте оболочки,
+/// чтобы инструмент агента `profile_save` писал в тот же реестр, что и настройки.
+static CONF: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn init(conf: &Path) {
+    let _ = CONF.set(conf.to_path_buf());
+}
+
+fn conf() -> Result<&'static Path> {
+    CONF.get()
+        .map(|p| p.as_path())
+        .ok_or_else(|| anyhow!("реестр профилей не инициализирован"))
+}
+
+/// Инструмент агента `profile_save`: создать/обновить профиль. Диалог с пользователем
+/// (цель, постоянные правила, набор инструментов) модель ведёт через `ask_user` —
+/// здесь только валидация и запись в реестр.
+pub fn exec_tool(args: &serde_json::Value) -> Result<String> {
+    exec_tool_with(conf()?, args)
+}
+
+pub fn exec_tool_with(conf: &Path, args: &serde_json::Value) -> Result<String> {
+    let id = args
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let description = args
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let prompt = args
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let list = |key: &str| -> Vec<String> {
+        args.get(key)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // неизвестные имена инструментов отбрасываем с пометкой: профиль не должен
+    // содержать тулзов, которых в ядре нет
+    let known = crate::tools::all_names();
+    let (tools, unknown): (Vec<String>, Vec<String>) =
+        list("tools").into_iter().partition(|t| known.contains(t));
+    let profile = Profile {
+        id,
+        name,
+        description,
+        prompt,
+        tools,
+        mcp: list("mcp"),
+        builtin: false,
+    };
+    let saved = upsert_profile(conf, profile)?;
+    crate::events::emit(
+        "profiles_changed",
+        serde_json::json!({"id": saved.id, "name": saved.name}),
+    );
+    let mut msg = format!("профиль «{}» ({}) сохранён.", saved.name, saved.id);
+    msg.push_str(&format!(
+        " инструменты: {}.",
+        if saved.tools.is_empty() {
+            "все ядра".to_string()
+        } else {
+            saved.tools.join(", ")
+        }
+    ));
+    if !saved.mcp.is_empty() {
+        msg.push_str(&format!(" mcp: {}.", saved.mcp.join(", ")));
+    }
+    if !unknown.is_empty() {
+        msg.push_str(&format!(
+            " неизвестные инструменты не добавлены: {}.",
+            unknown.join(", ")
+        ));
+    }
+    Ok(msg)
+}
+
 pub fn find<'a>(profiles: &'a [Profile], id: Option<&str>) -> Option<&'a Profile> {
     let want = id.unwrap_or(DEFAULT_PROFILE);
     profiles
@@ -271,6 +368,33 @@ mod tests {
             .unwrap();
         upsert_profile(&root, base).unwrap();
         assert_eq!(std::fs::read_to_string(registry_path(&root)).unwrap(), "[]");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn agent_profile_save_tool_roundtrip() {
+        let root = tmp("profiles-agent");
+        std::fs::remove_file(registry_path(&root)).ok();
+        let out = exec_tool_with(
+            &root,
+            &serde_json::json!({
+                "id": "ue5",
+                "name": "Unreal Engine",
+                "description": "разработка UE5",
+                "prompt": "работаем через MCP ue5",
+                "tools": ["exec", "read_file", "nope"],
+                "mcp": ["ue5"]
+            }),
+        )
+        .unwrap();
+        assert!(out.contains("Unreal Engine"), "в ответе — название профиля");
+        let all = load_profiles(&root);
+        let p = find(&all, Some("ue5")).unwrap();
+        assert_eq!(p.tools, vec!["exec".to_string(), "read_file".to_string()]);
+        assert_eq!(p.mcp, vec!["ue5".to_string()]);
+        assert_eq!(p.prompt.as_deref(), Some("работаем через MCP ue5"));
+        assert!(!p.builtin);
+        assert!(out.contains("nope"), "неизвестные тулзы сообщаются");
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -2239,6 +2239,8 @@ fn main() {
     std::fs::create_dir_all(&conf).ok();
     // реестр проектов для инструмента агента project_list (todo_add → workspace_path)
     harness::workspaces::init(&conf);
+    // реестр профилей для инструмента агента profile_save (тот же profiles.json, что и у настроек)
+    harness::profiles::init(&conf);
     // задача 41226: `<exe>/data` — todo.db, notes.json, config.json (всё переносимо)
     let app_data = harness::config::app_data_dir(exe.as_deref());
     harness::appcfg::init(&app_data);
