@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import { applyUiPrefs } from "./lib/ui";
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Task, TurnStats, Workspace } from "./types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, QuestionItem, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -767,6 +767,21 @@ export default function App() {
             meta: { id: e.id, items: e.items, answers: {} },
           },
         ]);
+        break;
+      case "question_answered":
+        // ответ пришёл из другого клиента (флоат/телефон): карточка гаснет и здесь
+        setBlocks((b) =>
+          b.map((bl) => {
+            if (bl.kind !== "question") return bl;
+            const items = (bl.meta?.items ?? []) as QuestionItem[];
+            if (!items.some((it) => it.id === e.qid)) return bl;
+            const answers = {
+              ...((bl.meta?.answers ?? {}) as Record<string, string>),
+              [e.qid]: e.answer,
+            };
+            return { ...bl, meta: { ...bl.meta, answers } };
+          }),
+        );
         break;
       case "compact_start":
         setBlocks((b) => [

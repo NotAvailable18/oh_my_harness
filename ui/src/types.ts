@@ -528,6 +528,8 @@ export type MohEvent =
   /** вопрос (или несколько сразу) от инструмента `ask_user`: id вызова и вопросы,
    * по которым приходит ответ; «свой вариант» добавляет интерфейс */
   | { type: "question"; id: string; items: QuestionItem[]; sid?: string }
+  /** вопрос закрыт (ответ пришёл из другого клиента): карточка гаснет везде */
+  | { type: "question_answered"; qid: string; answer: string; sid?: string }
   | { type: "compact_start"; messages: number; sid?: string }
   | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number; sid?: string }
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */

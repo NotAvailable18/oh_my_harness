@@ -64,7 +64,7 @@ export default function NotifyToast() {
   );
 
   useEffect(() => {
-    return onEvent((evt) => {
+    const offNotify = onEvent((evt) => {
       if (evt.name !== "moh://notify") return;
       const p = evt.payload as NotifyPayload | undefined;
       if (!p || typeof p.title !== "string") return;
@@ -78,6 +78,17 @@ export default function NotifyToast() {
       }
       systemNotify({ kind: p.kind ?? "info", title: p.title, body: p.body ?? "" });
     });
+    // вопрос закрыли на другом клиенте (чат/десктоп) — карточку гасим и здесь
+    const offAnswered = onEvent((evt) => {
+      if (evt.name !== "moh://event") return;
+      const p = evt.payload as { type?: string; qid?: string } | undefined;
+      if (p?.type !== "question_answered") return;
+      setAsk((a) => (a && a.items.some((it) => it.id === p.qid) ? null : a));
+    });
+    return () => {
+      offNotify();
+      offAnswered();
+    };
   }, []);
 
   /** ответ на вопрос сессии: закрыли — убрали из карточки */

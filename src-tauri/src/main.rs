@@ -352,17 +352,30 @@ fn secretary_stop(state: State<AppState>) -> bool {
 /// Ответ на вопрос `ask_user`: GUI присылает выбранный вариант (или несколько) либо
 /// свой текст. false — такого открытого вопроса нет: ход уже закрыт или остановлен.
 #[tauri::command]
-fn answer_question(state: State<AppState>, id: String, answer: String) -> bool {
+fn answer_question(app: tauri::AppHandle, state: State<AppState>, id: String, answer: String) -> bool {
     let ok = state.ask.answer(&id, &answer);
-    if ok {
-        // закрытый вопрос убираем из «открытых» реестра сессии
+    if !ok {
+        return false;
+    }
+    // закрытый вопрос убираем из «открытых» реестра сессии и рассылаем событие:
+    // карточки в чате, флоате и на телефоне переключаются в «отвечено» (ответ
+    // мог прийти из любого клиента — флоат, чат, мобильный сайт)
+    let mut sid: Option<String> = None;
+    {
         let mut map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
-        for list in map.values_mut() {
+        for (s, list) in map.iter_mut() {
+            let before = list.len();
             list.retain(|q| q["id"] != id);
+            if list.len() < before {
+                sid = Some(s.clone());
+            }
         }
         map.retain(|_, list| !list.is_empty());
     }
-    ok
+    let payload = json!({"type": "question_answered", "qid": id, "answer": answer, "sid": sid});
+    api::bus_send("moh://event", payload.clone());
+    app.emit("moh://event", payload).ok();
+    true
 }
 
 /// Открытые вопросы сессии: GUI перерисовывает карточки при входе в сессию

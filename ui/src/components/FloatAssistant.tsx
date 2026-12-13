@@ -81,6 +81,11 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
     const offMic = backend.onNamed("mic_auto_stopped", () => {
       if (recordingRef.current) void stopMic();
     });
+    // вопрос закрыли в чате или на телефоне — карточку здесь гасим
+    const offAnswered = backend.onNamed("moh://event", (e: any) => {
+      if (e?.type !== "question_answered") return;
+      setAsk((cur) => (cur && cur.items.some((it) => it.id === e.qid) ? null : cur));
+    });
     // уведомления ядра (moh://notify): флоат поверх окон — показываем прямо в нём,
     // даже когда главное окно свёрнуто и системный тост Windows рядом
     let toastTimer = 0;
@@ -99,6 +104,7 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
     return () => {
       off();
       offMic();
+      offAnswered();
       offNotify();
       window.clearTimeout(toastTimer);
     };

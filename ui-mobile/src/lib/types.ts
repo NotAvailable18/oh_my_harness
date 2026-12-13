@@ -194,6 +194,8 @@ export type MohEvent =
   | { type: "tool_end"; name: string; ok: boolean; ms: number; output: string; sid?: string }
   | { type: "notice"; text: string; sid?: string }
   | { type: "question"; id: string; items: QuestionItem[]; sid?: string }
+  /** вопрос закрыт на другом клиенте: карточка гаснет и здесь */
+  | { type: "question_answered"; qid: string; answer: string; sid?: string }
   | { type: "compact_start"; messages: number; sid?: string }
   | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number; sid?: string }
   | { type: "round_end"; round: number; stats: TurnStats; sid?: string }

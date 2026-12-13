@@ -140,6 +140,13 @@ export default function ChatView({
         case "question":
           setLive((l) => ({ ...l, questions: [...l.questions, { id: p.id, items: p.items }] }));
           break;
+        case "question_answered":
+          // ответ пришёл с другого клиента — живой карточки больше нет
+          setLive((l) => ({
+            ...l,
+            questions: l.questions.filter((q) => !q.items.some((it) => it.id === p.qid)),
+          }));
+          break;
         case "notice":
           setLive((l) => ({ ...l, notices: [...l.notices, p.text] }));
           break;

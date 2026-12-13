@@ -478,7 +478,7 @@ async fn h_answer_question(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let id = req_str(&b, "id")?;
     let answer = req_str(&b, "answer")?;
-    Ok(ok(crate::answer_question(state, id, answer)))
+    Ok(ok(crate::answer_question(ctx.app.clone(), state, id, answer)))
 }
 
 async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
