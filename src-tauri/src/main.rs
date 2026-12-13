@@ -874,10 +874,16 @@ fn send_notify(app: &tauri::AppHandle, kind: &str, title: &str, body: &str, extr
     }
     api::bus_send("moh://notify", payload.clone());
     app.emit("moh://notify", payload).ok();
-    let hidden = main_window(app)
+    // системный тост — только когда пользователь не видит ни одно наше окно:
+    // главное свёрнуто, но флоат виден — юзер читает баннер/карточки во флоате,
+    // тост Windows рядом будет лишь шумом
+    let main_hidden = main_window(app)
         .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
         .unwrap_or(true);
-    if hidden {
+    let float_visible = float_window(app)
+        .map(|w| w.is_visible().unwrap_or(false))
+        .unwrap_or(false);
+    if main_hidden && !float_visible {
         #[cfg(windows)]
         {
             // notify-rust без app_id подписывает тост «Windows PowerShell», а
@@ -1748,10 +1754,16 @@ async fn secretary_send(
         app.emit("secretary://event", payload).ok();
     };
     let result = agent::run_turn(&cfg, &mut session, &text, &atts, &mut sink).await;
+    // ответ пишем в журнал ДО события done: клиенты перечитывают журнал на done,
+    // и если сохранить позже, открытое окно показывает пустой ответ, пока
+    // пользователь не перезайдёт в чат
+    let full = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
+    if !full.trim().is_empty() {
+        harness::db::secretary_append("assistant", &full, sc).ok();
+    }
     let done = json!({"type": "done", "scope": sc, "error": result.as_ref().err().map(|e| format!("{e:#}"))});
     api::bus_send("secretary://event", done.clone());
     app.emit("secretary://event", done).ok();
-    let full = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
     match &result {
         Ok(_) if !full.trim().is_empty() => {
             send_notify(
@@ -1764,9 +1776,6 @@ async fn secretary_send(
         }
         Err(e) => send_notify(&app, "error", "Ошибка секретаря", &format!("{e:#}"), None),
         _ => {}
-    }
-    if !full.trim().is_empty() {
-        harness::db::secretary_append("assistant", &full, sc).ok();
     }
     // TTS: озвучить ответ; звук помечен scope — каждый клиент играет только свой.
     // Явный запрос клиента (мобилка) следует только мастер-переключателю; иначе — прежний мировой гейт.
