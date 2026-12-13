@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
 import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
 import { notifyIcon, onNotify, type NotifyPayload, type NotifyQuestion } from "../lib/notify";
-import type { AppCfg, Attachment, SecretaryMessage } from "../types";
+import type { AppCfg, Attachment, SecretaryMessage, Task } from "../types";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст. */
 function renderFloatBody(content: string) {
@@ -55,6 +55,10 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   const [askAnswers, setAskAnswers] = useState<Record<string, string>>({});
   const scroller = useRef<HTMLDivElement>(null);
   const recordingRef = useRef(false);
+  /** момент конца хода секретаря: свой ответ уже в журнале — дубль-плашку не показываем */
+  const lastDone = useRef(0);
+  /** активные задачи: статус хода виден и во флоате, не только в Todo/секретаре */
+  const [tasks, setTasks] = useState<Task[]>([]);
 
   const reload = () => {
     backend.secretaryList().then(setMsgs).catch((e) => setErr(String(e)));
@@ -73,6 +77,7 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       if (e?.type === "done") {
         setRunning(false);
         setStream("");
+        lastDone.current = Date.now();
         reload();
         if (e.error) setErr(e.error);
       }
@@ -97,6 +102,8 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
         setAsk({ ws: p.ws, items: p.ask });
         return;
       }
+      // ответ на свой же ход секретаря уже в журнале ниже — плашка-дубль шумит
+      if (p.kind === "answer" && Date.now() - lastDone.current < 5000) return;
       setToast(p);
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => setToast(null), 9000);
@@ -109,6 +116,22 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       window.clearTimeout(toastTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend]);
+
+  // активные задачи: список + живое обновление по событиям задачи
+  useEffect(() => {
+    const refresh = () => {
+      backend.todoList().then(setTasks).catch(() => {});
+    };
+    refresh();
+    const off1 = backend.onNamed("task_updated", refresh);
+    const off2 = backend.onNamed("task_started", refresh);
+    const off3 = backend.onNamed("queue_updated", refresh);
+    return () => {
+      off1();
+      off2();
+      off3();
+    };
   }, [backend]);
 
   // новая строка — вниз (как в основном чате)
@@ -225,6 +248,20 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
           ×
         </button>
       </header>
+      {!!tasks.length && (
+        <div className="float-tasks">
+          {tasks.map((t) => {
+            const m = t.plan_progress?.match(/^(\d+)\/(\d+)$/);
+            return (
+              <div key={t.id} className="float-task" title={t.prompt ?? t.title}>
+                <span className="float-task-title">⚙ {t.title}</span>
+                {t.current_stage && <span className="float-task-stage">▸ {t.current_stage}</span>}
+                {m && <span className="float-task-prog">{m[1]}/{m[2]}</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="float-body" ref={scroller}>
         {!msgs.length && !stream && !err && (
           <div className="float-empty">Спроси секретаря что-нибудь…</div>
@@ -427,4 +464,11 @@ const FLOAT_CSS = `
 .float-toast-title{font-weight:600;font-size:12px}
 .float-toast-body{font-size:12px;opacity:.85;white-space:pre-wrap;word-break:break-word;
   max-height:4.4em;overflow:hidden}
+ /* активные задачи: ход задачи виден и во флоате, не только в Todo/секретаре */
+.float-tasks{flex:0 0 auto;display:flex;flex-direction:column;gap:4px;margin:8px 8px 0}
+.float-task{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);font-size:12px}
+.float-task-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.float-task-stage{opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
+.float-task-prog{flex:0 0 auto;font-variant-numeric:tabular-nums;opacity:.9}
 `;

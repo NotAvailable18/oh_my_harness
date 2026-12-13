@@ -39,6 +39,7 @@ export default function SecretaryPanel({
   settings,
   onOpenSettings,
   tasks,
+  activity,
   onOpenSession,
 }: {
   backend: Backend;
@@ -46,6 +47,8 @@ export default function SecretaryPanel({
   onOpenSettings?: () => void;
   /** активные задачи: карточка «сейчас работает над…» с прогрессом плана */
   tasks?: Task[];
+  /** живой ход сессий (sid → фаза): бейдж «🧠 думает» на карточке задачи */
+  activity?: Record<string, { phase: string; at: number }>;
   onOpenSession?: (t: Task) => void;
 }) {
   const [msgs, setMsgs] = useState<SecretaryMessage[]>([]);
@@ -249,6 +252,8 @@ export default function SecretaryPanel({
               const m = t.plan_progress?.match(/^(\d+)\/(\d+)$/);
               const total = m ? Number(m[2]) : 0;
               const pct = total ? Math.round((Number(m![1]) / total) * 100) : 0;
+              const a = t.session_id ? activity?.[t.session_id] : undefined;
+              const live = a && Date.now() - a.at <= 30000 ? a : null;
               return (
                 <div
                   key={t.id}
@@ -256,7 +261,14 @@ export default function SecretaryPanel({
                   title="перейти в сессию задачи"
                   onClick={() => onOpenSession?.(t)}
                 >
-                  <div className="sec-task-title">⚙ сейчас работает: {t.title}</div>
+                  <div className="sec-task-title">
+                    ⚙ сейчас работает: {t.title}
+                    {live && (
+                      <span className="badge live" title="ход задачи идёт: модель сейчас делает это">
+                        🧠 {live.phase}
+                      </span>
+                    )}
+                  </div>
                   {t.current_stage && <div className="sec-task-stage">▸ {t.current_stage}</div>}
                   {m && (
                     <>

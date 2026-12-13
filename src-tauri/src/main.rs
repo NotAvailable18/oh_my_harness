@@ -1008,6 +1008,12 @@ fn create_project_named(
             ..Default::default()
         },
     )?;
+    // список проектов в GUI читается один раз при старте: сообщаем, что он
+    // изменился, иначе авто-созданный проект не появится, пока не перезапустишь
+    harness::events::emit(
+        "workspaces_changed",
+        json!({"path": ws.path.display().to_string()}),
+    );
     Ok(())
 }
 

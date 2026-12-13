@@ -300,6 +300,10 @@ export default function App() {
       b.onNamed("task_updated", () => refreshTasks(b));
       b.onNamed("task_started", () => refreshTasks(b));
       b.onNamed("queue_updated", () => refreshTasks(b));
+      // бэкенд мог создать проект сам (задача без workspace): перечитываем список
+      b.onNamed("workspaces_changed", () => {
+        b.listWorkspaces().then(setWorkspaces).catch(() => {});
+      });
       b.onNamed("task_error", (e: any) =>
         setTaskError({ title: e?.title ?? "задача", error: e?.error ?? "неизвестная ошибка" }),
       );
@@ -1320,6 +1324,7 @@ export default function App() {
           backend={backend}
           settings={settings}
           tasks={tasks}
+          activity={activity}
           onOpenSession={openTaskSession}
           onOpenSettings={() => setShowSettings(true)}
         />
