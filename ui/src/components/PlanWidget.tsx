@@ -29,8 +29,18 @@ export default function PlanWidget({ steps, summary }: { steps: PlanStep[]; summ
   if (summary.pending > 0) parts.push(`${summary.pending} pending`);
   if (summary.done > 0) parts.push(`${summary.done} done`);
 
+  // «doing» — кружащийся жёлтый круг: статичные жёлтые точки сливались
+  // с зелёными ✓, анимация однозначно читается как «делается сейчас»
   const mark = (s: PlanStepStatus) =>
-    s === "done" ? "✓" : s === "doing" ? "●" : s === "skipped" ? "—" : "○";
+    s === "doing" ? (
+      <span className="plan-spin" title="выполняется сейчас" aria-label="выполняется сейчас" />
+    ) : s === "done" ? (
+      "✓"
+    ) : s === "skipped" ? (
+      "—"
+    ) : (
+      "○"
+    );
 
   return (
     <div className={`plan-widget ${open ? "open" : "closed"}`}>

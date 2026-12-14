@@ -560,9 +560,11 @@ queue_position=NULL, pinned=0, pinned_at=NULL, updated_at=?1 WHERE id=?3",
 
 pub fn stop(id: i64) -> anyhow::Result<Value> {
     let c = conn().lock().unwrap_or_else(|e| e.into_inner());
-    // сессия остаётся в истории; прогресс сброшен; автозапуск не происходит
+    // сессия остаётся в истории И привязана к задаче: повторный запуск продолжает
+    // тот же чат (история у агента перед глазами), а не заводит новый с нуля;
+    // прогресс сброшен; автозапуск не происходит
     let n = c.execute(
-        "UPDATE tasks SET status='todo', started_at=NULL, session_id=NULL, current_stage=NULL, \
+        "UPDATE tasks SET status='todo', started_at=NULL, current_stage=NULL, \
 plan_progress=NULL, queued_at=NULL, queue_position=NULL, updated_at=?1 WHERE id=?2",
         params![now(), id],
     )?;
@@ -961,9 +963,11 @@ pub fn plan_update_step(
             params![pid, position],
         )?,
     };
-    // обновить задачу, привязанную к сессии
+    // обновить задачу, привязанную к сессии. В прогресс идут и пропущенные шаги:
+    // иначе «skipped» (шаг нельзя выполнить — например, селф-тест выключен)
+    // навсегда оставляло счётчик висеть на X/Y, а стадия — не закрываться
     let done_count: i64 = c.query_row(
-        "SELECT COUNT(*) FROM plan_steps WHERE plan_id=?1 AND status='done'",
+        "SELECT COUNT(*) FROM plan_steps WHERE plan_id=?1 AND status IN ('done','skipped')",
         params![pid],
         |r| r.get(0),
     )?;
@@ -972,6 +976,13 @@ pub fn plan_update_step(
         c.execute(
             "UPDATE tasks SET current_stage=?1, plan_progress=?2, updated_at=?3 WHERE session_id=?4",
             params![title, progress, ts, session_id],
+        )?;
+    } else if done_count >= total {
+        // все шаги закрыты: стадия больше не нужна — карточка не должна висеть
+        // на последнем шаге после завершения работы
+        c.execute(
+            "UPDATE tasks SET current_stage=NULL, plan_progress=?1, updated_at=?2 WHERE session_id=?3",
+            params![progress, ts, session_id],
         )?;
     } else {
         c.execute(
@@ -1288,12 +1299,17 @@ mod tests {
             );
             assert!(remove_from_queue(b.id).unwrap());
             assert!(!queue_list().unwrap().iter().any(|t| t.id == b.id));
-            // stop C: без автозапуска, сессия сброшена
+            // stop C: без автозапуска, но сессия сохранена — повторный запуск
+            // продолжает тот же чат, а не создаёт новый
             stop(c.id).unwrap();
             let c_now = get(c.id).unwrap().unwrap();
             assert_eq!(c_now.status, "todo");
-            assert!(c_now.session_id.is_none());
+            assert_eq!(
+                c_now.session_id.as_deref(),
+                Some(&format!("s-{}", c.id)[..])
+            );
             assert!(c_now.started_at.is_none());
+            assert!(c_now.plan_progress.is_none());
         }
 
         // план сессии для b (сессия фиктивная, привязка по session_id)
@@ -1332,6 +1348,39 @@ mod tests {
         delete(a.id).ok();
         delete(b.id).ok();
         delete(c.id).ok();
+    }
+
+    /// Пропущенные шаги (skipped) считаются в прогрессе задачи, а когда все
+    /// шаги закрыты — стадия закрывается (current_stage=NULL): карточка не
+    /// висит вечно на «1/3», если часть шагов выполнить было нельзя.
+    #[test]
+    fn skipped_counts_in_progress() {
+        fresh("db_skip");
+        set_starter(Box::new(|id| Ok(format!("s-{id}"))));
+        let t = add(
+            &unique_title(),
+            None,
+            Some("p"),
+            Some("D:/proj/skip-a"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        start(t.id).unwrap();
+        let sid = format!("s-{}", t.id);
+        plan_set(&sid, "План", &["один".into(), "два".into()]).unwrap();
+        plan_update_step(&sid, 1, "done", None).unwrap();
+        assert_eq!(
+            get(t.id).unwrap().unwrap().plan_progress.as_deref(),
+            Some("1/2")
+        );
+        plan_update_step(&sid, 2, "skipped", Some("нельзя выполнить")).unwrap();
+        let t2 = get(t.id).unwrap().unwrap();
+        assert_eq!(t2.plan_progress.as_deref(), Some("2/2"));
+        assert!(t2.current_stage.is_none(), "все шаги закрыты — стадия снята");
+        stop(t.id).ok();
+        delete(t.id).ok();
     }
 
     /// «Вне очереди» и порядок автозапуска: pinned первым, затем приоритет

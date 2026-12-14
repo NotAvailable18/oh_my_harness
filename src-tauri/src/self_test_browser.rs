@@ -3,6 +3,12 @@
 //! с временным профилем и случайным debug-портом, подключается по CDP
 //! (chromiumoxide). Убивается в Drop и при выходе приложения — браузер
 //! пользователя не затрагивается никогда.
+//!
+//! Защита от утечек (раньше неудачные запуски оставляли Chrome висеть жрать CPU):
+//!   • любая ошибка ПОСЛЕ старта chrome убивает процесс и сносит temp-профиль;
+//!   • chrome привязан к Job Object приложения (KILL_ON_JOB_CLOSE) — при выходе
+//!     и при краше ОС сама снимает всё дерево chrome-процессов;
+//!   • shutdown() добивает все известные PID (даже если слот был занят).
 
 use chromiumoxide::Browser;
 use futures_util::StreamExt;
@@ -13,6 +19,171 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// Реестр PID запущенных chrome: добиваются при shutdown даже те, что уже
+/// «потеряны» (старый код, гонки), и переживают занятый слот в run().
+static PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn remember_pid(pid: u32) {
+    PIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(pid);
+}
+
+fn forget_pid(pid: u32) {
+    PIDS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|p| *p != pid);
+}
+
+/// Убить всё дерево процесса: child.kill() на Windows снимает только главный
+/// процесс, рендереры/GPU-дочери могут остаться — taskkill /T /F берёт все.
+fn terminate_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// Убить chrome и снести его temp-профиль (ошибки запуска/подключения).
+fn cleanup_failed(child: &mut std::process::Child, user_data: &Path) {
+    let pid = child.id();
+    terminate_tree(pid);
+    let _ = child.wait();
+    forget_pid(pid);
+    let _ = std::fs::remove_dir_all(user_data);
+}
+
+#[cfg(windows)]
+mod job {
+    //! Job Object с KILL_ON_JOB_CLOSE: chrome живёт ровно столько, сколько
+    //! приложение. Краш/убийство процесса — ОС сама снимает всё дерево chrome,
+    //! сироты не остаются жрать CPU.
+    use std::mem::size_of;
+    use std::sync::OnceLock;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_TERMINATE: u32 = 0x0001;
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct BasicLimit {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        limit_flags: u32,
+        _pad1: u32,
+        min_work_set: usize,
+        max_work_set: usize,
+        active_processes: u32,
+        _pad2: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+        _pad3: u32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        io_counters: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *const (), name: *const u16) -> *mut u8;
+        fn SetInformationJobObject(
+            job: *mut u8,
+            job_object_information_class: u32,
+            job_object_information: *const (),
+            job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: *mut u8, process: *mut u8) -> i32;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut u8;
+        fn CloseHandle(object: *mut u8) -> i32;
+    }
+
+    struct Job(*mut u8);
+    // сырой хендл: создаётся один раз (get_or_init), дальше только read-only
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+    static JOB: OnceLock<Job> = OnceLock::new();
+
+    /// Привязать процесс chrome к job-объекту приложения. Ошибки молча глотаем:
+    /// без job-а остаётся taskkill-путь в shutdown().
+    pub fn assign(child: &std::process::Child) {
+        unsafe {
+            let job = JOB
+                .get_or_init(|| {
+                    let j = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                    if j.is_null() {
+                        return Job(std::ptr::null_mut());
+                    }
+                    let ext = ExtendedLimit {
+                        basic: BasicLimit {
+                            per_process_user_time: 0,
+                            per_job_user_time: 0,
+                            limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                            _pad1: 0,
+                            min_work_set: 0,
+                            max_work_set: 0,
+                            active_processes: 0,
+                            _pad2: 0,
+                            affinity: 0,
+                            priority_class: 0,
+                            scheduling_class: 0,
+                            _pad3: 0,
+                        },
+                        io_counters: [0; 6],
+                        process_memory_limit: 0,
+                        job_memory_limit: 0,
+                        peak_process_memory: 0,
+                        peak_job_memory: 0,
+                    };
+                    let ok = SetInformationJobObject(
+                        j,
+                        JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                        &ext as *const ExtendedLimit as *const (),
+                        size_of::<ExtendedLimit>() as u32,
+                    );
+                    if ok == 0 {
+                        CloseHandle(j);
+                        return Job(std::ptr::null_mut());
+                    }
+                    Job(j)
+                })
+                .0;
+            if job.is_null() {
+                return;
+            }
+            let h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, child.id());
+            if h.is_null() {
+                return;
+            }
+            AssignProcessToJobObject(job, h);
+            CloseHandle(h);
+        }
+    }
+}
 
 pub struct SelfTestBrowser {
     child: std::process::Child,
@@ -27,9 +198,7 @@ impl Drop for SelfTestBrowser {
     fn drop(&mut self) {
         // Задача-обработчик CDP умирает вместе с нами, а не висит до выхода.
         self.handler.abort();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.user_data);
+        cleanup_failed(&mut self.child, &self.user_data);
     }
 }
 
@@ -57,11 +226,21 @@ impl SelfTestBrowser {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("не удалось запустить chrome «{}»: {e}", exe.display()))?;
-        let ws = wait_debugger(port, Duration::from_secs(5))
-            .map_err(|e| format!("chrome не ответил на порту {port}: {e}"))?;
+        let pid = child.id();
+        remember_pid(pid);
+        #[cfg(windows)]
+        job::assign(&child);
+        // chrome не ответил за 15 с — убиваем, а не оставляем сироту
+        let ws = match wait_debugger(port, Duration::from_secs(15)) {
+            Ok(ws) => ws,
+            Err(e) => {
+                cleanup_failed(&mut child, &user_data);
+                return Err(format!("chrome не ответил на порту {port}: {e}"));
+            }
+        };
         Ok((child, user_data, ws))
     }
 
@@ -71,15 +250,30 @@ impl SelfTestBrowser {
             tokio::task::spawn_blocking(SelfTestBrowser::spawn_blocking_part)
                 .await
                 .map_err(|e| format!("задача запуска chrome упала: {e}"))??;
-        let (browser, mut handler) = Browser::connect(&ws)
-            .await
-            .map_err(|e| format!("CDP connect: {e}"))?;
-        // Handler обязан вычитываться, иначе команды зависают.
-        let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
-        let page = browser
-            .new_page("about:blank")
-            .await
-            .map_err(|e| format!("не удалось создать вкладку: {e}"))?;
+        // Ошибка после старта chrome (connect/new_page) обязана убить процесс:
+        // раньше `?` просто роняла Child без kill — каждый такой ретрай агента
+        // оставлял headless chrome висеть и жрать CPU
+        let connected = async {
+            let (browser, mut handler) = Browser::connect(&ws)
+                .await
+                .map_err(|e| format!("CDP connect: {e}"))?;
+            // Handler обязан вычитываться, иначе команды зависают.
+            let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
+            let page = browser
+                .new_page("about:blank")
+                .await
+                .map_err(|e| format!("не удалось создать вкладку: {e}"))?;
+            Ok::<_, String>((browser, handler_task, page))
+        }
+        .await;
+        let (browser, handler_task, page) = match connected {
+            Ok(v) => v,
+            Err(e) => {
+                let mut child = child;
+                cleanup_failed(&mut child, &user_data);
+                return Err(e);
+            }
+        };
         Ok(Self {
             child,
             user_data,
@@ -103,6 +297,15 @@ pub fn shutdown() {
         if let Ok(mut g) = m.try_lock() {
             *g = None;
         }
+    }
+    // страховка: слот мог быть занят (тогда try_lock выше ничего не сделал),
+    // а в реестре остались PID сирот — добиваем все дерево-деревом
+    let pids: Vec<u32> = {
+        let mut g = PIDS.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *g)
+    };
+    for pid in pids {
+        terminate_tree(pid);
     }
 }
 

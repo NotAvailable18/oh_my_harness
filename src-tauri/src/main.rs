@@ -70,7 +70,9 @@ struct FileIndexState {
 const PLAN_INSTRUCTION: &str =
     "Если задача сложная (больше одного шага) — вызови `plan_set` в начале \
 работы (название плана + список шагов), затем по ходу продвижения отмечай шаги через \
-`plan_update_step` (`doing` при начале шага, `done` по завершении; можно `skipped`). \
+`plan_update_step` (`doing` при начале шага, `done` по завершении; можно `skipped`, \
+если шаг выполнить нельзя — укажи причину в `note`; пропущенные шаги тоже идут в \
+прогресс). Когда все шаги закрыты — задача выполнена: вызови `todo_complete`. \
 Это нужно для отображения прогресса пользователю.";
 
 /// Секретарь: единый чат без сессий. Набор инструментов — из config.json
@@ -2406,9 +2408,12 @@ fn main() {
             harness::db::set_project_ensure(Box::new(move |task: &harness::db::Task| {
                 auto_project_for_task(&ap, task)
             }));
-            // Стартер задач: todo_start создаёт НОВУЮ сессию в workspace проекта
+            // Стартер задач: todo_start создаёт сессию в workspace проекта
             // (регистрация проекта при отсутствии — активный workspace не меняется)
-            // и запускает prompt задачи фоном. Синхронная часть возвращает session_id.
+            // и запускает prompt задачи фоном. Повторный запуск после «Остановить»
+            // продолжает прежнюю сессию задачи (история у агента перед глазами),
+            // новая создаётся только если сессии у задачи нет или её файла нет.
+            // Синхронная часть возвращает session_id.
             let st_app = app.handle().clone();
             harness::db::set_starter(Box::new(move |task_id| {
                 let app = st_app.clone();
@@ -2437,19 +2442,29 @@ fn main() {
                             .map(|p| p.id.clone())
                     })
                     .or_else(|| Some(settings.active_provider.clone()));
-                let meta = workspaces::create_session(
-                    &state.data,
-                    &ws,
-                    Some(task.title.as_str()),
-                    Some(settings.profile_id.as_str()),
-                    provider.as_deref(),
-                    task.model_id.as_deref(),
-                )
-                .map_err(err)?;
+                let sid = match task
+                    .session_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    // прежняя сессия на месте — продолжаем её
+                    Some(prev) if workspaces::session_exists(&state.data, &ws, prev) => {
+                        prev.to_string()
+                    }
+                    _ => workspaces::create_session(
+                        &state.data,
+                        &ws,
+                        Some(task.title.as_str()),
+                        Some(settings.profile_id.as_str()),
+                        provider.as_deref(),
+                        task.model_id.as_deref(),
+                    )
+                    .map_err(err)?
+                    .id,
+                };
                 // сам ход — фоном, чтобы tool-вызов todo_start не ждал всю работу
                 let app2 = app.clone();
                 let ws2 = ws.clone();
-                let sid = meta.id.clone();
                 let tid = task.id;
                 let ttitle = task.title.clone();
                 // отдельный флаг отмены хода задачи: «Остановить» на карточке гасит
@@ -2465,6 +2480,7 @@ fn main() {
                     .clone()
                     .filter(|p| !p.trim().is_empty())
                     .unwrap_or_else(|| task.title.clone());
+                let sid_out = sid.clone();
                 tokio::spawn(async move {
                     let state = app2.state::<AppState>();
                     if let Err(e) = run_text(
@@ -2490,7 +2506,7 @@ fn main() {
                         );
                     }
                 });
-                Ok(meta.id)
+                Ok(sid_out)
             }));
             Ok(())
         })

@@ -4553,6 +4553,23 @@ input[type="color"] {
 .plan-step.st-doing .plan-mark {
   color: #d9b356;
 }
+/* «делается сейчас»: кружащийся жёлтый круг (статичные жёлтые точки сливались
+   с зелёными ✓ — анимация однозначно читается как «выполняется сейчас») */
+.plan-spin {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid rgba(217, 179, 86, 0.25);
+  border-top-color: #d9b356;
+  animation: plan-spin 0.8s linear infinite;
+  vertical-align: -1px;
+}
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .plan-step.st-done {
   color: var(--text-2, #9aa);
 }

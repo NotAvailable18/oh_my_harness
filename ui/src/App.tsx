@@ -510,6 +510,7 @@ export default function App() {
       setError("у задачи нет сессии или проекта");
       return;
     }
+    const sid = task.session_id;
     const norm = (s: string) => s.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
     const ws = workspaces.find((w) => norm(w.path) === norm(task.workspace_path ?? ""));
     if (!ws) {
@@ -519,14 +520,31 @@ export default function App() {
     setGlobalView(null);
     setWsId(ws.id);
     setDraft(false);
-    loadedRef.current = null;
-    setSessionId(task.session_id);
+    // историю грузим сами (как в selectSession): эффект загрузки ниже в StrictMode
+    // дважды дёргался и первый прогон отменялся — чат оставался пустым
+    loadedRef.current = sid;
+    setSessionId(sid);
     setBlocks([]);
     setStats(null);
     setMetrics(null);
     setCtxReport(null);
     setError(null);
-    if (backend) void backend.listSessions(ws.id).then(setSessions).catch(() => {});
+    if (backend) {
+      void backend.listSessions(ws.id).then(setSessions).catch(() => {});
+      refreshReport(ws.id, sid);
+      void backend
+        .sessionStats(ws.id, sid)
+        .then(setMetrics)
+        .catch(() => setMetrics(null));
+      void backend
+        .loadSession(ws.id, sid)
+        .then((raw) => {
+          if (loadedRef.current !== sid) return;
+          setBlocks(raw.map((b) => ({ ...b, id: nid() })));
+          appendPending(sid, () => loadedRef.current === sid);
+        })
+        .catch((e) => setError(`сессия не загрузилась: ${String(e)}`));
+    }
     refreshProject(ws.id);
   }
 
@@ -587,8 +605,10 @@ export default function App() {
   useEffect(() => {
     if (!backend || !wsId || !sessionId) return;
     if (loadedRef.current === sessionId) return;
-    loadedRef.current = sessionId;
     if (running && runSidRef.current === sessionId) return; // ход идёт: блоки уже собираются из событий
+    // loadedRef ставим только после успешной загрузки: в StrictMode эффект дважды
+    // дёргается, первый прогон отменяется — синхронная метка «загружено» навсегда
+    // оставляла чат пустым (второй прогон делал early return)
     refreshReport(wsId, sessionId);
     backend
       .sessionStats(wsId, sessionId)
@@ -599,12 +619,15 @@ export default function App() {
       .loadSession(wsId, sessionId)
       .then((raw) => {
         if (!alive) return;
+        loadedRef.current = sessionId;
         setBlocks(raw.map((b) => ({ ...b, id: nid() })));
         appendPending(sessionId, () => alive && loadedRef.current === sessionId);
       })
       .catch((e) => {
-        if (alive) setError(`сессия не загрузилась: ${String(e)}`);
-        if (alive) setBlocks([]);
+        if (!alive) return;
+        loadedRef.current = sessionId;
+        setError(`сессия не загрузилась: ${String(e)}`);
+        setBlocks([]);
       });
     return () => {
       alive = false;

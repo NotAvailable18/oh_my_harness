@@ -118,10 +118,12 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
 
-  // активные задачи: список + живое обновление по событиям задачи
+  // активные задачи: только в работе (status=doing) — как в панели секретаря.
+  // Раньше сюда попадали все задачи (todo/done), поэтому во флоате висели
+  // чужие «2 задачи», хотя следит программа только за одной
   useEffect(() => {
     const refresh = () => {
-      backend.todoList().then(setTasks).catch(() => {});
+      backend.todoList().then((list) => setTasks(list.filter((t) => t.status === "doing"))).catch(() => {});
     };
     refresh();
     const off1 = backend.onNamed("task_updated", refresh);
@@ -465,7 +467,10 @@ const FLOAT_CSS = `
 .float-toast-body{font-size:12px;opacity:.85;white-space:pre-wrap;word-break:break-word;
   max-height:4.4em;overflow:hidden}
  /* активные задачи: ход задачи виден и во флоате, не только в Todo/секретаре */
-.float-tasks{flex:0 0 auto;display:flex;flex-direction:column;gap:4px;margin:8px 8px 0}
+.float-tasks{flex:0 0 auto;display:flex;flex-direction:column;gap:4px;margin:8px 8px 0;
+  max-height:9.5em;overflow-y:auto}
+.float-tasks::-webkit-scrollbar{width:6px}
+.float-tasks::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:4px}
 .float-task{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;
   background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);font-size:12px}
 .float-task-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

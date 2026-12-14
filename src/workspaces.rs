@@ -570,6 +570,14 @@ pub fn list_archived_sessions(data_root: &Path, ws: &Workspace) -> Result<Vec<Se
     Ok(out)
 }
 
+/// Файл сессии уже есть на диске (новый или старый путь): повторный запуск
+/// задачи продолжает прежнюю сессию, а не создаёт новую.
+pub fn session_exists(data_root: &Path, ws: &Workspace, session_id: &str) -> bool {
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    dirs.sessions.join(&name).exists() || legacy_sessions_dir(ws).join(&name).exists()
+}
+
 /// Create a new session file; returns its metadata. Профиль записывается служебной
 /// строкой в начало файла — с тех пор он «заморожен» для этой сессии.
 pub fn create_session(
