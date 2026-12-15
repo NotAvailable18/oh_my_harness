@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, MicRecording } from "../lib/bridge";
 import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
 import type { AppCfg, Attachment, GuiSettings, SecretaryMessage, Task } from "../types";
+import MessageNav from "./MessageNav";
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
 function renderSecBody(content: string) {
@@ -62,6 +63,11 @@ export default function SecretaryPanel({
   const [err, setErr] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  /** навигация по сообщениям журнала ассистента (единый чат без сессий) */
+  const navEntries = useMemo(
+    () => msgs.map((m) => ({ id: String(m.id), role: m.role, text: m.content })),
+    [msgs],
+  );
   const recordingRef = useRef(false);
   const runT0 = useRef(0);
   const scrollBottom = () => {
@@ -211,16 +217,10 @@ export default function SecretaryPanel({
 
   return (
     <section className="main sec-panel">
+      <MessageNav entries={navEntries} scroller={scroller} />
       <header className="head">
-        <h1>Агент-секретарь</h1>
+        <h1>Ассистент</h1>
         <div className="right">
-          <button
-            className="pill"
-            title="Флоат-ассистент: маленькое окно поверх всех окон"
-            onClick={() => backend.floatOpen().catch((e) => setErr(String(e)))}
-          >
-            🪟 флоат
-          </button>
           <button
             className={`pill ${ttsOn ? "on" : ""}`}
             title={ttsOn ? "озвучка ответов включена — выключить" : "включить озвучку ответов"}
@@ -233,8 +233,8 @@ export default function SecretaryPanel({
             {ttsOn ? "🔊 озвучка" : "🔇 озвучка"}
           </button>
           {onOpenSettings && (
-            <button className="pill" title="Модель секретаря и TTS — в Настройках" onClick={onOpenSettings}>
-              ⚙ модель секретаря
+            <button className="pill" title="Модель ассистента и TTS — в Настройках" onClick={onOpenSettings}>
+              ⚙ модель ассистента
             </button>
           )}
           <button className="pill" onClick={() => setConfirmClear(true)}>Очистить чат</button>
@@ -291,14 +291,18 @@ export default function SecretaryPanel({
           <div className="notes-empty">Единый чат без сессий: попроси завести задачу, заметку или запустить что-нибудь.</div>
         )}
         {msgs.map((m) => (
-          <div key={m.id} className={`sec-msg ${m.role}`}>
-            <div className="sec-role">{m.role === "user" ? "ты" : "секретарь"}</div>
-            <div className="sec-body">{renderSecBody(m.content)}</div>
-          </div>
+          <Fragment key={m.id}>
+            {/* якорь для навигатора: нулевая высота, скролл идёт к нему */}
+            <div className="nav-a" id={`nav-a-${m.id}`} aria-hidden="true" />
+            <div className={`sec-msg ${m.role}`}>
+              <div className="sec-role">{m.role === "user" ? "ты" : "ассистент"}</div>
+              <div className="sec-body">{renderSecBody(m.content)}</div>
+            </div>
+          </Fragment>
         ))}
         {stream && (
           <div className="sec-msg assistant">
-            <div className="sec-role">секретарь</div>
+            <div className="sec-role">ассистент</div>
             <div className="sec-body">{stream}<span className="sec-cursor">▌</span></div>
           </div>
         )}
@@ -307,9 +311,9 @@ export default function SecretaryPanel({
       <footer className="composer">
         <div className="pill-box">
           {running && (
-            <div className="runbar" title="ход секретаря">
+          <div className="runbar" title="ход ассистента">
               <span className="spin">⏳</span>
-              <span>секретарь думает…</span>
+              <span>ассистент думает…</span>
             </div>
           )}
           {voice && (
@@ -324,7 +328,7 @@ export default function SecretaryPanel({
           )}
           <textarea
             value={text}
-            placeholder="Секретарю: «создай задачу … и запусти в проекте …» — Enter"
+            placeholder="Ассистенту: «создай задачу … и запусти в проекте …» — Enter"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -350,7 +354,7 @@ export default function SecretaryPanel({
             {running && (
               <button
                 className="icon stopsec"
-                title="остановить ход секретаря"
+                title="остановить ход ассистента"
                 onClick={() => {
                   void backend.secretaryStop();
                   setRunning(false);
@@ -369,7 +373,7 @@ export default function SecretaryPanel({
       {confirmClear && (
         <div className="dlg-back" onClick={() => setConfirmClear(false)}>
           <div className="dlg" onClick={(e) => e.stopPropagation()}>
-            <h2>Очистить чат секретаря?</h2>
+            <h2>Очистить чат ассистента?</h2>
             <p className="note-del-body">Журнал сообщений будет удалён (задачи и заметки — не тронуты).</p>
             <div className="modal-foot">
               <button className="pill" onClick={() => setConfirmClear(false)}>Отмена</button>

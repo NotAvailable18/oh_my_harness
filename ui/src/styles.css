@@ -1981,6 +1981,26 @@ select:focus {
   line-height: 1.45;
 }
 
+/* настройки: заголовки разделов и тонкие линии между полями — при переносе
+   длинных подписей поля не сливаются в одну кашу */
+.set-sec {
+  margin: 1.1rem 0 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-2);
+  opacity: 0.85;
+}
+
+.set-body .field + .field {
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
 /* карточка провайдера + раскрытый редактор под ней: панель растёт вниз и скроллится */
 .pblock {
   display: flex;
@@ -2472,6 +2492,18 @@ input[type="color"] {
   align-items: baseline;
   color: var(--text-2);
   font-size: 0.85rem;
+}
+
+/* заголовок раздела с кнопкой («дефолт»): label на всю сетку .field, кнопка
+   справа на той же строке — иначе узкая колонка label переносит её вниз.
+   margin-left:auto прижимает кнопку к правому краю при любой раскладке */
+.field label.tools-head {
+  grid-column: 1 / -1;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+.field label.tools-head .link {
+  margin-left: auto;
 }
 
 /* подпись-сводка внутри .field: читается в колонке контента, а не в узкой колонке label */
@@ -5310,4 +5342,138 @@ button.danger-text:hover {
 @keyframes toast-in {
   from { opacity: 0; transform: translateX(14px); }
   to { opacity: 1; transform: translateX(0); }
+}
+
+/* ── навигация по сообщениям внутри сессии (чаты и ассистент; во флоат-версии
+   не подключается): рельс точек у правого края, кнопки шага и раскрывающийся
+   список сообщений. Якоря сообщений (.nav-a) нулевой высоты — скролл идёт к ним */
+.nav-a {
+  height: 0;
+  overflow: hidden;
+}
+.sec-panel {
+  position: relative;
+}
+.mnav {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  bottom: 10px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.mnav > * {
+  pointer-events: auto;
+}
+.mnav-rail {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-end;
+  overflow-y: auto;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.mnav-rail::-webkit-scrollbar {
+  display: none;
+}
+.mnav-dot {
+  flex: none;
+  width: 6px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--panel-3);
+  box-shadow: 0 0 0 1px var(--hair);
+  cursor: pointer;
+}
+.mnav-dot.u {
+  background: #565b68;
+}
+.mnav-dot.on {
+  height: 18px;
+  background: rgba(234, 179, 8, 0.85);
+}
+.mnav-toggle,
+.mnav-step {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--panel-2);
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+.mnav-toggle:hover,
+.mnav-step:hover {
+  background: var(--panel-3);
+}
+.mnav-list {
+  position: absolute;
+  top: 0;
+  right: 36px;
+  width: min(360px, 60vw);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-3);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.mnav-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+.mnav-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.mnav-items {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.mnav-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.mnav-item:hover {
+  background: var(--panel-2);
+}
+.mnav-item.on {
+  background: var(--panel-2);
+  box-shadow: inset 2px 0 0 rgba(234, 179, 8, 0.85);
+}
+.mnav-item .mi-role {
+  font-size: 0.7rem;
+  color: var(--text-2);
+}
+.mnav-item .mi-text {
+  font-size: 0.82rem;
 }

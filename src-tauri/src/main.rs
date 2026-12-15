@@ -81,7 +81,7 @@ const PLAN_INSTRUCTION: &str =
 /// инструмент выдан.
 fn secretary_prompt(tools: &[String]) -> String {
     let mut p = String::from(
-        "Ты — агент-секретарь харнесса «Moh». Ты ведёшь один непрерывный чат \
+        "Ты — ассистент харнесса «Moh». Ты ведёшь один непрерывный чат \
 с пользователем и помогаешь с его задачами и заметками. Базово ты НЕ пишешь код \
 и НЕ трогаешь файлы — но набор инструментов может быть расширен настройками. \
 Отвечай коротко по-русски. Твои инструменты: ",
@@ -235,55 +235,130 @@ fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// Флоат-ассистент: отдельное окно (label `float`), которое всегда поверх других —
-/// главное окно можно спрятать, останется только флоат. Закрытие скрывает окно
-/// (приложение живёт в трей), повторный вызов показывает его обратно.
+/// главное окно можно спрятать, останется только флоат. Живёт у правого края
+/// экрана в трёх состояниях (как мокап): панель (open), свёрнутая в тонкую
+/// полоску (collapsed) и иконка-уведомление (notify). × не закрывает окно —
+/// сворачивает его в полоску; скрыть флоат совсем можно настройкой `float_enabled`.
 const FLOAT_LABEL: &str = "float";
-const FLOAT_W: f64 = 380.0;
-const FLOAT_H: f64 = 520.0;
+/// открытая панель: прижата к правому краю, верх по центру монитора
+const FLOAT_W: f64 = 340.0;
+const FLOAT_H: f64 = 560.0;
+/// свёрнутая полоска-ручка: 5px цвета + 1px зазор — окно ровно под полоску,
+/// ничего лишнего у края не видно и не ловится кликами
+const FLOAT_TAB_W: f64 = 6.0;
+const FLOAT_TAB_H: f64 = 56.0;
+/// иконка-уведомление: выдвигается из той же точки, что и полоска
+const FLOAT_BUBBLE: f64 = 56.0;
 
 fn float_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window(FLOAT_LABEL)
 }
 
-// ВАЖНО: async — на Windows создание окна из синхронной команды вызывает
-// deadlock WebView2 (wry#583): HWND появляется, а контроллер webview не
-// инициализируется — получается белое окно. Асинхронная команда выполняется
-// вне main thread, deadlock уходит.
-#[tauri::command]
-async fn float_open(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(w) = float_window(&app) {
+/// Геометрия состояния у правого края: верх всех состояний один (верх панели,
+/// отцентрован по монитору) — состояния не прыгают по вертикали. Возвращает
+/// (logical size, верх Y в физических пикселях).
+fn float_geometry(w: &tauri::WebviewWindow, mode: &str) -> Option<(tauri::Size, f64)> {
+    let mon = w.primary_monitor().ok().flatten()?;
+    let scale = mon.scale_factor();
+    let (cw, ch) = match mode {
+        "collapsed" => (FLOAT_TAB_W, FLOAT_TAB_H),
+        "notify" => (FLOAT_BUBBLE, FLOAT_BUBBLE),
+        _ => (FLOAT_W, FLOAT_H),
+    };
+    let top = mon.position().y as f64 + (mon.size().height as f64 - FLOAT_H * scale) / 2.0;
+    Some((tauri::Size::Logical(tauri::LogicalSize::new(cw, ch)), top))
+}
+
+/// Применить состояние окна: размер + позиция. Вызывается из UI (× / полоска /
+/// уведомление) и при создании окна.
+fn apply_float_mode(app: &tauri::AppHandle, mode: &str) {
+    let Some(w) = float_window(app) else { return };
+    let Some(mon) = w.primary_monitor().ok().flatten() else { return };
+    let Some((size, top)) = float_geometry(&w, mode) else { return };
+    let _ = w.set_size(size);
+    // Windows 11 рисует вокруг окна невидимые служебные рамки (snap/resize):
+    // клиентская область — где рисуются панель и полоска — уже.rect-окна на
+    // эти рамки. Прижимаем к краю экрана именно КЛИЕНТ, иначе у ручки и у
+    // панели появляется отступ от края.
+    let req = match size {
+        tauri::Size::Logical(s) => (s.width as f64, s.height as f64),
+        tauri::Size::Physical(s) => (
+            s.width as f64 / mon.scale_factor(),
+            s.height as f64 / mon.scale_factor(),
+        ),
+    };
+    let (iw, ih) = w
+        .inner_size()
+        .map(|s| (s.width as f64, s.height as f64))
+        .unwrap_or(req);
+    let (ow, oh) = w
+        .outer_size()
+        .map(|s| (s.width as f64, s.height as f64))
+        .unwrap_or((iw, ih));
+    let bx = (ow - iw) / 2.0;
+    let by = (oh - ih) / 2.0;
+    let right = mon.position().x as f64 + mon.size().width as f64;
+    let x = (right - iw - bx).max(mon.position().x as f64);
+    let y = (top - by).max(mon.position().y as f64 - by);
+    eprintln!(
+        "[float] mode={mode} pos=({x:.0},{y:.0}) inner={iw:.0}x{ih:.0} outer={ow:.0}x{oh:.0}"
+    );
+    let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+}
+
+/// Создать/показать окно флоата в заданном состоянии. При старте зовём с
+/// «collapsed»: флоат всегда на экране, но спрятан в полоску — раскрывается
+/// кликом. ВАЖНО: async — на Windows создание окна из синхронной команды
+/// вызывает deadlock WebView2 (wry#583): HWND появляется, а контроллер webview
+/// не инициализируется — получается белое окно. Асинхронный вызов выполняется
+/// вне main thread, deadlock уходит.
+async fn create_float_window(app: &tauri::AppHandle, mode: &str) -> Result<(), String> {
+    if let Some(w) = float_window(app) {
         w.show().map_err(err)?;
+        apply_float_mode(app, mode);
         w.set_focus().ok();
         return Ok(());
     }
-    let w = tauri::WebviewWindowBuilder::new(
-        &app,
+    let _w = tauri::WebviewWindowBuilder::new(
+        app,
         FLOAT_LABEL,
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("Moh — флоат-ассистент")
     .inner_size(FLOAT_W, FLOAT_H)
-    .min_inner_size(300.0, 360.0)
     .decorations(false)
     .always_on_top(true)
-    .resizable(true)
-    // НЕ прозрачное: через скруглённые вырезы прозрачного окна проступал
-    // бэкграунд позади и радиус не совпадал с панелью. Окно непрозрачное,
-    // скругление даёт DWM, тёмный фон — чтобы не мигало белым при загрузке.
-    .background_color(tauri::window::Color(18, 20, 28, 255))
+    // ручка у края — не полноценное окно: в alt-tab и таскбаре не светится.
+    // (пересборка-тач: форсируем перезапуск — HMR в webview не долетает,
+    // все правки UI подтверждаются только после рестарта)
+    .skip_taskbar(true)
+    // прозрачное безрамочное окно с тенью у края экрана даёт артефакты рамки
+    // (лишний/«зеркальный» край) — тень выключена
+    .shadow(false)
+    .resizable(false)
+    // Прозрачное окно: панель и полоска — карточки со скруглением поверх
+    // рабочего стола, как в мокапе. UI сам рисует html/body прозрачными.
+    .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .build()
     .map_err(err)?;
-    // правый нижний угол основного монитора: флоат не перекрывает центр экрана
-    if let Ok(Some(mon)) = w.primary_monitor() {
-        let scale = mon.scale_factor();
-        let size = mon.size();
-        let x = mon.position().x as f64 + (size.width as f64 - FLOAT_W - 24.0) * scale;
-        let y = mon.position().y as f64 + (size.height as f64 - FLOAT_H - 64.0) * scale;
-        let _ = w.set_position(tauri::PhysicalPosition::new(
-            x.max(0.0) as i32,
-            y.max(0.0) as i32,
-        ));
-    }
+    apply_float_mode(app, mode);
+    Ok(())
+}
+
+/// Команда для UI: показать флоат панелью.
+#[tauri::command]
+async fn float_open(app: tauri::AppHandle) -> Result<(), String> {
+    create_float_window(&app, "open").await
+}
+
+/// Состояние флоата из UI: «open» | «collapsed» | «notify» — окно меняет
+/// размер и позицию (верх всех состояний один, без вертикальных прыжков).
+/// Радиусы свёрнутого состояния: скруглены только со стороны, дальше от края
+/// экрана; сторона, прижатая к краю, — прямая.
+#[tauri::command]
+fn float_set_mode(app: tauri::AppHandle, mode: String) -> Result<(), String> {
+    apply_float_mode(&app, &mode);
     Ok(())
 }
 
@@ -1756,7 +1831,7 @@ async fn secretary_send(
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
-            send_notify(&app, "question", "Секретарь ждёт ответа", q, None);
+            send_notify(&app, "question", "Ассистент ждёт ответа", q, None);
         }
         api::bus_send("secretary://event", payload.clone());
         app.emit("secretary://event", payload).ok();
@@ -1777,12 +1852,12 @@ async fn secretary_send(
             send_notify(
                 &app,
                 "answer",
-                "Секретарь ответил",
+                "Ассистент ответил",
                 &notify_excerpt(&full, 140),
                 None,
             );
         }
-        Err(e) => send_notify(&app, "error", "Ошибка секретаря", &format!("{e:#}"), None),
+        Err(e) => send_notify(&app, "error", "Ошибка ассистента", &format!("{e:#}"), None),
         _ => {}
     }
     // TTS: озвучить ответ; звук помечен scope — каждый клиент играет только свой.
@@ -2258,6 +2333,8 @@ fn main() {
     harness::workspaces::init(&conf);
     // реестр профилей для инструмента агента profile_save (тот же profiles.json, что и у настроек)
     harness::profiles::init(&conf);
+    // реестр MCP для инструментов агента mcp_list/mcp_add_server (тот же <conf>/mcp.json)
+    harness::mcp::init(&conf);
     // задача 41226: `<exe>/data` — todo.db, notes.json, config.json (всё переносимо)
     let app_data = harness::config::app_data_dir(exe.as_deref());
     harness::appcfg::init(&app_data);
@@ -2291,8 +2368,21 @@ fn main() {
         // закрытие окна = спрятать в трей, приложение остаётся живым
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                // флоат — постоянная ручка у края: запросы на закрытие (в т.ч.
+                // служебные, если webview умрёт при ресайзе) не прячем окно,
+                // иначе ассистент «умирает» после одного раскрытия
+                if window.label() == FLOAT_LABEL {
+                    api.prevent_close();
+                    window.show().ok();
+                    return;
+                }
                 api.prevent_close();
                 window.hide().ok();
+            }
+            WindowEvent::Destroyed => {
+                if window.label() == FLOAT_LABEL {
+                    eprintln!("[float] окно уничтожено");
+                }
             }
             _ => {}
         })
@@ -2408,6 +2498,17 @@ fn main() {
             harness::db::set_project_ensure(Box::new(move |task: &harness::db::Task| {
                 auto_project_for_task(&ap, task)
             }));
+            // Флоат-ассистент: если включён в настройках (config.json →
+            // float_enabled), создаём окно сразу при старте — без кнопки.
+            // Асинхронно: создание окна с main thread = deadlock WebView2.
+            if harness::appcfg::load().float_enabled {
+                let ap2 = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // сразу свёрнутым: флоат всегда на экране, но спрятан в
+                    // полоску; раскрывается кликом
+                    create_float_window(&ap2, "collapsed").await.ok();
+                });
+            }
             // Стартер задач: todo_start создаёт сессию в workspace проекта
             // (регистрация проекта при отсутствии — активный workspace не меняется)
             // и запускает prompt задачи фоном. Повторный запуск после «Остановить»
@@ -2561,6 +2662,7 @@ fn main() {
             float_open,
             float_close,
             float_state,
+            float_set_mode,
             mic_start,
             mic_stop,
             stt_status,

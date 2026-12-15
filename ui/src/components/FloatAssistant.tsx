@@ -38,7 +38,20 @@ function renderFloatBody(content: string) {
  * вложением) и автоотправка `secretary_auto_send_voice`.
  * Шапка — перетаскиваемая зона окна (data-tauri-drag-region).
  */
+/** состояние окна у правого края (мокап): панель / свёрнутая полоска /
+ *  иконка-уведомление. Верх и высота состояний совпадают — без прыжков. */
+/** «blank» — переходное состояние: ничего не рисуем, пока ядро перестраивает
+ *  окно; иначе виден обрезанный кадр панели в старом размере окна (читается
+ *  как зеркало/мусс у края). Порядок: сначала убираем видимое, потом окно,
+ *  потом показываем новое состояние. */
+type FloatMode = "open" | "collapsed" | "notify" | "blank";
+
 export default function FloatAssistant({ backend }: { backend: Backend }) {
+  // старт свёрнутым: флоат всегда на экране, но спрятан в полоску (как задумано)
+  const [mode, setModeState] = useState<FloatMode>("collapsed");
+  const modeRef = useRef<FloatMode>("collapsed");
+  const [notifyGlyph, setNotifyGlyph] = useState("✅");
+  const notifyTimer = useRef(0);
   const [msgs, setMsgs] = useState<SecretaryMessage[]>([]);
   const [stream, setStream] = useState("");
   const [running, setRunning] = useState(false);
@@ -63,6 +76,24 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   const reload = () => {
     backend.secretaryList().then(setMsgs).catch((e) => setErr(String(e)));
   };
+
+  /** смена состояния: сначала прячем текущий кадр, потом ядро перестраивает
+   *  окно, потом показываем новое состояние — без промежуточных обрезанных кадров */
+  async function setMode(m: Exclude<FloatMode, "blank">) {
+    modeRef.current = m;
+    setModeState("blank");
+    await backend.floatSetMode(m).catch(() => {});
+    setModeState(m);
+  }
+  /** свёрнутый флоат на уведомление: выдвигает иконку на ~4 с и прячется обратно */
+  function flashNotify(icon: string) {
+    setNotifyGlyph(icon);
+    setMode("notify");
+    window.clearTimeout(notifyTimer.current);
+    notifyTimer.current = window.setTimeout(() => {
+      if (modeRef.current === "notify") setMode("collapsed");
+    }, 4000);
+  }
 
   useEffect(() => {
     reload();
@@ -91,10 +122,14 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       if (e?.type !== "question_answered") return;
       setAsk((cur) => (cur && cur.items.some((it) => it.id === e.qid) ? null : cur));
     });
-    // уведомления ядра (moh://notify): флоат поверх окон — показываем прямо в нём,
-    // даже когда главное окно свёрнуто и системный тост Windows рядом
+    // уведомления ядра (moh://notify): свёрнутый флоат выдвигает иконку на время;
+    // открытый — показывает карточку вопроса/баннер прямо в нём
     let toastTimer = 0;
     const offNotify = onNotify(backend, (p) => {
+      if (modeRef.current !== "open") {
+        flashNotify(notifyIcon(p.kind));
+        return;
+      }
       // вопрос сессии — карточка с ответом; остальное — короткий баннер
       if (p.kind === "question" && p.ask?.length) {
         setToast(null);
@@ -114,6 +149,7 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       offAnswered();
       offNotify();
       window.clearTimeout(toastTimer);
+      window.clearTimeout(notifyTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
@@ -237,6 +273,27 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
 
   const secMode = cfg?.secretary_stt_mode ?? "auto";
 
+  // переходное состояние: пока ядро перестраивает окно, не рисуем ничего —
+  // ни обрезанной панели в старом размере, ни полоски не на своём месте
+  if (mode === "blank") return null;
+
+  // свёрнут: тонкая полоска-ручка у края; уведомление: та же полоска,
+  // выдвинутая в иконку (окно соответствующего размера ставит ядро)
+  if (mode !== "open") {
+    return (
+      <div
+        className={`float-mini${mode === "notify" ? " notify" : ""}`}
+        title="Развернуть ассистента"
+        onClick={() => setMode("open")}
+      >
+        {/* стили обязательны и здесь: без них полоска рисуется дефолтной
+            (широкая тёмная и неактивная), а не тонкой полупрозрачной */}
+        <style>{FLOAT_CSS}</style>
+        <span className="float-rail">{mode === "notify" ? notifyGlyph : null}</span>
+      </div>
+    );
+  }
+
   return (
     <div className="float-root">
       <style>{FLOAT_CSS}</style>
@@ -244,8 +301,8 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
         <span className="float-title" data-tauri-drag-region>Ассистент</span>
         <button
           className="float-x"
-          title="Скрыть флоат (вернуть — со страницы Ассистента)"
-          onClick={() => backend.floatClose().catch(() => {})}
+          title="Свернуть к краю (окно не закрывается)"
+          onClick={() => setMode("collapsed")}
         >
           ×
         </button>
@@ -266,7 +323,7 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       )}
       <div className="float-body" ref={scroller}>
         {!msgs.length && !stream && !err && (
-          <div className="float-empty">Спроси секретаря что-нибудь…</div>
+          <div className="float-empty">Спроси ассистента что-нибудь…</div>
         )}
         {msgs.map((m) => (
           <div key={m.id} className={`float-msg ${m.role === "user" ? "float-user" : "float-assistant"}`}>
@@ -364,7 +421,7 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
           {running && (
             <button
               className="float-stop"
-              title="остановить ход секретаря"
+              title="остановить ход ассистента"
               onClick={() => {
                 void backend.secretaryStop();
                 setRunning(false);
@@ -389,14 +446,27 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
 /** Стили изолированы префиксом `float-` и не зависят от styles.css основного UI. */
 const FLOAT_CSS = `
   /* тело окна должно быть полностью прозрачным: иначе square-углы body-veil
-     торчат из-под скруглённой карточки и видны как «углы бэкграунда» */
-  html, body { background: transparent !important; }
+     торчат из-под скруглённой карточки и видны как «углы бэкграунда».
+     margin/overflow: дефолтные margin body и скроллбар рисуются у края окна
+     как серая «таблетка» поверх полоски */
+  html, body { background: transparent !important; margin: 0; overflow: hidden; }
   /* радиус 0: окно непрозрачное, скругление делает DWM на уровне окна —
      один силуэт на весь флоат, без расхождения «фон vs панель» */
 .float-root{position:fixed;inset:0;display:flex;flex-direction:column;
-  background:rgba(18,20,28,.92);color:#e8eaf2;border-radius:0;
+  background:rgba(18,20,28,.94);color:#e8eaf2;border-radius:14px 0 0 14px;
   border:1px solid rgba(255,255,255,.12);overflow:hidden;
   font:13px/1.45 system-ui,Segoe UI,sans-serif}
+/* свёрнутые состояния: прозрачное окно (полоска или иконка); система может
+   не ужать окно ниже своего минимума — ядро прижимает правый край окна к
+   краю экрана, поэтому полоска у самого края и видна */
+.float-mini{position:fixed;inset:0;display:flex;align-items:flex-end;
+  justify-content:flex-end;background:transparent;cursor:pointer}
+.float-rail{width:5px;height:56px;background:rgba(232,234,242,.92);
+  border-radius:8px 0 0 8px;transition:background .15s}
+.float-mini:hover .float-rail{background:#fff}
+.float-mini.notify .float-rail{width:100%;height:100%;border-radius:14px 0 0 14px;
+  background:rgba(232,234,242,.85);display:flex;align-items:center;
+  justify-content:center;font-size:22px;color:#16324f}
 .float-head{display:flex;align-items:center;justify-content:space-between;
   padding:6px 10px;background:rgba(255,255,255,.05);border-bottom:1px solid rgba(255,255,255,.08);
   user-select:none;flex:0 0 auto}

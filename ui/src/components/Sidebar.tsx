@@ -259,7 +259,7 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "secretary" ? null : "secretary")}
         >
           <span className="ico">✆</span>
-          <span>Секретарь</span>
+          <span>Ассистент</span>
         </div>
         <div className="nav-row" onClick={p.onOpenSettings} role="button" tabIndex={0}>
           <span className="ico">⚙</span>

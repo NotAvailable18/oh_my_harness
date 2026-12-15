@@ -20,11 +20,11 @@ async function mountSettings() {
   return { backend, container };
 }
 
-describe("Settings: инструменты секретаря", () => {
+describe("Settings: инструменты ассистента", () => {
   it("дефолтный набор отмечен, снятие галочки уходит в сохранённый config", async () => {
     const { backend } = await mountSettings();
-    fireEvent.click(screen.getByText("✉ Секретарь"));
-    await waitFor(() => expect(screen.getByText("Инструменты секретаря")).toBeTruthy());
+    fireEvent.click(screen.getByText("✉ Ассистент"));
+    await waitFor(() => expect(screen.getByText("Инструменты ассистента")).toBeTruthy());
     const box = (name: string) =>
       screen.getByText(name).closest("label")!.querySelector("input") as HTMLInputElement;
     // дефолтный набор: todo_start и transcribe отмечены, exec — нет
@@ -46,8 +46,8 @@ describe("Settings: инструменты секретаря", () => {
 
   it("список с поиском: фильтр по имени и по описанию", async () => {
     await mountSettings();
-    fireEvent.click(screen.getByText("✉ Секретарь"));
-    await waitFor(() => expect(screen.getByText("Инструменты секретаря")).toBeTruthy());
+    fireEvent.click(screen.getByText("✉ Ассистент"));
+    await waitFor(() => expect(screen.getByText("Инструменты ассистента")).toBeTruthy());
     const search = screen.getByPlaceholderText(/поиск/i);
     // по описанию: «заметк» оставляет только note_*
     fireEvent.change(search, { target: { value: "заметк" } });

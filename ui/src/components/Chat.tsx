@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Block, ContextReport, FileHit, GenUISettings, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
 import { GenuiCard } from "./Genui";
 import { splitSegments } from "../lib/genui";
-import { modelHears } from "../lib/stt";
+import { composerInsert, modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { describeCommand } from "../lib/cmd";
 import { slashCandidates, slashTail, type SlashCandidate } from "../lib/skills";
@@ -19,11 +19,12 @@ function voiceHint(s: GuiSettings | null, model: ModelInfo | null): string {
   const m = s?.stt?.mode ?? "off";
   if (!s?.stt?.enabled || m === "off") return "запись уйдёт вложением (STT выключен)";
   return m === "insert"
-    ? "харнесс расшифрует запись и отправит транскрипт вместе с аудиофайлом в сессию"
+    ? "транскрипт ляжет в поле ввода — поправь и отправь"
     : "агент расшифрует запись сам инструментом transcribe";
 }
 import ModelPicker from "./ModelPicker";
 import PlanWidget from "./PlanWidget";
+import MessageNav from "./MessageNav";
 
 interface Props {
   blocks: Block[];
@@ -224,6 +225,15 @@ export default function Chat(p: Props) {
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  /** навигация по сообщениям сессии: сообщения пользователя и ответы модели */
+  const navEntries = useMemo(
+    () =>
+      p.blocks
+        .filter((b) => b.kind === "user" || b.kind === "answer" || b.kind === "question")
+        .map((b) => ({ id: String(b.id), role: b.kind, text: b.text ?? "" })),
+    [p.blocks],
+  );
+  const navIds = useMemo(() => new Set(navEntries.map((e) => Number(e.id))), [navEntries]);
   const fileInput = useRef<HTMLInputElement>(null);
   const recorder = useRef<{ t0: number; timer: number } | null>(null);
   const runT0 = useRef<number | null>(null);
@@ -307,9 +317,9 @@ export default function Chat(p: Props) {
   const gate = acceptedBy(model, voice ? [...attachments, voice.att] : attachments, stt);
   const voiceOk = acceptedBy(model, voice ? [voice.att] : [], stt).ok;
 
-  function sendNow(extra: Attachment[] = []) {
+  function sendNow(extra: Attachment[] = [], textOverride?: string) {
     const list = [...attachments, ...extra];
-    const text = draft.trim();
+    const text = (textOverride ?? draft).trim();
     if (p.running) {
       // очередь: сообщение ждёт конца хода; принудительно — кнопкой ➤ в очереди
       if (!text && list.length === 0) {
@@ -391,6 +401,21 @@ export default function Chat(p: Props) {
     setRecMs(null);
     try {
       const rec = await p.mic.stop();
+      // «в поле ввода»: сервер расшифровывает запись, текст ложится в композер
+      // для правки перед отправкой (как у ассистента); сама запись в вложение
+      // не уходит
+      if (p.settings?.stt?.mode === "insert" && p.stt) {
+        try {
+          const tr = await p.stt(rec.wav_b64);
+          const ins = composerInsert(draft, tr.text);
+          setDraft(ins);
+          setNote("транскрипт в поле ввода — поправь и отправь");
+          if (p.settings?.stt?.auto_send && ins.trim()) sendNow([], ins);
+        } catch (e) {
+          setNote(`расшифровка: ${(e as Error).message}`);
+        }
+        return;
+      }
       const att: Attachment = {
         kind: "audio",
         name: `voice-${stamp()}.wav`,
@@ -398,10 +423,9 @@ export default function Chat(p: Props) {
         size: Math.round((rec.wav_b64.length * 3) / 4),
         data: rec.wav_b64,
       };
-      // Запись всегда уходит вложением: если STT включён, харнесс сам расшифрует
-      // её и отправит в сессию транскрипт вместе с аудиофайлом (файл сохраняется
-      // в media/ и остаётся в истории). Модель, слышащая аудио, получает запись
-      // как есть; в режиме tool запись расшифрует агент инструментом transcribe.
+      // Режимы tool/off: запись уходит вложением — модель, слышащая аудио,
+      // получает её как есть; в tool расшифровку сделает агент инструментом
+      // transcribe (файл сохраняется в media/ и остаётся в истории).
       setVoice({ att, ms: rec.ms });
       setNote(voiceHint(p.settings, model));
       if (p.settings?.stt?.auto_send) void sendNow([att]);
@@ -548,22 +572,25 @@ export default function Chat(p: Props) {
           <div className="tl" ref={bindScroller}>
           <div className="tl-inner">
             {p.blocks.map((b) => (
-              <BlockView
-                key={b.id}
-                block={b}
-                running={p.running}
-                showReasoning={p.settings?.show_reasoning ?? true}
-                readImage={p.readImage}
-                wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
-                onAnswer={p.onAnswer}
-                genui={p.settings?.genui ?? null}
-                onGenuiAction={
-                  p.settings?.genui?.actions
-                    ? (name: string, data: Record<string, unknown>) =>
-                        p.onSend(`[genui-action] ${name} ${JSON.stringify(data)}`, [])
-                    : null
-                }
-              />
+              <Fragment key={b.id}>
+                {/* якорь для навигатора: нулевая высота, скролл идёт к нему */}
+                {navIds.has(b.id) && <div className="nav-a" id={`nav-a-${b.id}`} aria-hidden="true" />}
+                <BlockView
+                  block={b}
+                  running={p.running}
+                  showReasoning={p.settings?.show_reasoning ?? true}
+                  readImage={p.readImage}
+                  wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
+                  onAnswer={p.onAnswer}
+                  genui={p.settings?.genui ?? null}
+                  onGenuiAction={
+                    p.settings?.genui?.actions
+                      ? (name: string, data: Record<string, unknown>) =>
+                          p.onSend(`[genui-action] ${name} ${JSON.stringify(data)}`, [])
+                      : null
+                  }
+                />
+              </Fragment>
             ))}
             {p.error && <div className="warn-note">⚠ {p.error}</div>}
           </div>
@@ -582,6 +609,7 @@ export default function Chat(p: Props) {
             ↓ ниже
           </button>
         )}
+        <MessageNav entries={navEntries} scroller={scroller} />
         </div>
       )}
 

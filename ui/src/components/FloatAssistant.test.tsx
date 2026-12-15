@@ -10,6 +10,9 @@ async function mount(autoSend: boolean, sttMode = "auto") {
   const cfg = await backend.appCfgGet();
   await backend.appCfgSet({ ...cfg, secretary_auto_send_voice: autoSend, secretary_stt_mode: sttMode });
   const { container } = render(<FloatAssistant backend={backend} />);
+  // флоат стартует свёрнутым (полоска у края) — раскрываем кликом, как пользователь
+  await waitFor(() => expect(container.querySelector(".float-mini")).toBeTruthy());
+  fireEvent.click(container.querySelector(".float-mini")!);
   await waitFor(() => expect(container.querySelector(".float-foot")).toBeTruthy());
   return { backend, container };
 }

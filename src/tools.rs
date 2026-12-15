@@ -185,6 +185,32 @@ pub fn schemas() -> Value {
             }, "required": ["id", "name"]}
         }},
         {"type": "function", "function": {
+            "name": "mcp_list",
+            "description": "Реестр MCP-серверов (Настройки → MCP): JSON-массив \
+{id, name, command, args, env, tools}. Перед добавлением сервера смотри сюда — \
+не плоди дубликаты; инструменты сервера попадают в контекст только через профиль.",
+            "parameters": {"type": "object", "properties": {}}
+        }},
+        {"type": "function", "function": {
+            "name": "mcp_add_server",
+            "description": "Добавить MCP-сервер в реестр: ядро поднимает процесс (initialize → \
+tools/list), проверяет его и записывает вместе со списком инструментов. То, что не \
+ответило, в реестр не попадает. Сначала найди способ запуска (npm/uvx-пакет или \
+локальный скрипт — web_search), затем вызови инструмент; при ошибке проверки поправь \
+команду/аргументы. probe=false записывает без проверки (инструменты останутся пустыми). \
+id — slug строчными латинскими; args — аргументы по элементам; env — пары ИМЯ=значение. \
+После записи включи сервер в профиль (profile_save с mcp=[id]) или предложи пользователю \
+галочку в профиле.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "env": {"type": "array", "items": {"type": "string"}},
+                "probe": {"type": "boolean"}
+            }, "required": ["id", "command"]}
+        }},
+        {"type": "function", "function": {
             "name": "todo_list",
             "description": "Глобальный Todo: список задач (не привязан к текущему workspace). \
     Фильтры: status (todo/doing/done), workspace_path (задачи проекта). Ответ — JSON-массив.",
@@ -576,6 +602,15 @@ pub async fn execute_in_out_session(
     // Профили агента: создание/правка через реестр GUI (conf инициализирован в main)
     if name == "profile_save" {
         let text = crate::profiles::exec_tool(args)?;
+        return Ok(ok_out(text));
+    }
+    // Реестр MCP: список и добавление с проверкой (tools/list) до записи в mcp.json
+    if name == "mcp_list" {
+        let text = crate::mcp::list_text()?;
+        return Ok(ok_out(text));
+    }
+    if name == "mcp_add_server" {
+        let text = crate::mcp::exec_tool(args).await?;
         return Ok(ok_out(text));
     }
     // Глобальные инструменты задачи 41226 (todo/notes/plan): не трогает файловую

@@ -345,6 +345,136 @@ pub async fn call_by_name(servers: &[McpServer], full: &str, args: &Value) -> Re
     call_tool(server, &tool, args).await
 }
 
+// ── инструменты агента: реестр MCP из чата ────────────────────────────────────
+
+/// Каталог конфигурации GUI: инициализируется один раз при старте оболочки
+/// ([`crate::profiles::init` рядом в main]), чтобы инструменты `mcp_list` /
+/// `mcp_add_server` писали в тот же `<conf>/mcp.json`, что и настройки.
+static CONF: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn init(conf: &Path) {
+    let _ = CONF.set(conf.to_path_buf());
+}
+
+fn conf() -> Result<&'static Path> {
+    CONF.get()
+        .map(|p| p.as_path())
+        .ok_or_else(|| anyhow!("реестр MCP не инициализирован"))
+}
+
+/// Инструмент агента `mcp_list`: реестр серверов одним JSON — id, команда,
+/// переменные и имена инструментов последнего успешного tools/list.
+pub fn list_text() -> Result<String> {
+    list_text_with(conf()?)
+}
+
+pub fn list_text_with(conf: &Path) -> Result<String> {
+    let servers = load_servers(conf)?;
+    let rows: Vec<Value> = servers
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "command": s.command,
+                "args": s.args,
+                "env": s.env,
+                "tools": s.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string_pretty(&rows)?)
+}
+
+/// Инструмент агента `mcp_add_server`: поднять сервер, пройти рукопожатие и
+/// tools/list, и только потом записать запись в реестр вместе с инструментами.
+/// Сервер, который не ответил, в реестр не попадает — иначе в контекст уехал бы
+/// мёртвый набор схем. `probe=false` записывает без проверки (инструменты пустые).
+pub async fn exec_tool(args: &Value) -> Result<String> {
+    exec_tool_with(conf()?, args).await
+}
+
+pub async fn exec_tool_with(conf: &Path, args: &Value) -> Result<String> {
+    let id = args
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let command = args
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let list = |key: &str| -> Vec<String> {
+        args.get(key)
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let probe = args.get("probe").and_then(Value::as_bool).unwrap_or(true);
+    valid_id(&id)?;
+    valid_command(&command)?;
+    let name = if name.is_empty() { id.clone() } else { name };
+    let mut server = McpServer {
+        id,
+        name,
+        command,
+        args: list("args"),
+        env: list("env"),
+        tools: Vec::new(),
+    };
+    if probe {
+        server.tools = list_tools(&server).await.map_err(|e| {
+            anyhow!("{e} — сервер в реестр не записан: поправь команду или аргументы, либо добавь с probe=false")
+        })?;
+    }
+    let saved = upsert_server(conf, server)?;
+    crate::events::emit(
+        "mcp_changed",
+        json!({"id": saved.id, "name": saved.name, "tools": saved.tools.len()}),
+    );
+    let mut msg = format!(
+        "сервер «{}» ({}) записан в реестр MCP.\nкоманда: {}{}\n",
+        saved.name,
+        saved.id,
+        saved.command,
+        if saved.args.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", saved.args.join(" "))
+        }
+    );
+    if saved.tools.is_empty() {
+        msg.push_str(
+            "записан без проверки (probe=false): список инструментов пуст — обнови его \
+             в Настройках → MCP кнопкой «↺ инструменты» или повторным вызовом.\n",
+        );
+    } else {
+        msg.push_str(&format!("инструменты ({}):\n", saved.tools.len()));
+        for t in &saved.tools {
+            msg.push_str(&format!("  mcp__{}__{} — {}\n", saved.id, t.name, t.description));
+        }
+    }
+    msg.push_str(
+        "чтобы сервер работал в чате, включи его в профиль (profile_save с mcp=[\"<id>\"]) \
+         или предложи пользователю галочку в профиле: без этого он хранится в реестре и не тратит контекст.",
+    );
+    Ok(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +722,66 @@ mod tests {
             .unwrap();
         assert!(answer.contains("привет mcp"), "ответ: {answer}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn exec_tool_saves_only_after_a_successful_probe() {
+        let root = tmp("mcp-exec");
+        // проверка не прошла — записи в реестре нет даже намёка
+        let err = exec_tool_with(
+            &root,
+            &json!({"id": "bad", "command": "definitely-not-a-command-moh"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("не записан"),
+            "текст ошибки: {err:#}"
+        );
+        assert!(load_servers(&root).unwrap().is_empty());
+        // probe=false — записывается без проверки, инструменты пустые
+        let text = exec_tool_with(&root, &json!({"id": "lazy", "command": "node", "probe": false}))
+            .await
+            .unwrap();
+        assert!(text.contains("lazy"));
+        let servers = load_servers(&root).unwrap();
+        assert_eq!(servers.len(), 1);
+        assert!(servers[0].tools.is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn exec_tool_records_demo_server_with_its_tools() {
+        // нужен node и демо-сервер репозитория; без них тест пропускается
+        let node = resolve_command("node");
+        let node_ok = Path::new(&node).exists()
+            || std::process::Command::new(&node)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("mcp-demo/server.mjs");
+        if !node_ok || !demo.exists() {
+            return;
+        }
+        let root = tmp("mcp-exec-demo");
+        let text = exec_tool_with(
+            &root,
+            &json!({
+                "id": "demo",
+                "name": "Демо-сервер",
+                "command": "node",
+                "args": [demo.to_string_lossy()],
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(text.contains("mcp__demo__echo"), "ответ: {text}");
+        let servers = load_servers(&root).unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].tools.len(), 3);
+        let listing = list_text_with(&root).unwrap();
+        assert!(listing.contains("\"demo\"") && listing.contains("echo"));
+        std::fs::remove_dir_all(root).ok();
     }
 }

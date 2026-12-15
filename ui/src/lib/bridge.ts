@@ -168,6 +168,8 @@ export interface Backend {
   floatOpen(): Promise<void>;
   floatClose(): Promise<void>;
   floatState(): Promise<boolean>;
+  /** состояние окна флоата: панель / свёрнутая полоска / иконка-уведомление */
+  floatSetMode(mode: "open" | "collapsed" | "notify"): Promise<void>;
 }
 
 export function isTauri(): boolean {
@@ -320,6 +322,7 @@ async function tauriBridge(): Promise<Backend> {
     floatOpen: () => invoke<void>("float_open"),
     floatClose: () => invoke<void>("float_close"),
     floatState: () => invoke<boolean>("float_state"),
+    floatSetMode: (mode) => invoke<void>("float_set_mode", { mode }),
   };
 }
 
@@ -1625,7 +1628,7 @@ export function mockBackend(): Backend {
       mockSecretaryMsgs.push({ id: mockSecretarySeq++, role: "user", content, created_at: nowIso() });
       emitNamedMock("secretary://event", { type: "message", scope: "desktop", role: "user", text: content });
       const doing = mockTasks.filter((t) => t.status === "doing").length;
-      const answer = `Принято. Задач в работе: ${doing}, в очереди: ${mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).length}, заметок: ${mockNotes.length}. (мок-секретарь)`;
+      const answer = `Принято. Задач в работе: ${doing}, в очереди: ${mockTasks.filter((t) => t.status === "todo" && t.queue_position != null).length}, заметок: ${mockNotes.length}. (мок-ассистент)`;
       mockSecStopped = false;
       await sleep(120);
       for (const part of answer.match(/.{1,24}/g) ?? []) {
@@ -1681,6 +1684,7 @@ export function mockBackend(): Backend {
     floatOpen: async () => {},
     floatClose: async () => {},
     floatState: async () => false,
+    floatSetMode: async () => {},
   };
 }
 

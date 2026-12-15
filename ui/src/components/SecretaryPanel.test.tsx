@@ -14,7 +14,7 @@ async function mount(autoSend: boolean) {
   return { backend, container };
 }
 
-describe("Секретарь: автоотправка голосовой записи", () => {
+describe("Ассистент: автоотправка голосовой записи", () => {
   it("с включённой галочкой запись уходит сама, кнопка «отправить» не нужна", async () => {
     const { container } = await mount(true);
     fireEvent.click(screen.getByTitle(/говорить/));
@@ -29,15 +29,15 @@ describe("Секретарь: автоотправка голосовой зап
     });
   });
 
-  it("кнопка «стоп» гасит ход секретаря", async () => {
+  it("кнопка «стоп» гасит ход ассистента", async () => {
     const { container } = await mount(false);
     const ta = container.querySelector("textarea")!;
     fireEvent.change(ta, { target: { value: "привет" } });
     fireEvent.keyDown(ta, { key: "Enter" });
     // во время хода появляется красный «стоп» рядом с «отправить»
-    await waitFor(() => expect(screen.getByTitle(/остановить ход секретаря/)).toBeTruthy());
-    fireEvent.click(screen.getByTitle(/остановить ход секретаря/));
-    await waitFor(() => expect(screen.queryByTitle(/остановить ход секретаря/)).toBeNull());
+    await waitFor(() => expect(screen.getByTitle(/остановить ход ассистента/)).toBeTruthy());
+    fireEvent.click(screen.getByTitle(/остановить ход ассистента/));
+    await waitFor(() => expect(screen.queryByTitle(/остановить ход ассистента/)).toBeNull());
   });
 
   it("без галочки запись просто ложится в чип, ничего не отправляется", async () => {

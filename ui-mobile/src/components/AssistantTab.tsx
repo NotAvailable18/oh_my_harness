@@ -206,7 +206,7 @@ export default function AssistantTab() {
       <div className="chat-scroll" ref={scroller}>
         {msgs.length === 0 && !stream && (
           <div className="empty">
-            Попроси завести задачу, заметку или запустить что-нибудь. Это отдельный секретарь —
+            Попроси завести задачу, заметку или запустить что-нибудь. Это отдельный ассистент —
             не путается с десктопным.
           </div>
         )}

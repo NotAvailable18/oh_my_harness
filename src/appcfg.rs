@@ -51,6 +51,11 @@ pub struct AppCfg {
     /// затем время создания). Выключено — автозапуск только из очереди.
     #[serde(default)]
     pub auto_run_tasks: bool,
+    /// Флоат-ассистент: true — окно флоата создаётся сразу при старте приложения
+    /// (живёт у правого края: свёрнутая полоска ↔ панель ↔ иконка-уведомление);
+    /// false — флоат не создавать вообще.
+    #[serde(default = "default_true")]
+    pub float_enabled: bool,
 }
 
 fn default_sec_stt_mode() -> String {
@@ -85,6 +90,7 @@ impl Default for AppCfg {
             secretary_auto_send_voice: false,
             secretary_tools: None,
             auto_run_tasks: false,
+            float_enabled: true,
         }
     }
 }

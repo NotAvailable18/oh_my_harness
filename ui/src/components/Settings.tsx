@@ -17,7 +17,7 @@ interface Props {
 
 type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui";
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Секретарь", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки" };
 const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
 
 /** движки поиска: порядок в цепочке задаётся в секции, список фиксирован */
@@ -116,9 +116,27 @@ export default function Settings(p: Props) {
     }
   }
 
-  /** черновик data/config.json (секретарь + TTS): правки до «Сохранить» */
+  /** черновик data/config.json (ассистент + TTS): правки до «Сохранить».
+   *  Проп может прийти пустым (стартовая загрузка не удалась) — тогда сами
+   *  дочитываем конфиг, иначе вкладка «Ассистент» пустая и все её контролы
+   *  молча ничего не делают */
   const [cfgDraft, setCfgDraft] = useState<AppCfg | null>(p.appCfg);
-  useEffect(() => setCfgDraft(p.appCfg), [p.appCfg]);
+  useEffect(() => {
+    if (p.appCfg) {
+      setCfgDraft(p.appCfg);
+      return;
+    }
+    let alive = true;
+    p.backend
+      .appCfgGet()
+      .then((c) => {
+        if (alive && c) setCfgDraft(c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [p.backend, p.appCfg]);
 
   function patchCfg(mut: (c: AppCfg) => void) {
     if (!cfgDraft) return;
@@ -233,7 +251,7 @@ export default function Settings(p: Props) {
             ◉ STT
           </button>
           <button className={tab === "secretary" ? "on" : ""} onClick={() => setTab("secretary")}>
-            ✉ Секретарь
+            ✉ Ассистент
           </button>
           <button className={tab === "tts" ? "on" : ""} onClick={() => setTab("tts")}>
             🔊 TTS
@@ -389,7 +407,7 @@ export default function Settings(p: Props) {
                 <select value={draft.stt.mode} onChange={(e) => patch((s) => (s.stt.mode = e.target.value))}>
                   <option value="off">не трогать — только input_audio, если модель слышит</option>
                   <option value="tool">файл уходит в чат, агент расшифрует инструментом transcribe</option>
-                  <option value="insert">расшифровать: транскрипт и аудиофайл уходят в сессию</option>
+                  <option value="insert">в поле ввода — транскрипт ложится в поле для правки перед отправкой</option>
                 </select>
               </div>
               <div className="field">
@@ -437,10 +455,38 @@ export default function Settings(p: Props) {
             </>
           )}
 
-          {tab === "secretary" && cfgDraft && (
-            <>
+           {tab === "secretary" && cfgDraft && (
+             <>
+              <p className="set-sub">
+                Ассистент — единый чат без сессий (Задачи + Заметки). Модель — любая из провайдеров;
+                если не выбрана, берётся активная. Аудио сохраняется в сессию (data/media),
+                расшифровка — через STT-сервер из раздела «STT». Озвучка — в TTS.
+              </p>
+              <div className="set-sec">Окно флоата</div>
               <div className="field">
-                <label>Модель секретаря</label>
+                <label>Флоат-ассистент</label>
+                <input
+                  type="checkbox"
+                  checked={cfgDraft?.float_enabled ?? true}
+                  onChange={(e) => {
+                    patchCfg((c) => (c.float_enabled = e.target.checked));
+                    // сразу создаём/прячем окно: флоат иначе создаётся только
+                    // при старте, и переключение чекбокса ничего не давало
+                    // до перезапуска приложения
+                    if (e.target.checked) void p.backend.floatOpen().catch(() => {});
+                    else void p.backend.floatClose().catch(() => {});
+                  }}
+                />
+                <p className="set-sub">
+                  Включено — окно флоата создаётся сразу при старте и живёт у правого края
+                  экрана: × сворачивает его в тонкую полоску, клик по полоске раскрывает
+                  панель, уведомления выдвигают иконку на несколько секунд. Выключено —
+                  флоат не создаётся вообще.
+                </p>
+              </div>
+              <div className="set-sec">Модель и голос</div>
+              <div className="field">
+                <label>Модель ассистента</label>
                 <select value={cfgDraft.secretary_model ?? ""} onChange={(e) => patchCfg((c) => (c.secretary_model = e.target.value || null))}>
                   <option value="">по умолчанию — {defaultModelId(draft) ?? "первая модель активного провайдера"}</option>
                   {modelRows.map((r) => (
@@ -451,7 +497,7 @@ export default function Settings(p: Props) {
                 </select>
               </div>
               <div className="field">
-                <label>Как секретарь понимает голосовые записи</label>
+                <label>Как ассистент понимает голосовые записи</label>
                 <select value={cfgDraft.secretary_stt_mode ?? "auto"} onChange={(e) => patchCfg((c) => (c.secretary_stt_mode = e.target.value))}>
                   <option value="auto">авто</option>
                   <option value="insert">в поле ввода</option>
@@ -462,7 +508,7 @@ export default function Settings(p: Props) {
                   {cfgDraft.secretary_stt_mode === "insert"
                     ? "в поле ввода — STT-сервер расшифровывает запись, текст ложится в поле для правки перед отправкой."
                     : cfgDraft.secretary_stt_mode === "tool"
-                      ? "через инструмент — запись уходит вложением, секретарь расшифровывает её сам инструментом transcribe."
+                      ? "через инструмент — запись уходит вложением, ассистент расшифровывает её сам инструментом transcribe."
                       : cfgDraft.secretary_stt_mode === "off"
                         ? "выключено — запись уходит вложением как есть, без обработки."
                         : "авто — если модель поддерживает аудио, запись отдаётся ей; иначе бэкенд расшифровывает её и отправляет в сессию транскрипт с закреплённым аудиофайлом."}
@@ -472,9 +518,10 @@ export default function Settings(p: Props) {
                 <label>Автоотправка голосовой записи</label>
                 <input type="checkbox" checked={cfgDraft.secretary_auto_send_voice ?? false} onChange={(e) => patchCfg((c) => (c.secretary_auto_send_voice = e.target.checked))} />
               </div>
+              <div className="set-sec">Инструменты</div>
               <div className="field">
-                <label>
-                  Инструменты секретаря
+                <label className="tools-head">
+                  Инструменты ассистента
                   <button
                     className="link"
                     title="config.json: secretary_tools null — дефолтный набор (проекты, Todo, заметки, transcribe)"
@@ -516,17 +563,12 @@ export default function Settings(p: Props) {
                   </div>
                   <p className="set-sub">
                     {secToolsCur.length === 0
-                      ? "Ничего не отмечено — секретарь станет чистым чатом без инструментов. "
+                      ? "Ничего не отмечено — ассистент станет чистым чатом без инструментов. "
                       : `Отмечено ${secToolsCur.length} из ${toolCat.length || "?"}. Остальные модель не увидит, а вызов вернёт ошибку. `}
                     По умолчанию — проекты, Todo, заметки и расшифровка голоса.
                   </p>
                 </div>
               </div>
-              <p className="set-sub">
-                Секретарь — единый чат без сессий (Задачи + Заметки). Модель — любая из провайдеров;
-                если не выбрана, берётся активная. Аудио сохраняется в сессию (data/media),
-                расшифровка — через STT-сервер из раздела «STT». Озвучка — в TTS.
-              </p>
             </>
           )}
 
@@ -537,7 +579,7 @@ export default function Settings(p: Props) {
                 <input type="checkbox" checked={cfgDraft.tts_enabled} onChange={(e) => patchCfg((c) => (c.tts_enabled = e.target.checked))} />
               </div>
               <div className="field">
-                <label>Заглушить (в чате секретаря)</label>
+                <label>Заглушить (в чате ассистента)</label>
                 <input type="checkbox" checked={cfgDraft.tts_muted} onChange={(e) => patchCfg((c) => (c.tts_muted = e.target.checked))} />
               </div>
               <div className="field">
