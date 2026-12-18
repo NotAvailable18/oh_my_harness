@@ -13,12 +13,16 @@ interface Props {
   /** data/config.json: модель секретаря + TTS-подключение */
   appCfg: AppCfg | null;
   onAppCfgSaved: (cfg: AppCfg) => void;
+  /** вкладка, которая откроется сразу (например, «Ассистент» из панели ассистента) */
+  initialTab?: SettingsTab;
 }
 
-type Tab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui";
+export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui";
+type Tab = SettingsTab;
 
 const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки" };
-const SWATCHES = ["#2a2a2e", "#1c1c20", "#232634", "#2e2a28", "#2f3339"];
+/* пресеты фона в индиго-гамме редизайна (мокап UI_Plan) */
+const SWATCHES = ["#2a2a40", "#232336", "#31314a", "#262639", "#2e2e44"];
 
 /** движки поиска: порядок в цепочке задаётся в секции, список фиксирован */
 const WEB_ENGINES = ["duckduckgo", "bing", "mojeek", "searxng"];
@@ -51,7 +55,7 @@ export default function Settings(p: Props) {
     web: { ...WEB_DEFAULT, ...p.settings.web },
     genui: { ...GENU_DEFAULT, ...p.settings.genui },
   }));
-  const [tab, setTab] = useState<Tab>("providers");
+  const [tab, setTab] = useState<Tab>(p.initialTab ?? "providers");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
@@ -238,35 +242,42 @@ export default function Settings(p: Props) {
     <div className="backdrop" onClick={p.onClose}>
       <div className="modal settings" onClick={(e) => e.stopPropagation()}>
         <nav className="set-nav">
+          {/* мокап: шапка «Настройки» над списком вкладок */}
+          <div className="set-nav-brand">
+            <span className="nico" aria-hidden="true">
+              ⚙
+            </span>
+            Настройки
+          </div>
           <button className={tab === "providers" ? "on" : ""} onClick={() => setTab("providers")}>
-            ⛁ Провайдеры
+            <span className="nico" aria-hidden="true">⛁</span> Провайдеры
           </button>
           <button className={tab === "profiles" ? "on" : ""} onClick={() => setTab("profiles")}>
-            ⛯ Профили
+            <span className="nico" aria-hidden="true">⛯</span> Профили
           </button>
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
-            ▤ Агент
+            <span className="nico" aria-hidden="true">▤</span> Агент
           </button>
           <button className={tab === "stt" ? "on" : ""} onClick={() => setTab("stt")}>
-            ◉ STT
+            <span className="nico" aria-hidden="true">◉</span> STT
           </button>
           <button className={tab === "secretary" ? "on" : ""} onClick={() => setTab("secretary")}>
-            ✉ Ассистент
+            <span className="nico" aria-hidden="true">✉</span> Ассистент
           </button>
           <button className={tab === "tts" ? "on" : ""} onClick={() => setTab("tts")}>
-            🔊 TTS
+            <span className="nico" aria-hidden="true">🔊</span> TTS
           </button>
           <button className={tab === "ui" ? "on" : ""} onClick={() => setTab("ui")}>
-            ◐ Интерфейс
+            <span className="nico" aria-hidden="true">◐</span> Интерфейс
           </button>
           <button className={tab === "mcp" ? "on" : ""} onClick={() => setTab("mcp")}>
-            ⧉ MCP
+            <span className="nico" aria-hidden="true">⧉</span> MCP
           </button>
           <button className={tab === "web" ? "on" : ""} onClick={() => setTab("web")}>
-            🌐 Поиск в сети
+            <span className="nico" aria-hidden="true">🌐</span> Поиск в сети
           </button>
           <button className={tab === "genui" ? "on" : ""} onClick={() => setTab("genui")}>
-            ▦ Карточки
+            <span className="nico" aria-hidden="true">▦</span> Карточки
           </button>
         </nav>
 
@@ -342,6 +353,44 @@ export default function Settings(p: Props) {
                 в чате (пикер «⚡ …») или в «Провайдеры» → раскрыть модель → «уровень по умолчанию».
                 Список уровней тоже у модели свой, туда можно вписать что угодно, например
                 <code> minimal </code> или <code>think-hard</code>.
+              </p>
+              <div className="field">
+                <label>Формат поля reasoning</label>
+                <select value={draft.reasoning_format ?? ""} onChange={(e) => patch((s) => (s.reasoning_format = e.target.value || null))}>
+                  <option value="">авто — ключ не отправлять (только reasoning_effort)</option>
+                  <option value="object">объект OpenRouter {"{ enabled, effort }"}</option>
+                  <option value="string">строка «on»/«off» (старый формат llama.cpp-серверов)</option>
+                  <option value="none">ничего не отправлять</option>
+                </select>
+              </div>
+              <p className="set-sub">
+                Строковый ключ <code>reasoning</code> роняет Go-серверы (new-api:
+                «cannot unmarshal string into openRouterReasoning»). По умолчанию ключ не
+                отправляется вовсе — уровень уходит стандартным <code>reasoning_effort</code>,
+                а при «выключить» поля нет совсем.
+              </p>
+              <div className="field">
+                <label>HTTP/2</label>
+                <input
+                  type="checkbox"
+                  checked={draft.http2 ?? false}
+                  title="выключено — запросы прибиты к HTTP/1.1; включено — h2 только над TLS (по http:// всё равно 1.1)"
+                  onChange={(e) => patch((s) => (s.http2 = e.target.checked))}
+                />
+              </div>
+              <div className="field">
+                <label>Keep-alive в пуле, сек</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.http_pool_idle_secs ?? 90}
+                  title="сколько секунд держать простое соединение; 0 — соединение не переиспользовать, каждый запрос на новом TCP (лечит «залипшие» полумёртвые соединения)"
+                  onChange={(e) => patch((s) => (s.http_pool_idle_secs = Math.max(0, Number(e.target.value) || 0)))}
+                />
+              </div>
+              <p className="set-sub">
+                Если запросы иногда «залипают», а иногда проходят за полсекунды — поставь 0:
+                каждое соединение будет новым, полумёртвые keep-alive не переиспользуются.
               </p>
               <div className="field">
                 <label>Автосжатие контекста</label>
@@ -423,6 +472,7 @@ export default function Settings(p: Props) {
               </div>
               <div className="field">
                 <label>Автоотправка голосовой записи</label>
+                <p className="set-sub">Запись уходит в модель сразу после распознавания.</p>
                 <input type="checkbox" checked={draft.stt.auto_send ?? false} onChange={(e) => patch((s) => (s.stt.auto_send = e.target.checked))} />
               </div>
               <div className="field">
@@ -576,6 +626,7 @@ export default function Settings(p: Props) {
             <>
               <div className="field">
                 <label>TTS включён</label>
+                <p className="set-sub">Озвучка ответов ассистента через TTS-сервер.</p>
                 <input type="checkbox" checked={cfgDraft.tts_enabled} onChange={(e) => patchCfg((c) => (c.tts_enabled = e.target.checked))} />
               </div>
               <div className="field">
@@ -717,7 +768,9 @@ export default function Settings(p: Props) {
                       className={draft.ui.bg.toLowerCase() === c ? "on" : ""}
                       style={{ background: c }}
                       onClick={() => patch((s) => (s.ui.bg = c))}
-                    />
+                    >
+                      <span className="sw-shade" aria-hidden="true" />
+                    </button>
                   ))}
                   <input type="color" value={draft.ui.bg} onChange={(e) => patch((s) => (s.ui.bg = e.target.value))} />
                   <b style={{ font: "0.8rem var(--mono)", color: "var(--text-2)" }}>{draft.ui.bg}</b>
@@ -725,14 +778,17 @@ export default function Settings(p: Props) {
               </div>
               <div className="field">
                 <label>Показывать размышления</label>
+                <p className="set-sub">Блок размышлений модели виден в чате над ответом.</p>
                 <input type="checkbox" checked={draft.show_reasoning} onChange={(e) => patch((s) => (s.show_reasoning = e.target.checked))} />
               </div>
               <div className="field">
                 <label>Цвет в консоли (REPL)</label>
+                <p className="set-sub">Раскрашивать вывод терминальной версии агента.</p>
                 <input type="checkbox" checked={draft.pretty} onChange={(e) => patch((s) => (s.pretty = e.target.checked))} />
               </div>
               <div className="field">
                 <label>Fake-провайдер (без сети)</label>
+                <p className="set-sub">Демо-режим: ответы без запросов к провайдерам.</p>
                 <input type="checkbox" checked={draft.fake} onChange={(e) => patch((s) => (s.fake = e.target.checked))} />
               </div>
             </>
@@ -797,16 +853,14 @@ export default function Settings(p: Props) {
                 <p className="hint-inline">Выключено — оба инструмента отвечают, что поиск выключен.</p>
               </div>
 
-              <div className="field">
+              {/* движки — списком под заголовком на всю ширину, а не чипами справа */}
+              <div className="field field-stack">
                 <label>Приоритет движков (сверху — первый пробный)</label>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <div className="engine-list">
                   {draft.web.engines.map((e, i) => (
-                    <span
-                      key={e}
-                      className="badge"
-                      style={{ display: "inline-flex", gap: 6, alignItems: "center" }}
-                    >
-                      {e}
+                    <div className="engine-row" key={e}>
+                      <span className="engine-pos">{i + 1}</span>
+                      <code>{e}</code>
                       <button
                         title="выше"
                         disabled={i === 0 || busy}
@@ -840,20 +894,22 @@ export default function Settings(p: Props) {
                       >
                         ×
                       </button>
-                    </span>
+                    </div>
                   ))}
-                </div>
-                <div className="row" style={{ gap: 6, marginTop: 6 }}>
-                  {WEB_ENGINES.filter((e) => !draft.web.engines.includes(e)).map((e) => (
-                    <button
-                      key={e}
-                      className="btn"
-                      disabled={busy}
-                      onClick={() => patch((s) => (s.web.engines.push(e)))}
-                    >
-                      + {e}
-                    </button>
-                  ))}
+                  {WEB_ENGINES.filter((e) => !draft.web.engines.includes(e)).length > 0 && (
+                    <div className="engine-add">
+                      {WEB_ENGINES.filter((e) => !draft.web.engines.includes(e)).map((e) => (
+                        <button
+                          key={e}
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => patch((s) => (s.web.engines.push(e)))}
+                        >
+                          + {e}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <p className="hint-inline">
                   При отказе или пустой выдаче движка цепочка переходит к следующему.

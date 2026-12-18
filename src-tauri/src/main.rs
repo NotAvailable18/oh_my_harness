@@ -242,7 +242,7 @@ fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
 const FLOAT_LABEL: &str = "float";
 /// открытая панель: прижата к правому краю, верх по центру монитора
 const FLOAT_W: f64 = 340.0;
-const FLOAT_H: f64 = 560.0;
+const FLOAT_H: f64 = 440.0;
 /// свёрнутая полоска-ручка: 5px цвета + 1px зазор — окно ровно под полоску,
 /// ничего лишнего у края не видно и не ловится кликами
 const FLOAT_TAB_W: f64 = 6.0;

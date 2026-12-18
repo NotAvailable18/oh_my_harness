@@ -331,7 +331,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // ── Мок-хранилище задачи 41226: todo/notes/секретарь в памяти, семантика
 // очереди как в Rust (лимит 1, автозапуск после complete) ──
 const nowIso = () => new Date().toISOString();
-let mockTaskSeq = 4;
+let mockTaskSeq = 10;
 const mockTasks: Task[] = [
   {
     id: 1, title: "Починить парсер CSV", description: "падает на пустых строках", prompt: "почини парсер CSV, добавь тест",
@@ -348,6 +348,44 @@ const mockTasks: Task[] = [
   {
     id: 3, title: "Страница логина", description: null, prompt: "сверстай страницу логина",
     workspace_path: null, task_type_id: 3, task_type_name: "Новая функция", model_id: null, status: "done", priority: "normal",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: nowIso(), finished_at: nowIso(),
+  },
+  // демо-задачи проекта oh_my_harness: экран проекта показывает их как в мокапе ProcessHub
+  {
+    id: 4, title: "Редизайн UI по мокапам", description: "тёмная тема, карточки, код-карточки", prompt: "продолжить редизайн",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 2, task_type_name: "Доработка", model_id: "qwen3.8-flash-next-gyro", status: "doing", priority: "high",
+    // session_id намеренно пусто: привязка к открытой сессии включает режим «остановить» в композере
+    session_id: null, queued_at: null, queue_position: null, current_stage: "Реализация интерфейса", plan_progress: "4/7",
+    created_at: nowIso(), updated_at: nowIso(), started_at: nowIso(), finished_at: null,
+  },
+  {
+    id: 5, title: "Добавить экспорт конфигурации", description: null, prompt: "сделай экспорт cfg",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 2, task_type_name: "Доработка", model_id: null, status: "todo", priority: "normal",
+    session_id: null, queued_at: nowIso(), queue_position: 1, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+  },
+  {
+    id: 6, title: "Реализовать уведомления о статусе", description: null, prompt: "уведомления",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 3, task_type_name: "Новая функция", model_id: null, status: "todo", priority: "normal",
+    session_id: null, queued_at: nowIso(), queue_position: 2, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+  },
+  {
+    id: 7, title: "Доработать систему логирования", description: null, prompt: "логи",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 2, task_type_name: "Доработка", model_id: null, status: "todo", priority: "normal",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: null, finished_at: null,
+  },
+  {
+    id: 8, title: "Настроить базовую структуру проекта", description: null, prompt: "структура",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 3, task_type_name: "Новая функция", model_id: null, status: "done", priority: "normal",
+    session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
+    created_at: nowIso(), updated_at: nowIso(), started_at: nowIso(), finished_at: nowIso(),
+  },
+  {
+    id: 9, title: "Реализовать основные команды", description: null, prompt: "команды",
+    workspace_path: "D:\\AI\\Documents\\oh_my_harness", task_type_id: 3, task_type_name: "Новая функция", model_id: null, status: "done", priority: "normal",
     session_id: null, queued_at: null, queue_position: null, current_stage: null, plan_progress: null,
     created_at: nowIso(), updated_at: nowIso(), started_at: nowIso(), finished_at: nowIso(),
   },
@@ -1296,7 +1334,7 @@ export function mockBackend(): Backend {
       for (const part of [
         "В `src/` лежит ядро: агентный цикл, ",
         "SSE-парсер размышлений и вызовов, ",
-        "JSONL-сессии с окном под бюджет, инструменты и рендер.\n\nGUI подключается к тому же ядру через IPC Tauri.",
+        "JSONL-сессии с окном под бюджет, инструменты и рендер.\n\nGUI подключается к тому же ядру через IPC Tauri.\n\nУпрощённо цикл ходов выглядит так:\n\n```python\nasync def run_turn(messages):\n    # стримим SSE: размышления и вызовы инструментов\n    async for ev in sse_stream(messages):\n        if ev.kind == \"tool_call\":\n            await run_tool(ev.call)\n```\n",
       ]) {
         emit({ type: "delta", text: part });
         await sleep(90);
@@ -1346,7 +1384,10 @@ export function mockBackend(): Backend {
             output: "agent.rs\nattachments.rs\nllm.rs\nmic.rs\nsession.rs",
           },
         },
-        { kind: "answer", text: `В src/ лежит ядро; сессия ${sessionId} открыта.` },
+        {
+          kind: "answer",
+          text: `В src/ лежит ядро; сессия ${sessionId} открыта.\n\n\`\`\`rust\nfn main() {\n    let core = agent::run_turn(&cfg);\n    println!("ядро работает: {core}");\n}\n\`\`\`\n`,
+        },
       ];
     },
     readImage: async (_workspaceId, rel) => {

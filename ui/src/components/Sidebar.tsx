@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
 import { shortTime } from "../lib/format";
+import brandUrl from "../assets/brand.png";
 
 /** путь переносится по разделителям, а не посреди имени */
 function PathText({ path }: { path: string }) {
@@ -58,6 +59,11 @@ interface Props {
   /** глобальная вкладка (задача 41226): todo/notes/secretary или null */
   globalView?: "todo" | "notes" | "secretary" | null;
   onOpenGlobal?: (v: "todo" | "notes" | "secretary" | null) => void;
+  /** мокап: пункт навигации «Главная» (дашборд) */
+  dash?: boolean;
+  onDash?: () => void;
+  /** мокап: пункт «Проекты» — сетка проектов */
+  onProjects?: () => void;
 }
 
 export default function Sidebar(p: Props) {
@@ -78,8 +84,78 @@ export default function Sidebar(p: Props) {
   return (
     <aside className="side">
       <div className="brand">
-        <span className="name">Moh</span>
+        <img className="mark" src={brandUrl} alt="" />
+        <span className="brand-txt">
+          <span className="name">Moh</span>
+          <span className="sub">Ваш ИИ-помощник</span>
+        </span>
       </div>
+
+      {/* мокап: навигация pill-ами под брендом */}
+      <nav className="side-nav">
+        <div
+          className={`nav-row ${p.dash ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={p.onDash}
+        >
+          <span className="ico" aria-hidden="true">
+            ⌂
+          </span>
+          <span>Главная</span>
+        </div>
+        {/* мокап: «Проекты» горит, пока открыт проект/чат/сетка (не дашборд и не панели) */}
+        <div
+          className={`nav-row ${!p.dash && !p.globalView ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={p.onProjects}
+        >
+          <span className="ico" aria-hidden="true">
+            🗂
+          </span>
+          <span>Проекты</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "todo" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "todo" ? null : "todo")}
+        >
+          <span className="ico" aria-hidden="true">
+            ☑
+          </span>
+          <span>Задачи</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "notes" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "notes" ? null : "notes")}
+        >
+          <span className="ico" aria-hidden="true">
+            ✎
+          </span>
+          <span>Заметки</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "secretary" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "secretary" ? null : "secretary")}
+        >
+          <span className="ico" aria-hidden="true">
+            ✆
+          </span>
+          <span>Ассистент</span>
+        </div>
+        <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSettings}>
+          <span className="ico" aria-hidden="true">
+            ⚙
+          </span>
+          <span>Настройки</span>
+        </div>
+      </nav>
 
       {/* выбранный проект закреплён над списком; клик — выход из чата к панели проекта */}
       {activeWs && (
@@ -233,54 +309,16 @@ export default function Sidebar(p: Props) {
 
       </div>
 
+      {/* мокап: нижняя карточка статуса «Moh Core · работает» */}
       <div className="side-foot">
-        <div
-          className={`nav-row ${p.globalView === "todo" ? "on" : ""}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => p.onOpenGlobal?.(p.globalView === "todo" ? null : "todo")}
-        >
-          <span className="ico">☑</span>
-          <span>Задачи</span>
-        </div>
-        <div
-          className={`nav-row ${p.globalView === "notes" ? "on" : ""}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => p.onOpenGlobal?.(p.globalView === "notes" ? null : "notes")}
-        >
-          <span className="ico">✎</span>
-          <span>Заметки</span>
-        </div>
-        <div
-          className={`nav-row ${p.globalView === "secretary" ? "on" : ""}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => p.onOpenGlobal?.(p.globalView === "secretary" ? null : "secretary")}
-        >
-          <span className="ico">✆</span>
-          <span>Ассистент</span>
-        </div>
-        <div className="nav-row" onClick={p.onOpenSettings} role="button" tabIndex={0}>
-          <span className="ico">⚙</span>
-          <span>Настройки</span>
-        </div>
-        <div className="dots">
-          <span>
-            <i />
-            core
+        <div className="core-card" title={p.sttTitle ?? "STT"}>
+          <span className={`cc-dot ${p.tauri ? "" : "warn"}`} />
+          <span className="cc-body">
+            <b>Moh Core</b>
+            <span>{p.tauri ? "работает · ipc" : "mock · работает"}</span>
           </span>
-          <span>
-            <i className={p.tauri ? "" : "warn"} />
-            {p.tauri ? "ipc" : "mock"}
-          </span>
-          <span>
-            <i className={p.fake ? "" : "off"} />
-            fake
-          </span>
-          <span title={p.sttTitle ?? "STT"}>
-            <i className={p.stt ?? "off"} />
-            stt
+          <span className="cc-ico" aria-hidden="true">
+            📊
           </span>
         </div>
       </div>

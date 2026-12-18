@@ -1,31 +1,35 @@
-/* PurpleFlow-look: серое окно (native acrylic даёт блюр), поверх — полупрозрачные
-   ЧЁРНЫЕ панели с волосковой границей. Вся раскладка на вьюпорте: vw/vh + rem + ch,
+/* Moh redesign (UI_Plan, декабрь): индиго-слейтовое окно (native acrylic даёт блюр),
+   поверх — стеклянные панельные слои с мягкими волосками и индиго-градиентами
+   в активных состояниях. Вся раскладка на вьюпорте: vw/vh + rem + ch,
    никаких фиксированных пиксельных колонок — 1366, 1920, 2K, 4K, ultrawide одинаково живые. */
 :root {
   color-scheme: dark; /* нативные контролы (чекбоксы, select, скроллбары, autofill) в Windows/WebView2
                          без этого рисуются белыми */
-  --bg: #2a2a2e; /* fallback под native acrylic (в Tauri окно transparent) */
-  --panel: rgba(0, 0, 0, 0.34);
-  --panel-2: rgba(0, 0, 0, 0.42);
-  --panel-3: rgba(0, 0, 0, 0.52);
-  --hair: rgba(255, 255, 255, 0.08);
-  --hair-2: rgba(255, 255, 255, 0.14);
-  --text: #e8e8ec;
-  --text-2: #9a9aa2;
-  --text-3: #6f6f78;
-  --accent: #8b5cf6;
+  --bg: #1c1c2a; /* fallback под native acrylic (в Tauri окно transparent) */
+  --panel: rgba(44, 44, 66, 0.78);
+  --panel-2: rgba(54, 54, 78, 0.82);
+  --panel-3: rgba(32, 32, 48, 0.88);
+  --hair: rgba(255, 255, 255, 0.1);
+  --hair-2: rgba(255, 255, 255, 0.18);
+  --text: #f2f1fa;
+  --text-2: #b6b4cc;
+  --text-3: #807e99;
+  --accent: #7c6cf0;
+  --accent-2: #9d8ffb;
+  --grad: linear-gradient(135deg, #5b4bd0 0%, #7c6cf0 55%, #9d8ffb 100%);
   --ok: #59d98c;
   --err: #ef6a6a;
   --warn: #e0b352;
+  --shadow: 0 10px 30px rgba(6, 6, 14, 0.4);
 
   /* колонки: доля вьюпорта с разумными границами */
   --sidebar: clamp(15rem, 18vw, 22rem);
   --inspector: clamp(19rem, 24vw, 30rem);
   --pad: clamp(1rem, 2.2vw, 2.25rem);
 
-  --r-sm: 0.5rem;
-  --r: 0.75rem;
-  --r-lg: 1rem;
+  --r-sm: 0.625rem;
+  --r: 0.875rem;
+  --r-lg: 1.25rem;
   --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
   --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
 }
@@ -37,7 +41,7 @@
 /* тонкие тёмные скроллбары: системный белый на Windows выглядит как ошибка */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  scrollbar-color: rgba(216, 205, 255, 0.18) transparent;
 }
 
 /* базовые тёмные контролы: без этого input/select в WebView2 — белые прямоугольники */
@@ -46,7 +50,7 @@ input[type="password"],
 input[type="number"],
 input[type="email"],
 textarea {
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   color: var(--text);
@@ -72,7 +76,7 @@ input[type="checkbox"]:not(.switch) {
   flex: none;
   border: 1px solid var(--hair-2);
   border-radius: 0.3rem;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   display: inline-grid;
   place-items: center;
   cursor: pointer;
@@ -97,12 +101,12 @@ input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--text);
   caret-color: var(--text);
-  box-shadow: inset 0 0 0 100rem rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 0 0 100rem rgba(16, 10, 24, 0.5);
   transition: background-color 9999s ease-in-out 0s;
 }
 
 select {
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   color: var(--text);
@@ -112,7 +116,7 @@ select {
 }
 
 select option {
-  background: #1b1b1f;
+  background: #221a2e;
   color: var(--text);
 }
 
@@ -141,7 +145,7 @@ select {
 
 .x:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(216, 205, 255, 0.07);
   border-color: var(--hair);
 }
 
@@ -151,7 +155,7 @@ select {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(214, 197, 255, 0.25);
   border-radius: 999px;
 }
 
@@ -183,9 +187,14 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+::selection {
+  background: rgba(139, 92, 246, 0.45);
+  color: #fff;
+}
+
 /* нативное окно: вуаль берётся из настроек UI (--window-veil) */
 html.tauri body {
-  background: var(--window-veil, rgba(42, 42, 46, 0.32));
+  background: var(--window-veil, rgba(22, 22, 32, 0.5));
 }
 
 html.tauri .side,
@@ -199,6 +208,10 @@ html.tauri .insp {
   grid-template-columns: var(--sidebar) 0.35rem minmax(0, 1fr) 0.35rem auto;
   width: 100vw;
   height: 100vh;
+  /* мокап: колонки — отдельные скруглённые карточки на тёмном фоне окна,
+     поэтому у сетки есть поля и зазоры между карточками */
+  padding: 0.55rem;
+  gap: 0.55rem;
 }
 
 /* ручка изменения ширины колонки */
@@ -231,7 +244,9 @@ html.tauri .insp {
   min-height: 0;
   min-width: 0;
   background: var(--panel);
-  border-right: 1px solid var(--hair);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
   backdrop-filter: blur(1.75rem) saturate(120%);
 }
 
@@ -243,9 +258,27 @@ html.tauri .insp {
 }
 
 .brand .mark {
-  color: var(--accent);
-  font-size: 1rem;
-  line-height: 1;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.7rem;
+  object-fit: cover;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  box-shadow: 0 4px 12px rgba(109, 77, 246, 0.25);
+  flex: none;
+}
+
+.brand .brand-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand .sub {
+  font-size: 0.72rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand .name {
@@ -283,7 +316,7 @@ html.tauri .insp {
 }
 
 .nav-row:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
 }
 
 .nav-row .ico {
@@ -418,27 +451,27 @@ select:focus {
 }
 
 .card:hover {
-  background: var(--panel-3);
+  background: rgba(139, 92, 246, 0.12);
   border-color: var(--hair-2);
 }
 
 .card.active {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--hair-2);
+  background: linear-gradient(135deg, rgba(109, 77, 246, 0.16), rgba(139, 92, 246, 0.08));
+  border-color: rgba(139, 92, 246, 0.45);
 }
 
 .glyph,
 .card .glyph {
   flex: none;
-  width: 1.7rem;
-  height: 1.7rem;
-  border-radius: 0.45rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid var(--hair);
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 0.6rem;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(139, 92, 246, 0.4);
   display: grid;
   place-items: center;
-  font-size: 0.8rem;
-  color: var(--text-2);
+  font-size: 0.85rem;
+  color: var(--accent-2);
 }
 
 .card .body {
@@ -546,7 +579,7 @@ select:focus {
 }
 
 .dots i.off {
-  background: #5a5a63;
+  background: #6b6478;
 }
 
 .dots i.warn {
@@ -559,7 +592,11 @@ select:focus {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: transparent; /* одна вуаль окна, без собственного tint'а */
+  /* мокап: колонка чата — отдельная карточка поверх вуали окна */
+  background: rgba(46, 35, 62, 0.45);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
   position: relative; /* для кнопки «↓ ниже» */
 }
 
@@ -577,6 +614,54 @@ select:focus {
   font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+/* мокап: плитка проекта и путь под заголовком в шапке чата */
+.head-tile {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.7rem;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  display: grid;
+  place-items: center;
+  color: var(--accent-2);
+  flex: none;
+}
+
+.head-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.head-sub {
+  font: 0.72rem var(--mono);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* мокап: аватар и имя «Moh» над ответом ассистента */
+.turn-who {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.who-mark {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  flex: none;
+}
+
+.who-name {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--accent-2);
 }
 
 .head .right {
@@ -611,11 +696,11 @@ select:focus {
 
 .pill.on {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.07);
-  border-color: var(--hair-2);
+  background: rgba(139, 92, 246, 0.18);
+  border-color: rgba(139, 92, 246, 0.5);
 }
 
-/* пустое состояние */
+/* пустое состояние: градиентный hero-баннер как в мокапе */
 .blank {
   flex: 1;
   display: flex;
@@ -625,6 +710,13 @@ select:focus {
   gap: 0.7rem;
   padding: var(--pad);
   text-align: center;
+  margin: var(--pad);
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(120% 90% at 85% 10%, rgba(176, 106, 248, 0.28), transparent 60%),
+    radial-gradient(100% 80% at 10% 95%, rgba(109, 77, 246, 0.22), transparent 55%),
+    linear-gradient(135deg, rgba(109, 77, 246, 0.16), rgba(176, 106, 248, 0.08));
+  border: 1px solid rgba(139, 92, 246, 0.3);
 }
 
 .blank h2 {
@@ -638,6 +730,190 @@ select:focus {
   color: var(--text-2);
   font-size: 0.9rem;
   max-width: 46ch;
+}
+
+/* ─── главный экран «Проекты» (мокап UI_Plan): сетка карточек ─── */
+.home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--pad);
+  gap: 1rem;
+}
+
+.home-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.home-titles h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.home-titles p {
+  margin: 0.15rem 0 0;
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.home-search {
+  margin-left: auto;
+  width: min(22rem, 42%);
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 0.45rem 1rem;
+  color: var(--text);
+  font: 0.85rem var(--ui);
+}
+
+.home-search:focus {
+  border-color: rgba(139, 92, 246, 0.6);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
+}
+
+.home-new {
+  border-radius: 999px;
+  padding: 0.45rem 1.1rem;
+}
+
+.pgrid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.9rem;
+  align-content: start;
+  padding-bottom: 0.5rem;
+}
+
+.pgrid-create {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 11.5rem;
+  border-radius: var(--r-lg);
+  border: 1px dashed rgba(139, 92, 246, 0.45);
+  background: rgba(139, 92, 246, 0.06);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.pgrid-create:hover {
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(139, 92, 246, 0.7);
+}
+
+.pgrid-create .plus {
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--accent-2);
+}
+
+.pgrid-create .t {
+  font-weight: 600;
+}
+
+.pgrid-create .d {
+  color: var(--text-2);
+  font-size: 0.8rem;
+}
+
+.pgrid-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hair);
+  background: var(--panel-2);
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+
+.pgrid-card:hover {
+  border-color: var(--hair-2);
+  transform: translateY(-1px);
+}
+
+.pgrid-cover {
+  height: 5.5rem;
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2px 10px rgba(8, 4, 16, 0.4);
+}
+
+.cover-v1 {
+  background: linear-gradient(135deg, #6d4df6, #a855f7 60%, #ec6bb4);
+}
+
+.cover-v2 {
+  background: linear-gradient(135deg, #3b2f63, #7c5cf0 70%, #b06af8);
+}
+
+.cover-v3 {
+  background: linear-gradient(135deg, #233a63, #4f7df0 70%, #8ab6ff);
+}
+
+.cover-v4 {
+  background: linear-gradient(135deg, #43285e, #8b5cf6 65%, #f0abfc);
+}
+
+.pgrid-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.8rem 0.9rem 0.9rem;
+}
+
+.pgrid-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.pgrid-path {
+  font: 0.72rem var(--mono);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pgrid-badges {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.pgrid-badge {
+  font-size: 0.72rem;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(214, 197, 255, 0.08);
+  border: 1px solid var(--hair);
+  color: var(--text-2);
+}
+
+.pgrid-badge.ok {
+  color: var(--ok);
+  border-color: rgba(89, 217, 140, 0.45);
+  background: rgba(89, 217, 140, 0.1);
 }
 
 .hints {
@@ -697,10 +973,11 @@ select:focus {
 .msg-user {
   align-self: flex-end;
   max-width: min(100%, 58ch);
-  padding: 0.6rem 1rem;
-  border-radius: 1rem;
-  background: var(--panel-3);
-  border: 1px solid var(--hair);
+  padding: 0.65rem 1rem;
+  border-radius: 1.1rem 1.1rem 0.35rem 1.1rem;
+  background: linear-gradient(135deg, rgba(109, 77, 246, 0.42), rgba(139, 92, 246, 0.26));
+  border: 1px solid rgba(139, 92, 246, 0.5);
+  box-shadow: 0 6px 18px rgba(8, 4, 16, 0.25);
   font-size: 1rem;
 }
 
@@ -875,7 +1152,7 @@ select:focus {
   padding: 0.4rem 0.5rem;
   tab-size: 2;
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   font: 0.8rem/1.45 var(--mono);
   color: var(--text-2);
   max-height: 10rem;
@@ -926,7 +1203,7 @@ select:focus {
   margin-top: 4px;
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(16, 10, 24, 0.3);
   overflow: auto;
   max-height: 18rem;
 }
@@ -993,10 +1270,15 @@ select:focus {
   gap: 0.5rem;
   padding: 0.7rem 0.85rem;
   border-radius: 1.2rem;
-  background: var(--panel-3);
-  border: 1px solid var(--hair);
+  background: var(--panel-2);
+  border: 1px solid rgba(139, 92, 246, 0.25);
   width: min(100%, 78ch);
   margin: 0 auto;
+}
+
+.pill-box:focus-within {
+  border-color: rgba(139, 92, 246, 0.6);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
 }
 
 .pill-box textarea {
@@ -1031,7 +1313,7 @@ select:focus {
   gap: 0.25rem;
   padding: 0.2rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   border: 1px solid var(--hair);
 }
 
@@ -1047,25 +1329,26 @@ select:focus {
 }
 
 .seg button.on {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(216, 205, 255, 0.12);
   color: var(--text);
 }
 
 .send {
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.75rem;
   border: 0;
-  background: var(--accent);
+  background: var(--grad);
   color: #fff;
   cursor: pointer;
   font-size: 0.95rem;
   line-height: 1;
+  box-shadow: 0 4px 14px rgba(109, 77, 246, 0.4);
 }
 
 .send:disabled {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(216, 205, 255, 0.12);
   color: var(--text-3);
   cursor: default;
 }
@@ -1219,7 +1502,7 @@ select:focus {
   width: 3.5rem;
   height: 3px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(216, 205, 255, 0.12);
   overflow: hidden;
 }
 
@@ -1247,7 +1530,7 @@ select:focus {
   border: 1px solid var(--hair-2);
   border-radius: var(--r-sm);
   background: var(--panel-3);
-  box-shadow: 0 14px 26px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 14px 26px rgba(16, 10, 24, 0.32);
   font: 11px var(--mono);
   color: var(--text-2);
   display: grid;
@@ -1397,7 +1680,7 @@ select:focus {
 
 .row-mi:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
 }
 
 .row-mi.del:hover {
@@ -1412,7 +1695,7 @@ select:focus {
   height: 22px;
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
-  background: var(--panel-3, rgba(255, 255, 255, 0.04));
+  background: var(--panel-3, rgba(216, 205, 255, 0.04));
   color: var(--text-3);
   font-size: 12px;
   cursor: pointer;
@@ -1487,7 +1770,7 @@ select:focus {
   max-width: 100%;
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   overflow: hidden;
 }
 
@@ -1512,7 +1795,9 @@ select:focus {
   width: var(--inspector);
   overflow: hidden;
   background: var(--panel);
-  border-left: 1px solid var(--hair);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
   backdrop-filter: blur(1.75rem) saturate(120%);
   transition:
     width 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
@@ -1530,7 +1815,7 @@ select:focus {
 .insp.closed {
   width: 0;
   opacity: 0;
-  border-left-color: transparent;
+  border-color: transparent;
   pointer-events: none;
 }
 
@@ -1617,7 +1902,7 @@ select:focus {
 .bar {
   height: 0.4rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(216, 205, 255, 0.08);
   overflow: hidden;
 }
 
@@ -1625,7 +1910,7 @@ select:focus {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.35);
+  background: rgba(216, 205, 255, 0.35);
 }
 
 .bar .a > i,
@@ -1658,7 +1943,7 @@ select:focus {
 .mini div {
   padding: 0.5rem 0.6rem;
   border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   border: 1px solid var(--hair);
 }
 
@@ -1677,7 +1962,7 @@ select:focus {
 .backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   backdrop-filter: blur(0.5rem);
   display: flex;
   align-items: center;
@@ -1690,11 +1975,13 @@ select:focus {
   width: min(42rem, 92vw);
   max-height: 84vh;
   overflow-y: auto;
-  background: rgba(12, 12, 14, 0.78);
+  background: rgba(38, 38, 56, 0.9);
   border: 1px solid var(--hair-2);
   border-radius: var(--r-lg);
   padding: 1rem 1.15rem;
   animation: modal-in 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(1.25rem) saturate(140%);
 }
 
 @keyframes backdrop-in {
@@ -1735,13 +2022,31 @@ select:focus {
   overflow: hidden;
 }
 
+/* мокап: колонка вкладок — pill-строки, активная фиолетовым градиентом */
 .set-nav {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.9rem 0.6rem;
+  gap: 0.3rem;
+  padding: 0.9rem 0.7rem;
   border-right: 1px solid var(--hair);
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(32, 32, 48, 0.6);
+}
+
+.set-nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.2rem 0.6rem 0.7rem;
+  font-weight: 650;
+  font-size: 1.05rem;
+}
+
+.set-nav .nico {
+  width: 1.2rem;
+  flex: none;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 0.95rem;
 }
 
 .set-nav button {
@@ -1753,20 +2058,25 @@ select:focus {
   color: var(--text-2);
   font: inherit;
   font-size: 0.9rem;
-  padding: 0.45rem 0.6rem;
-  border-radius: var(--r-sm);
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.75rem;
   cursor: pointer;
   text-align: left;
 }
 
 .set-nav button:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(139, 92, 246, 0.1);
   color: var(--text);
 }
 
 .set-nav button.on {
-  background: rgba(255, 255, 255, 0.09);
-  color: var(--text);
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(109, 77, 246, 0.35);
+}
+
+.set-nav button.on .nico {
+  color: #fff;
 }
 
 .set-body {
@@ -1821,7 +2131,7 @@ select:focus {
   background: rgba(14, 14, 17, 0.92);
   border: 1px solid var(--hair-2);
   border-radius: var(--r-md);
-  box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0.8rem 2rem rgba(16, 10, 24, 0.55);
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -1845,7 +2155,7 @@ select:focus {
 }
 
 .menu button:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(216, 205, 255, 0.06);
   color: var(--text);
 }
 
@@ -1986,7 +2296,7 @@ select:focus {
 .set-sec {
   margin: 1.1rem 0 0.7rem;
   padding-top: 0.7rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid rgba(216, 205, 255, 0.1);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.6px;
@@ -1998,7 +2308,7 @@ select:focus {
 .set-body .field + .field {
   margin-top: 0.7rem;
   padding-top: 0.7rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(216, 205, 255, 0.06);
 }
 
 /* карточка провайдера + раскрытый редактор под ней: панель растёт вниз и скроллится */
@@ -2014,7 +2324,7 @@ select:focus {
   padding: 0.75rem 0.85rem 0.85rem;
   border: 1px solid rgba(139, 92, 246, 0.35);
   border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(16, 10, 24, 0.35);
   margin-bottom: 0.75rem;
 }
 
@@ -2144,7 +2454,7 @@ select:focus {
 }
 
 .ptabs button.on {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(216, 205, 255, 0.12);
   color: var(--text);
 }
 
@@ -2259,7 +2569,7 @@ select.tiny {
 .mcard-head input {
   min-width: 0;
   flex: 1;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(16, 10, 24, 0.35);
   border: 1px solid var(--hair);
   color: var(--text);
   font: inherit;
@@ -2275,7 +2585,7 @@ select.tiny {
 .mcard-body {
   padding: 0.6rem 0.7rem 0.8rem;
   border-top: 1px solid var(--hair);
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(16, 10, 24, 0.22);
 }
 
 .grid2 {
@@ -2308,10 +2618,11 @@ select.tiny {
   user-select: none;
 }
 
+/* мокап: крупные тумблеры, включённый — фиолетовый градиент */
 input.switch {
   appearance: none;
-  width: 2.2rem;
-  height: 1.1rem;
+  width: 2.6rem;
+  height: 1.3rem;
   border-radius: 999px;
   background: var(--panel-3);
   border: 1px solid var(--hair-2);
@@ -2323,23 +2634,23 @@ input.switch {
 input.switch::after {
   content: "";
   position: absolute;
-  top: 0.1rem;
-  left: 0.12rem;
-  width: 0.8rem;
-  height: 0.8rem;
+  top: 0.12rem;
+  left: 0.14rem;
+  width: 0.95rem;
+  height: 0.95rem;
   border-radius: 50%;
   background: var(--text-2);
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
 input.switch:checked {
-  background: rgba(139, 92, 246, 0.35);
-  border-color: var(--accent);
+  background: var(--grad);
+  border-color: transparent;
 }
 
 input.switch:checked::after {
-  transform: translateX(1rem);
-  background: var(--accent);
+  transform: translateX(1.2rem);
+  background: #fff;
 }
 
 .levels {
@@ -2358,7 +2669,7 @@ input.switch:checked::after {
 
 .lvl input,
 .lvl select {
-  background-color: rgba(0, 0, 0, 0.35);
+  background-color: rgba(16, 10, 24, 0.35);
   border: 1px solid var(--hair);
   color: var(--text);
   font: inherit;
@@ -2393,7 +2704,7 @@ input[type="range"] {
 input[type="range"]::-webkit-slider-runnable-track {
   height: 0.3rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(216, 205, 255, 0.14);
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -2410,7 +2721,7 @@ input[type="range"]::-webkit-slider-thumb {
 input[type="range"]::-moz-range-track {
   height: 0.3rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(216, 205, 255, 0.14);
 }
 
 input[type="range"]::-moz-range-thumb {
@@ -2428,9 +2739,39 @@ input[type="range"]::-moz-range-thumb {
   min-width: 0;
 }
 
+/* мокап: прямые чекбоксы полей («Показывать размышления»…) — крупные тумблеры */
 .field > input[type="checkbox"] {
+  appearance: none;
   justify-self: start;
-  accent-color: var(--accent);
+  width: 2.6rem;
+  height: 1.3rem;
+  border-radius: 999px;
+  background: var(--panel-3);
+  border: 1px solid var(--hair-2);
+  position: relative;
+  cursor: pointer;
+}
+
+.field > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 0.12rem;
+  left: 0.14rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.field > input[type="checkbox"]:checked {
+  background: var(--grad);
+  border-color: transparent;
+}
+
+.field > input[type="checkbox"]:checked::after {
+  transform: translateX(1.2rem);
+  background: #fff;
 }
 
 .field .range b {
@@ -2440,25 +2781,42 @@ input[type="range"]::-moz-range-thumb {
   text-align: right;
 }
 
+/* мокап: темы — плитки-превью, активная с фиолетовой рамкой и галочкой */
 .swatches {
   display: flex;
-  gap: 0.4rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
   align-items: center;
 }
 
 .swatches button {
-  width: 1.4rem;
-  height: 1.4rem;
-  border-radius: 50%;
+  position: relative;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.7rem;
   border: 1px solid var(--hair-2);
   cursor: pointer;
   padding: 0;
 }
 
 .swatches button.on {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.2);
+}
+
+.swatches button.on::after {
+  content: "✓";
+  position: absolute;
+  top: -0.45rem;
+  right: -0.45rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: var(--grad);
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1.1rem;
+  text-align: center;
 }
 
 input[type="color"] {
@@ -2515,7 +2873,7 @@ input[type="color"] {
 .field input[type="text"],
 .field input[type="number"],
 .field select {
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(16, 10, 24, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   color: var(--text);
@@ -2537,7 +2895,7 @@ input[type="color"] {
 }
 
 .mrow:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
 }
 
 .mrow .id {
@@ -2563,7 +2921,7 @@ input[type="color"] {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--grad);
   border-color: transparent;
   color: #fff;
 }
@@ -2590,7 +2948,7 @@ input[type="color"] {
     position: fixed;
     inset: 0 0 0 auto;
     width: min(24rem, 88vw);
-    box-shadow: 0 0 3rem rgba(0, 0, 0, 0.55);
+    box-shadow: 0 0 3rem rgba(16, 10, 24, 0.55);
     z-index: 30;
     transition:
       transform 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
@@ -2617,7 +2975,7 @@ input[type="color"] {
     position: fixed;
     inset: 0 auto 0 0;
     width: min(17rem, 86vw);
-    box-shadow: 0 0 3rem rgba(0, 0, 0, 0.55);
+    box-shadow: 0 0 3rem rgba(16, 10, 24, 0.55);
     z-index: 31;
   }
 
@@ -2815,7 +3173,7 @@ input[type="color"] {
 
 .proj-run code {
   display: block;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(16, 10, 24, 0.35);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   padding: 0.3rem 0.5rem;
@@ -2934,7 +3292,7 @@ input[type="color"] {
   padding: 0.3rem 0.6rem;
   border: 1px dashed var(--hair);
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(16, 10, 24, 0.35);
   color: var(--text-3);
   font: 11px var(--mono);
   text-align: center;
@@ -3046,7 +3404,7 @@ input[type="color"] {
 }
 
 .mcp-form input[type="text"] {
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(16, 10, 24, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   color: var(--text);
@@ -3435,7 +3793,7 @@ input[type="color"] {
   padding: 8px 10px 0;
 }
 .sec-task {
-  border: 1px solid var(--hair-2, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--hair-2, rgba(216, 205, 255, 0.1));
   border-radius: 8px;
   background: var(--panel-2);
   padding: 7px 9px;
@@ -3612,7 +3970,7 @@ input[type="color"] {
 .fileview .thumb {
   max-width: 100%;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(216, 205, 255, 0.12);
 }
 
 .browsernav {
@@ -4098,7 +4456,7 @@ input[type="color"] {
   z-index: 70;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(16, 10, 24, 0.55);
   animation: backdrop-in 0.16s ease-out;
 }
 .dlg {
@@ -4129,7 +4487,7 @@ input[type="color"] {
 .dlg label input,
 .dlg label textarea,
 .dlg label select {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   color: var(--text, #ddd);
   border: 1px solid var(--hair-2);
   border-radius: 8px;
@@ -4162,7 +4520,7 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(216, 205, 255, 0.03);
   border: 1px solid var(--hair-2);
   border-radius: var(--r-lg);
   padding: 0.5rem;
@@ -4187,7 +4545,7 @@ input[type="color"] {
 }
 .task-card {
   position: relative;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   border: 1px solid var(--hair-2);
   border-left: 3px solid transparent;
   border-radius: 10px;
@@ -4218,7 +4576,7 @@ input[type="color"] {
   border: 1px solid var(--accent);
   border-radius: 10px;
   padding: 0.5rem 0.65rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(16, 10, 24, 0.45);
   transform: rotate(1.5deg);
 }
 .drag-ghost .task-title {
@@ -4313,7 +4671,7 @@ input[type="color"] {
   font-size: 0.72rem;
   padding: 0.12rem 0.45rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(216, 205, 255, 0.07);
   border: 1px solid var(--hair-2);
   color: var(--text-2, #9aa);
 }
@@ -4351,12 +4709,12 @@ input[type="color"] {
   padding: 0.25rem 0.55rem;
   border-radius: 8px;
   border: 1px solid var(--hair-2);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(216, 205, 255, 0.06);
   color: var(--text, #ddd);
   cursor: pointer;
 }
 .task-actions button:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(216, 205, 255, 0.12);
 }
 .task-actions button.danger {
   color: #e0655f;
@@ -4375,7 +4733,7 @@ input[type="color"] {
   align-items: center;
   gap: 0.5rem;
   padding: 0.3rem 0.5rem;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(216, 205, 255, 0.04);
   border-radius: 8px;
 }
 .type-list button {
@@ -4383,7 +4741,7 @@ input[type="color"] {
   padding: 0.2rem 0.5rem;
   border-radius: 7px;
   border: 1px solid var(--hair-2);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   color: #e0655f;
   cursor: pointer;
 }
@@ -4394,7 +4752,7 @@ input[type="color"] {
 }
 .type-add input {
   flex: 1;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   color: var(--text, #ddd);
   border: 1px solid var(--hair-2);
   border-radius: 8px;
@@ -4404,14 +4762,14 @@ input[type="color"] {
   padding: 0.4rem 0.7rem;
   border-radius: 8px;
   border: 1px solid var(--hair-2);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(216, 205, 255, 0.06);
   color: var(--text, #ddd);
   cursor: pointer;
 }
 
 /* заметки */
 .notes-panel .notes-search {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   color: var(--text, #ddd);
   border: 1px solid var(--hair-2);
   border-radius: 999px;
@@ -4428,14 +4786,14 @@ input[type="color"] {
   gap: 0.5rem;
 }
 .note-card {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   border: 1px solid var(--hair-2);
   border-radius: 10px;
   padding: 0.6rem 0.75rem;
   cursor: pointer;
 }
 .note-card:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(216, 205, 255, 0.09);
 }
 .note-title {
   font-weight: 600;
@@ -4492,7 +4850,7 @@ input[type="color"] {
   margin-bottom: 0.15rem;
 }
 .sec-body {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(216, 205, 255, 0.05);
   border: 1px solid var(--hair-2);
   border-radius: 12px;
   padding: 0.5rem 0.7rem;
@@ -4528,7 +4886,7 @@ input[type="color"] {
   padding: 0 1rem;
 }
 .plan-widget {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(216, 205, 255, 0.04);
   border: 1px solid var(--hair-2);
   border-radius: 12px;
   margin: 0.4rem 0;
@@ -4687,8 +5045,13 @@ input[type="color"] {
   opacity: 0.65;
 }
 .nav-row.on {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text, #eee);
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(109, 77, 246, 0.35);
+}
+
+.nav-row.on .ico {
+  color: #fff;
 }
 
 /* ── скилы ─────────────────────────────────────────────────────────── */
@@ -4716,7 +5079,7 @@ input[type="color"] {
   background: var(--panel-3);
   border: 1px solid var(--hair-2);
   border-radius: var(--r);
-  box-shadow: 0 0.5rem 1.6rem rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0.5rem 1.6rem rgba(16, 10, 24, 0.5);
   backdrop-filter: blur(14px);
   max-height: 16rem;
   overflow-y: auto;
@@ -4775,7 +5138,7 @@ input[type="color"] {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(16, 10, 24, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4789,7 +5152,7 @@ input[type="color"] {
   background: var(--panel-2);
   border: 1px solid var(--hair-2);
   border-radius: var(--r-lg);
-  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1rem 3rem rgba(16, 10, 24, 0.55);
   backdrop-filter: blur(18px);
   overflow: hidden;
 }
@@ -4865,7 +5228,7 @@ input[type="color"] {
   cursor: pointer;
 }
 .sk-item:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(216, 205, 255, 0.06);
 }
 .sk-item.active {
   background: rgba(139, 92, 246, 0.2);
@@ -4941,7 +5304,7 @@ input[type="color"] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(16, 10, 24, 0.3);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   padding: 0.6rem 0.8rem;
@@ -4961,12 +5324,12 @@ input[type="color"] {
 }
 .sk-md code {
   font-family: var(--mono);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(216, 205, 255, 0.08);
   border-radius: 0.3rem;
   padding: 0 0.3rem;
 }
 .sk-md pre {
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 10, 24, 0.5);
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   padding: 0.5rem 0.7rem;
@@ -5041,7 +5404,7 @@ button.danger-text:hover {
 .g-text.mono { font-family: var(--mono); font-size: 0.9em; }
 .g-text code, .g-inline code {
   font-family: var(--mono);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(216, 205, 255, 0.08);
   border-radius: 0.3rem;
   padding: 0 0.3rem;
 }
@@ -5072,12 +5435,12 @@ button.danger-text:hover {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(0, 0, 0, 0.2));
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(16, 10, 24, 0.2));
   border: 1px solid var(--hair-2);
 }
-.g-hero.tone-success { background: linear-gradient(135deg, rgba(89, 217, 140, 0.22), rgba(0, 0, 0, 0.2)); }
-.g-hero.tone-warning { background: linear-gradient(135deg, rgba(224, 179, 82, 0.22), rgba(0, 0, 0, 0.2)); }
-.g-hero.tone-danger { background: linear-gradient(135deg, rgba(239, 106, 106, 0.22), rgba(0, 0, 0, 0.2)); }
+.g-hero.tone-success { background: linear-gradient(135deg, rgba(89, 217, 140, 0.22), rgba(16, 10, 24, 0.2)); }
+.g-hero.tone-warning { background: linear-gradient(135deg, rgba(224, 179, 82, 0.22), rgba(16, 10, 24, 0.2)); }
+.g-hero.tone-danger { background: linear-gradient(135deg, rgba(239, 106, 106, 0.22), rgba(16, 10, 24, 0.2)); }
 .g-hero-value { font-size: 2.6rem; font-weight: 750; letter-spacing: -0.02em; }
 .g-delta { font-size: 0.85rem; font-weight: 600; }
 .g-delta.up { color: var(--ok); }
@@ -5137,11 +5500,11 @@ button.danger-text:hover {
 .g-badge.tone-danger { color: var(--err); border-color: rgba(239, 106, 106, 0.5); }
 .g-badge.tone-accent { color: #a78bfa; border-color: rgba(139, 92, 246, 0.5); }
 .g-progress-head { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--text-2); }
-.g-track { height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; }
+.g-track { height: 6px; background: rgba(216, 205, 255, 0.08); border-radius: 999px; overflow: hidden; }
 .g-track i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 .g-ring-wrap { position: relative; width: 54px; height: 54px; }
 .g-ring { width: 54px; height: 54px; transform: rotate(-90deg); }
-.g-ring-bg { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 5; }
+.g-ring-bg { fill: none; stroke: rgba(216, 205, 255, 0.1); stroke-width: 5; }
 .g-ring-fg { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; }
 .g-ring-label { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.75rem; }
 .g-list { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.3rem; }
@@ -5238,7 +5601,7 @@ button.danger-text:hover {
 .g-caption { margin-top: 0.2rem; }
 .g-chart-svg { width: 100%; height: auto; }
 .g-axis { stroke: var(--hair-2); }
-.g-chart-grid { stroke: rgba(255, 255, 255, 0.06); }
+.g-chart-grid { stroke: rgba(216, 205, 255, 0.06); }
 .g-tick { fill: var(--text-3); font-size: 9px; }
 .g-legend { list-style: none; margin: 0.3rem 0 0; padding: 0; display: flex; gap: 0.8rem; font-size: 0.78rem; color: var(--text-2); flex-wrap: wrap; }
 .g-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 0.3rem; }
@@ -5317,13 +5680,13 @@ button.danger-text:hover {
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--r-sm, 8px);
-  background: var(--panel-3, rgba(0, 0, 0, 0.55));
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--panel-3, rgba(16, 10, 24, 0.55));
+  border: 1px solid rgba(216, 205, 255, 0.14);
   color: var(--text);
   cursor: pointer;
   backdrop-filter: blur(10px);
   animation: toast-in 0.18s ease-out;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 18px rgba(16, 10, 24, 0.35);
 }
 .toast-icon { flex: 0 0 auto; font-size: 1rem; line-height: 1.4; }
 .toast-text { min-width: 0; }
@@ -5395,7 +5758,7 @@ button.danger-text:hover {
   cursor: pointer;
 }
 .mnav-dot.u {
-  background: #565b68;
+  background: #6b6478;
 }
 .mnav-dot.on {
   height: 18px;
@@ -5428,7 +5791,7 @@ button.danger-text:hover {
   background: var(--panel-3);
   border: 1px solid var(--hair);
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(16, 10, 24, 0.45);
   overflow: hidden;
 }
 .mnav-list-head {
@@ -5476,4 +5839,1158 @@ button.danger-text:hover {
 }
 .mnav-item .mi-text {
   font-size: 0.82rem;
+}
+
+/* ─── мокап: карточка кода в ответе модели ─── */
+.codecard {
+  border: 1px solid var(--hair);
+  border-radius: 0.875rem;
+  background: rgba(30, 30, 46, 0.85);
+  overflow: hidden;
+  margin: 0.3rem 0;
+}
+
+.cc-head {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--hair);
+  background: rgba(214, 197, 255, 0.04);
+}
+
+.cc-lang {
+  font: 0.72rem var(--mono);
+  color: var(--accent-2);
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+}
+
+.cc-copy {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--hair-2);
+  border-radius: 0.5rem;
+  padding: 0.15rem 0.6rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.cc-copy:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.cc-body {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  font: 0.82rem/1.6 var(--mono);
+  color: #d6cdf2;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.hl-c { color: #7d7590; font-style: italic; }
+.hl-s { color: #7ee0a3; }
+.hl-k { color: #b06af8; }
+.hl-n { color: #62b6ff; }
+
+/* ─── мокап: пузырь пользователя и композер ─── */
+.msg-user {
+  background: rgba(67, 54, 92, 0.78);
+  border: 1px solid rgba(214, 197, 255, 0.14);
+  box-shadow: none;
+}
+
+.msg-ts {
+  margin-left: 0.7rem;
+  color: var(--text-3);
+  font-size: 0.72rem;
+}
+
+.pill-box textarea {
+  min-height: 3.4rem;
+}
+
+.row2 .send {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.8rem;
+}
+
+.row2 .icon {
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.6rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.row2 .icon:hover {
+  background: rgba(214, 197, 255, 0.08);
+  color: var(--text);
+}
+
+.composer-hint {
+  align-self: flex-end;
+  font-size: 0.7rem;
+  color: var(--text-3);
+}
+
+/* ─── мокап: панель проекта ─── */
+.proj-head {
+  align-items: center;
+}
+
+.proj-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.proj-tile {
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.9rem;
+  background: linear-gradient(135deg, #6d4df6 0%, #8b5cf6 55%, #b06af8 100%);
+  display: grid;
+  place-items: center;
+  font-size: 1.35rem;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(109, 77, 246, 0.35);
+}
+
+.proj-dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--ok);
+  margin-left: 0.45rem;
+  vertical-align: middle;
+  box-shadow: 0 0 0 3px rgba(89, 217, 140, 0.18);
+}
+
+.pcard.active-task {
+  border-left: 4px solid var(--accent);
+  background: linear-gradient(135deg, rgba(109, 77, 246, 0.14), rgba(139, 92, 246, 0.05));
+}
+
+.at-head {
+  display: flex;
+  gap: 0.8rem;
+  align-items: flex-start;
+}
+
+.at-tile {
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.8rem;
+  background: rgba(139, 92, 246, 0.18);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  color: var(--accent-2);
+  display: grid;
+  place-items: center;
+  font: 700 0.8rem var(--mono);
+}
+
+.at-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: none;
+}
+
+.at-prog {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.45rem;
+}
+
+.at-prog .track {
+  flex: 1;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: rgba(214, 197, 255, 0.12);
+  overflow: hidden;
+}
+
+.at-prog .track i {
+  display: block;
+  height: 100%;
+  background: var(--grad);
+  border-radius: 999px;
+}
+
+.at-prog b {
+  font: 700 0.78rem var(--mono);
+  color: var(--text-2);
+}
+
+.pq-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  border: 1px solid var(--hair-2);
+  background: transparent;
+}
+
+.pq-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pq-sub {
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.pt-col-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.3rem 0 0.5rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.pt-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #4f7df0;
+  flex: none;
+}
+
+.pt-dot.ok {
+  background: var(--ok);
+}
+
+.pt-count {
+  font-size: 0.7rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(79, 125, 240, 0.16);
+  color: #8ab6ff;
+}
+
+.pt-count.ok {
+  background: rgba(89, 217, 140, 0.14);
+  color: var(--ok);
+}
+
+.pt-check {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--hair-2);
+  display: grid;
+  place-items: center;
+  font-size: 0.7rem;
+  color: var(--ok);
+}
+
+.pt-check.done {
+  background: rgba(89, 217, 140, 0.15);
+  border-color: rgba(89, 217, 140, 0.5);
+}
+
+/* ─── мокап: навигация сайдбара и нижняя карточка статуса ─── */
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.4rem 0.55rem 0.2rem;
+}
+
+.side-nav .nav-row {
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.8rem;
+}
+
+.side-nav .nav-row .ico {
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 0.55rem;
+  background: rgba(214, 197, 255, 0.08);
+  border: 1px solid var(--hair);
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+}
+
+.side-nav .nav-row.on .ico {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: transparent;
+}
+
+.side-foot {
+  padding: 0.5rem;
+}
+
+.core-card {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 0.9rem;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+}
+
+.core-card .cc-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(89, 217, 140, 0.15);
+  flex: none;
+}
+
+.core-card .cc-dot.warn {
+  background: #d9b356;
+  box-shadow: 0 0 0 3px rgba(217, 179, 86, 0.15);
+}
+
+.core-card .cc-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.core-card .cc-body b {
+  font-size: 0.85rem;
+}
+
+.core-card .cc-body span {
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+.core-card .cc-ico {
+  color: var(--accent-2);
+}
+
+/* ─── мокап: дашборд «Главная» ─── */
+.dash {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.dash-hero {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 1.4rem 1.6rem;
+  border-radius: var(--r-lg);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  background:
+    radial-gradient(120% 90% at 85% 10%, rgba(176, 106, 248, 0.3), transparent 60%),
+    radial-gradient(100% 80% at 10% 95%, rgba(109, 77, 246, 0.25), transparent 55%),
+    linear-gradient(135deg, rgba(109, 77, 246, 0.2), rgba(176, 106, 248, 0.08));
+}
+
+.hero-mark {
+  width: 5.2rem;
+  height: 5.2rem;
+  border-radius: 1.2rem;
+  border: 1px solid rgba(214, 197, 255, 0.25);
+  box-shadow: 0 10px 30px rgba(8, 4, 16, 0.4);
+}
+
+.hero-txt h2 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 650;
+}
+
+.hero-txt p {
+  margin: 0.3rem 0 0.6rem;
+  color: var(--text-2);
+}
+
+.dash-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--ok);
+  background: rgba(89, 217, 140, 0.12);
+  border: 1px solid rgba(89, 217, 140, 0.35);
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 1rem;
+}
+
+.dash-card {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-md);
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.dash-h {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 650;
+  font-size: 0.95rem;
+}
+
+.dash-h .nico {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0.5rem;
+  background: rgba(139, 92, 246, 0.16);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+  color: var(--accent-2);
+}
+
+.dash-more {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.dash-count {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+
+.dash-quick {
+  display: grid;
+  /* мокап: четыре плитки в один ряд; на узком экране сворачиваются в два */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+@media (max-width: 46rem) {
+  .dash-quick {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* мокап: события — таймлайн с временем слева */
+.dash-time {
+  flex: none;
+  width: 2.4rem;
+  font: 0.72rem var(--mono);
+  color: var(--text-3);
+}
+
+.dash-quick button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.8rem 0.4rem;
+  border-radius: 0.8rem;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  color: var(--text-2);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+.dash-quick button:hover {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.dash-quick button i {
+  font-style: normal;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.7rem;
+  background: rgba(139, 92, 246, 0.14);
+  display: grid;
+  place-items: center;
+  color: var(--accent-2);
+  font-size: 1rem;
+}
+
+.dash-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.35rem 0;
+}
+
+.dash-tile {
+  flex: none;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.6rem;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  display: grid;
+  place-items: center;
+  font-size: 0.95rem;
+}
+
+.dash-tile.big {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.dash-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(89, 217, 140, 0.12);
+}
+
+.dash-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dash-body b {
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-body span {
+  font-size: 0.72rem;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-pill {
+  flex: none;
+  font-size: 0.7rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(89, 217, 140, 0.12);
+  color: var(--ok);
+  border: 1px solid rgba(89, 217, 140, 0.3);
+}
+
+.dash-pill.off {
+  background: rgba(214, 197, 255, 0.06);
+  color: var(--text-3);
+  border-color: var(--hair);
+}
+
+.dash-empty {
+  color: var(--text-3);
+  font-size: 0.8rem;
+  padding: 0.4rem 0;
+}
+
+.dash-projs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.8rem;
+}
+
+.dash-proj {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+.dash-proj:hover {
+  border-color: var(--hair-2);
+}
+
+/* ─── мокап: карточки панели проекта с иконками-плитками ─── */
+.pcard {
+  border-radius: 1rem;
+}
+
+.pcard h3.pc-h {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.6rem;
+  font: 600 0.95rem var(--ui);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.pc-ico {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 0.55rem;
+  background: rgba(139, 92, 246, 0.16);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  color: var(--accent-2);
+  flex: none;
+}
+
+/* ─── мокап: настройки и всплывающие меню ─── */
+.set-nav button {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.8rem;
+  font-size: 0.85rem;
+}
+
+.set-nav .nico {
+  width: 1.8rem;
+  height: 1.8rem;
+}
+
+.menu {
+  border-radius: 1rem;
+  background: rgba(40, 40, 60, 0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--hair-2);
+  box-shadow: var(--shadow);
+  padding: 0.4rem;
+}
+
+.menu button {
+  border-radius: 0.6rem;
+}
+
+.menu button:hover {
+  background: rgba(214, 197, 255, 0.08);
+}
+
+/* ─── мокап ProcessHub: шапка, быстрый доступ, иконки очереди ─── */
+.proj-back {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  border: 1px solid var(--hair-2);
+  background: var(--panel-2);
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 1.1rem;
+  line-height: 1;
+  flex: none;
+}
+
+.proj-back:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.proj-head-m {
+  flex: 1;
+  min-width: 0;
+}
+
+.proj-head-m .proj-stack {
+  margin-top: 0.4rem;
+}
+
+.pt-sum {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.pq-btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  flex: none;
+}
+
+.pq-btn:hover {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.qa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.7rem;
+}
+
+.qa-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-start;
+  padding: 0.8rem;
+  border-radius: 0.9rem;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+.qa-tile:hover {
+  border-color: var(--hair-2);
+}
+
+.qa-tile i {
+  font-style: normal;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.65rem;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  display: grid;
+  place-items: center;
+  color: var(--accent-2);
+}
+
+.qa-tile b {
+  font-size: 0.85rem;
+}
+
+.qa-tile span {
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+/* мокап: задачи проекта колонкой на всю ширину, не в ряд */
+.proj-task-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+/* мокап: обзор-карточки правой колонки */
+.io-over {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 0.7rem;
+  overflow: auto;
+}
+
+.io-card {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 0.9rem;
+  padding: 0.7rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+/* ─── мокап: окно «Настройки» v2 — широкое, нав с иконками-плитками,
+       строки «подпись слева — контрол справа» с разделителями ─── */
+.modal.settings {
+  width: min(70rem, 95vw);
+  height: min(48rem, 92vh);
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+  border-radius: 1.1rem;
+  background: rgba(24, 17, 35, 0.92);
+}
+
+.set-nav {
+  padding: 1rem 0.8rem;
+  gap: 0.35rem;
+  background: rgba(20, 14, 30, 0.55);
+}
+
+.set-nav-brand {
+  padding: 0.2rem 0.5rem 0.9rem;
+  font-size: 1.05rem;
+}
+
+.set-nav-brand .nico {
+  width: 1.9rem;
+  height: 1.9rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.6rem;
+  background: rgba(139, 92, 246, 0.18);
+  color: var(--accent-2);
+}
+
+.set-nav button {
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.8rem;
+  font-size: 0.88rem;
+  font-weight: 550;
+}
+
+.set-nav .nico {
+  width: 1.75rem;
+  height: 1.75rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.9rem;
+}
+
+.set-nav button.on .nico {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: transparent;
+}
+
+.set-body {
+  padding: 1.3rem 1.6rem 1.4rem;
+}
+
+.set-head {
+  margin-bottom: 1.1rem;
+}
+
+.set-head h2 {
+  font-size: 1.35rem;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.set-head .x {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+}
+
+/* строка настройки: подпись и подсказка слева, контрол справа */
+.set-body .field {
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 24rem);
+  gap: 1rem;
+  padding: 0.75rem 0.1rem;
+}
+
+.set-body .field + .field {
+  margin-top: 0;
+  border-top: 1px solid rgba(216, 205, 255, 0.08);
+}
+
+.set-body .field label {
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 550;
+}
+
+/* подсказка поля — под подписью, как в мокапе («Автозапуск» / «Показывать…») */
+.set-body .field > .set-sub {
+  grid-column: 1;
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+}
+
+.set-body .field > input[type="checkbox"] {
+  justify-self: end;
+  width: 2.9rem;
+  height: 1.45rem;
+}
+
+.set-body .field > input[type="checkbox"]::after {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+.set-body .field > input[type="checkbox"]:checked::after {
+  transform: translateX(1.35rem);
+}
+
+.set-body .field select,
+.set-body .field input[type="text"],
+.set-body .field input[type="number"] {
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.7rem;
+}
+
+.set-body .field .range {
+  width: 100%;
+}
+
+/* в две колонки (.grid2) строка уже — контрол не раздуваем */
+.set-body .grid2 .field {
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+/* мокап: темы — плитки-превью покрупнее */
+.swatches button {
+  width: 3.2rem;
+  height: 2.4rem;
+  border-radius: 0.6rem;
+}
+
+.set-actions {
+  margin-top: 1.2rem;
+}
+
+.set-actions .btn {
+  border-radius: 0.7rem;
+  padding: 0.5rem 1.1rem;
+}
+
+/* ─── мокап: настройки — индиго-панели как в UI_Plan, без материальных линий ─── */
+.modal.settings {
+  background: #26263c;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.set-nav {
+  background: #202032;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.set-nav button {
+  color: #aeaac9;
+}
+
+.set-nav button:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.set-nav button.on {
+  background: #6c5cd6;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(80, 60, 190, 0.35);
+}
+
+.set-nav .nico {
+  background: transparent;
+  border: 0;
+  color: #c9c5e4;
+}
+
+.set-nav button.on .nico {
+  color: #fff;
+}
+
+.set-nav-brand .nico {
+  background: rgba(108, 92, 214, 0.22);
+  color: #b7aefc;
+}
+
+.set-head h2 {
+  color: #fff;
+}
+
+/* строки без hairline-разделителей: только воздух, как в мокапе */
+.set-body .field {
+  padding: 0.5rem 0.1rem;
+}
+
+.set-body .field + .field {
+  border-top: 0;
+  padding-top: 1rem;
+}
+
+.set-body .field label {
+  color: #e8e6f5;
+}
+
+.set-body .field > .set-sub {
+  color: #9d99b8;
+}
+
+/* контролы — светлее панели, скругление как у мокапа */
+.set-body .field select,
+.set-body .field input[type="text"],
+.set-body .field input[type="number"] {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/*themes-плитки: мини-превью landscapes поверх цвета, как картинки в мокапе */
+.swatches button {
+  overflow: hidden;
+}
+
+.sw-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(95% 60% at 50% 118%, rgba(9, 7, 20, 0.72), transparent 62%),
+    radial-gradient(70% 48% at 18% 108%, rgba(9, 7, 20, 0.5), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.03) 45%);
+}
+
+/* единое скругление виджетов по всему приложению — без нативных/материальных углов */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="email"],
+textarea,
+select {
+  border-radius: 0.65rem;
+}
+
+/* ─── глубина и стекло: карточки парят над фоном, как в мокапе,
+       а не лежат плоскими материальными сурфесами ─── */
+:root {
+  /* стекло плотнее и светлее фона: карточки уверенно всплывают, как в мокапе */
+  --bg: #16161f;
+  --panel: rgba(47, 47, 70, 0.92);
+  --panel-2: rgba(57, 57, 82, 0.92);
+  --panel-3: rgba(33, 33, 47, 0.92);
+  --r-md: 1.05rem;
+}
+
+body,
+.app {
+  background:
+    radial-gradient(55% 45% at 10% -5%, rgba(124, 108, 240, 0.16), transparent 62%),
+    radial-gradient(45% 40% at 95% 15%, rgba(91, 75, 208, 0.13), transparent 60%),
+    radial-gradient(60% 50% at 50% 110%, rgba(60, 48, 130, 0.12), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+.dash-card,
+.pgrid-card,
+.io-card,
+.core-card,
+.dash-proj {
+  box-shadow: 0 18px 44px rgba(4, 4, 12, 0.45);
+}
+
+.dash-card,
+.pgrid-card,
+.io-card {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 36%);
+}
+
+/* иконки-плитки с градиентом и свечением — как цветные чипы мокапа */
+.dash-tile,
+.dash-h .nico,
+.dash-quick button i {
+  background: linear-gradient(135deg, rgba(124, 108, 240, 0.34), rgba(91, 75, 208, 0.12));
+  border: 1px solid rgba(157, 143, 251, 0.28);
+}
+
+.hero-mark {
+  width: 6.4rem;
+  height: 6.4rem;
+}
+
+/* ─── движки поиска: список строк под заголовком на всю ширину ─── */
+.field.field-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.field.field-stack > .hint-inline {
+  grid-column: 1;
+}
+
+.engine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+}
+
+.engine-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--hair);
+  border-radius: 0.6rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.engine-row .engine-pos {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 0.5rem;
+  background: rgba(124, 108, 240, 0.22);
+  color: var(--accent-2);
+  font: 600 0.75rem var(--mono);
+}
+
+.engine-row code {
+  font: 0.85rem var(--mono);
+  color: var(--text);
+  margin-right: auto;
+}
+
+.engine-row button {
+  width: 1.7rem;
+  height: 1.7rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--hair);
+  border-radius: 0.5rem;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.engine-row button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.engine-row button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.engine-add {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.2rem;
 }

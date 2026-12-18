@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Attachment, Block, ContextReport, FileHit, GenUISettings, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
 import { GenuiCard } from "./Genui";
 import { splitSegments } from "../lib/genui";
 import { composerInsert, modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
+import { useChatWidth } from "../lib/chatWide";
 import { describeCommand } from "../lib/cmd";
 import { slashCandidates, slashTail, type SlashCandidate } from "../lib/skills";
 import { atTail, midLabel, type AtTail } from "../lib/completion";
@@ -12,6 +13,7 @@ import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/atta
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
 import type { MicApi } from "../lib/bridge";
+import brandUrl from "../assets/brand.png";
 
 /** Что произойдёт с записью после отправки — подсказка в поле ввода. */
 function voiceHint(s: GuiSettings | null, model: ModelInfo | null): string {
@@ -32,6 +34,8 @@ interface Props {
   settings: GuiSettings | null;
   error: string | null;
   workspaceName: string | null;
+  workspacePath: string | null;
+  workspaceIcon: string | null;
   sessionTitle: string | null;
   panelOpen: boolean;
   workspaces: Workspace[];
@@ -125,6 +129,7 @@ const HINTS = [
 ];
 
 export default function Chat(p: Props) {
+  const width = useChatWidth("moh.chatWidth");
   const [draft, setDraft] = useState("");
   /** автодополнение `/`: текущий токен + позиция `/` в строке, и индекс выбранного */
   const [slash, setSlash] = useState<{ token: string; start: number } | null>(null);
@@ -464,9 +469,23 @@ export default function Chat(p: Props) {
           : "ничего не слать — решает модель";
 
   return (
-    <section className="main">
+    <section className="main" style={width.style}>
+      <div
+        className="col-grip"
+        role="separator"
+        aria-orientation="vertical"
+        title="потяни, чтобы расширить колонку чата"
+        onPointerDown={width.grab}
+      />
       <header className="head">
-        <h1>{p.sessionTitle ?? "Новый чат"}</h1>
+        {/* мокап: плитка проекта + имя + путь под заголовком */}
+        <span className="head-tile" aria-hidden="true">
+          {p.workspaceIcon ?? "⧉"}
+        </span>
+        <div className="head-titles">
+          <h1>{p.sessionTitle ?? "Новый чат"}</h1>
+          <span className="head-sub">{p.workspacePath ?? "без проекта"}</span>
+        </div>
         <div className="right">
           <div className="pickwrap">
             <button className="pill" onClick={() => setPicker((v) => !v)}>
@@ -910,6 +929,8 @@ export default function Chat(p: Props) {
               </button>
             )}
           </div>
+          {/* мокап: подсказка про Enter внутри карточки композера */}
+          <div className="composer-hint">Enter — отправить · Shift+Enter — новая строка</div>
           <input
             ref={fileInput}
             type="file"
@@ -1124,9 +1145,13 @@ export function BlockView({
   }
   if (block.kind === "user") {
     const atts = (block.meta?.attachments as Attachment[] | undefined) ?? [];
+    // мокап: время внутри пузыря справа внизу
+    const tsRaw = block.meta?.ts;
+    const ts = typeof tsRaw === "number" ? new Date(tsRaw) : null;
     return (
       <div className="msg-user">
         {block.text ? block.text : null}
+        {ts && <span className="msg-ts">{ts.toTimeString().slice(0, 5)}</span>}
         {atts.length > 0 && (
           <div className="msg-media">
             {atts.map((a, i) => (
@@ -1233,8 +1258,13 @@ function RichAnswer({
   };
   return (
     <div className="turn answer">
+      {/* мокап: аватар и имя ассистента над ответом */}
+      <div className="turn-who">
+        <img className="who-mark" src={brandUrl} alt="" />
+        <span className="who-name">Moh</span>
+      </div>
       {segs.map((s, i) => {
-        if (s.kind === "text") return <div key={i} className="ra-text">{s.text}</div>;
+        if (s.kind === "text") return <FencedText key={i} text={s.text} />;
         if (!s.complete) return <div key={i} className="g-off">карточка собирается…</div>;
         if (!s.spec)
           return (
@@ -1249,6 +1279,85 @@ function RichAnswer({
       })}
     </div>
   );
+}
+
+/** Подсветка кода для карточки: комментарии, строки, ключевые слова, числа. */
+function highlightCode(code: string): ReactNode[] {
+  const re =
+    /(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(def|class|return|if|elif|else|for|while|import|from|as|with|try|except|finally|lambda|yield|async|await|True|False|None|true|false|null|undefined|function|const|let|var|new|typeof|interface|type|enum|public|private|static|void|struct|impl|fn|match|case|when|then|do|end|not|and|or|in|is|pass|raise|break|continue|export|default|throw|catch|switch|delete|instanceof|require|module|self|this|super|extends|implements|print|global)\b|(\b\d[\d_]*(?:\.\d+)?\b)/g;
+  const out: ReactNode[] = [];
+  let pos = 0;
+  let k = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(code))) {
+    if (m.index > pos) out.push(code.slice(pos, m.index));
+    const cls = m[1] ? "hl-c" : m[2] ? "hl-s" : m[3] ? "hl-k" : "hl-n";
+    out.push(
+      <span key={k++} className={cls}>
+        {m[0]}
+      </span>,
+    );
+    pos = m.index + m[0].length;
+  }
+  if (pos < code.length) out.push(code.slice(pos));
+  return out;
+}
+
+/** Карточка кода из мокапа: тёмная панель, язык и «Копировать» справа, подсветка. */
+function CodeCard({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(
+      () => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+      },
+      () => undefined,
+    );
+  };
+  return (
+    <div className="codecard">
+      <div className="cc-head">
+        <span className="cc-lang">{lang || "код"}</span>
+        <button className="cc-copy" onClick={copy} title="скопировать код">
+          {copied ? "✓ скопировано" : "⧉ Копировать"}
+        </button>
+      </div>
+      <pre className="cc-body">{highlightCode(code)}</pre>
+    </div>
+  );
+}
+
+/** Текст ответа: абзацы и ```-fence → карточки кода (мокап), а не сырые бэктики. */
+export function FencedText({ text }: { text: string }) {
+  const re = /```([a-zA-Z0-9_+-]*)[^\n]*\n([\s\S]*?)```/g;
+  const parts: ReactNode[] = [];
+  let pos = 0;
+  let k = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m.index > pos)
+      parts.push(
+        <div key={`t${k++}`} className="ra-text">
+          {text.slice(pos, m.index)}
+        </div>,
+      );
+    parts.push(<CodeCard key={`c${k++}`} lang={m[1] ?? ""} code={m[2]} />);
+    pos = m.index + m[0].length;
+  }
+  if (pos < text.length)
+    parts.push(
+      <div key={`t${k++}`} className="ra-text">
+        {text.slice(pos)}
+      </div>,
+    );
+  if (!parts.length)
+    parts.push(
+      <div key="t0" className="ra-text">
+        {text}
+      </div>,
+    );
+  return <>{parts}</>;
 }
 
 /** Человекочитаемое имя вызова: «Чтение файла …» вместо read_file + сырой JSON.

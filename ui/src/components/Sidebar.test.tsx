@@ -100,21 +100,22 @@ describe("модель в строке сессии", () => {
   });
 });
 
-describe("индикатор внизу: stt", () => {
-  it("четыре точки: core · ipc · fake · stt, состояние видно по классу и подписи", () => {
+describe("индикатор внизу: статус-карточка Moh Core", () => {
+  it("карточка: подпись режима, класс точки и подсказка STT на карточке", () => {
     const { container } = render(<Sidebar {...props({ stt: "off", sttTitle: "STT выключен" })} />);
-    const spans = [...container.querySelectorAll(".dots span")];
-    expect(spans.map((x) => x.textContent)).toEqual(["core", "mock", "fake", "stt"]);
-    expect(spans[3].querySelector("i")?.className).toBe("off");
-    expect(spans[3].getAttribute("title")).toBe("STT выключен");
+    const card = container.querySelector(".core-card")!;
+    expect(card.querySelector(".cc-body b")?.textContent).toBe("Moh Core");
+    // mock-режим: точка жёлтая
+    expect(card.querySelector(".cc-dot")?.getAttribute("class")).toContain("warn");
+    expect(card.getAttribute("title")).toBe("STT выключен");
 
-    // включён, но сервер не отвечает — warn, и в подписи видно почему
+    // живой ipc: точка зелёная, подсказка STT с причиной
     const { container: c2 } = render(
-      <Sidebar {...props({ stt: "warn", sttTitle: "STT: connection refused" })} />
+      <Sidebar {...props({ tauri: true, stt: "warn", sttTitle: "STT: connection refused" })} />
     );
-    const s2 = [...c2.querySelectorAll(".dots span")][3];
-    expect(s2.querySelector("i")?.className).toBe("warn");
-    expect(s2.getAttribute("title")).toBe("STT: connection refused");
+    const card2 = c2.querySelector(".core-card")!;
+    expect(card2.querySelector(".cc-dot")?.getAttribute("class")?.trim()).toBe("cc-dot");
+    expect(card2.getAttribute("title")).toBe("STT: connection refused");
   });
 });
 

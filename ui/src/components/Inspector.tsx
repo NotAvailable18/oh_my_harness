@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, TurnStats, Workspace } from "../types";
+import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, Task, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
@@ -14,6 +14,9 @@ interface Props {
   workspace: Workspace | null;
   session: SessionMeta | null;
   profiles: Profile[];
+  /** мокап: карточки «Активные процессы» и «Последние события» в обзоре */
+  tasks?: Task[];
+  sessions?: SessionMeta[];
   /** панель свёрнута → ширина уезжает в 0 с анимацией */
   open: boolean;
   /** файлы проекта для обзора (папки + файлы) */
@@ -37,7 +40,7 @@ interface Props {
 }
 
 /** вкладка панели: как в DSH — несколько открытых, файл читается своей вкладкой */
-export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file";
+export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file" | "overview";
 
 export interface PanelTab {
   id: number;
@@ -59,6 +62,7 @@ const LABEL: Record<PanelKind, string> = {
   files: "Файлы",
   browser: "Браузер",
   file: "Файл",
+  overview: "Обзор",
 };
 
 /** чем панель может стать: список стартового экрана */
@@ -79,6 +83,7 @@ function baseName(rel: string): string {
 
 function glyphFor(t: PanelTab): string {
   if (t.kind === "start") return "🧭";
+  if (t.kind === "overview") return "📈";
   if (t.kind === "files") return "🗂";
   if (t.kind === "browser") return "🌐";
   if (t.kind === "session") return "◔";
@@ -93,6 +98,8 @@ function glyphFor(t: PanelTab): string {
 
 export default function Inspector(p: Props) {
   const [tabs, setTabs] = useState<PanelTab[]>(() => [
+    // мокап: правая колонка начинается с обзора-карточек, как на картинке
+    { id: nextTabId(), kind: "overview", title: "Обзор" },
     { id: nextTabId(), kind: "files", title: "Файлы" },
     { id: nextTabId(), kind: "session", title: "Сессия" },
     { id: nextTabId(), kind: "browser", title: "Браузер" },
@@ -101,7 +108,8 @@ export default function Inspector(p: Props) {
 
   const [q, setQ] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** раскрытые папки дерева: по умолчанию пусто — все папки свёрнуты */
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   /** встроенный браузер: адресная строка и rect слота */
   const [addr, setAddr] = useState("");
@@ -111,6 +119,8 @@ export default function Inspector(p: Props) {
   // в новом диалоге метрик нет: вкладка «Метрики» доступна, когда придут данные
   const hasMetrics = Boolean(p.stats) || p.running;
   const activeTab = tabs.find((t) => t.id === active) ?? tabs[0];
+  const doingTasks = (p.tasks ?? []).filter((t) => t.status === "doing");
+  const queuedTasks = (p.tasks ?? []).filter((t) => t.status === "todo");
 
   // адресная строка показывает, что сейчас открыто в child webview
   useEffect(() => {
@@ -262,12 +272,12 @@ export default function Inspector(p: Props) {
           onClick={() => (f.kind === "dir" ? toggleDir(f.rel) : openFile(f))}
           title={f.kind === "dir" ? "свернуть/развернуть" : `${f.rel} · ${fmtBytes(f.size)} · ${f.kind}`}
         >
-          <span>{f.kind === "dir" ? (collapsed.has(f.rel) && !searching ? "▸" : "▾") : f.kind === "image" ? "🖼" : f.kind === "text" ? "📄" : "·"}</span>
+          <span>{f.kind === "dir" ? (!expanded.has(f.rel) && !searching ? "▸" : "▾") : f.kind === "image" ? "🖼" : f.kind === "text" ? "📄" : "·"}</span>
           <b>{baseName(f.rel)}</b>
           <em>{f.kind === "dir" ? "" : fmtBytes(f.size)}</em>
         </button>,
       );
-      if (f.kind === "dir" && (searching || !collapsed.has(f.rel))) {
+      if (f.kind === "dir" && (searching || expanded.has(f.rel))) {
         out.push(...treeRows(tree, f.rel, depth + 1));
       }
     }
@@ -275,7 +285,7 @@ export default function Inspector(p: Props) {
   }
 
   function toggleDir(rel: string) {
-    setCollapsed((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(rel)) next.delete(rel);
       else next.add(rel);
@@ -350,6 +360,75 @@ export default function Inspector(p: Props) {
                 </button>
               ))}
             </div>
+          </div>
+        )}
+        {/* мокап: обзор-карточки правой колонки — процессы, проект, события */}
+        {activeTab?.kind === "overview" && (
+          <div className="io-over">
+            <section className="io-card">
+              <div className="dash-h">
+                <span className="nico" aria-hidden="true">
+                  📈
+                </span>
+                Активные процессы
+                <span className="dash-count">
+                  {doingTasks.length} / {doingTasks.length + queuedTasks.length}
+                </span>
+              </div>
+              {doingTasks.length === 0 && <div className="dash-empty">Нет запущенных процессов</div>}
+              {doingTasks.map((t) => (
+                <div className="dash-row" key={t.id}>
+                  <span className="dash-tile" aria-hidden="true">
+                    🧩
+                  </span>
+                  <span className="dash-body">
+                    <b>{t.title}</b>
+                    <span>{t.task_type_name ?? "задача"}</span>
+                  </span>
+                  <span className="dash-pill">▶ идёт</span>
+                </div>
+              ))}
+            </section>
+            <section className="io-card">
+              <div className="dash-h">
+                <span className="nico" aria-hidden="true">
+                  🗂
+                </span>
+                Текущий проект
+              </div>
+              {p.workspace ? (
+                <div className="dash-row">
+                  <span className="dash-tile big" aria-hidden="true">
+                    {p.workspace.icon ?? "⧉"}
+                  </span>
+                  <span className="dash-body">
+                    <b>{p.workspace.name}</b>
+                    <span>{p.workspace.path}</span>
+                  </span>
+                  <span className="dash-pill">активен</span>
+                </div>
+              ) : (
+                <div className="dash-empty">проект не выбран</div>
+              )}
+            </section>
+            <section className="io-card">
+              <div className="dash-h">
+                <span className="nico" aria-hidden="true">
+                  🕒
+                </span>
+                Последние события
+              </div>
+              {(p.sessions ?? []).length === 0 && <div className="dash-empty">пока тихо</div>}
+              {(p.sessions ?? []).slice(0, 5).map((s) => (
+                <div className="dash-row" key={s.id}>
+                  <span className="dash-dot" aria-hidden="true" />
+                  <span className="dash-body">
+                    <b>{s.title}</b>
+                    <span>{s.messages} сообщ.</span>
+                  </span>
+                </div>
+              ))}
+            </section>
           </div>
         )}
         {activeTab?.kind === "session" && (

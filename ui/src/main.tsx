@@ -4,6 +4,7 @@ import App from "./App";
 import FloatAssistant from "./components/FloatAssistant";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import "./styles.css";
+import "./material.css";
 
 // в Tauri окно transparent + acrylic: фон должен быть полупрозрачным, иначе блюр не видно
 document.documentElement.classList.toggle("tauri", isTauri());

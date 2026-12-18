@@ -392,6 +392,12 @@ export interface GuiSettings {
   show_reasoning: boolean;
   pretty: boolean;
   reasoning_mode: string | null;
+  /** формат ключа reasoning на проводе: авто | string | object | none */
+  reasoning_format?: string | null;
+  /** HTTP/2 вместо HTTP/1.1 (выключено по умолчанию — запросы прибиты к 1.1) */
+  http2?: boolean;
+  /** пул keep-alive, сек: None — дефолт (90), 0 — соединения не переиспользовать */
+  http_pool_idle_secs?: number | null;
   /** папка для проектов по умолчанию: задача без проекта при запуске получает проект здесь */
   projects_dir: string | null;
   fake: boolean;

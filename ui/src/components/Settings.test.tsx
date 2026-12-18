@@ -23,7 +23,7 @@ async function mountSettings() {
 describe("Settings: инструменты ассистента", () => {
   it("дефолтный набор отмечен, снятие галочки уходит в сохранённый config", async () => {
     const { backend } = await mountSettings();
-    fireEvent.click(screen.getByText("✉ Ассистент"));
+    fireEvent.click(screen.getByText("Ассистент", { selector: ".set-nav button" }));
     await waitFor(() => expect(screen.getByText("Инструменты ассистента")).toBeTruthy());
     const box = (name: string) =>
       screen.getByText(name).closest("label")!.querySelector("input") as HTMLInputElement;
@@ -46,7 +46,7 @@ describe("Settings: инструменты ассистента", () => {
 
   it("список с поиском: фильтр по имени и по описанию", async () => {
     await mountSettings();
-    fireEvent.click(screen.getByText("✉ Ассистент"));
+    fireEvent.click(screen.getByText("Ассистент", { selector: ".set-nav button" }));
     await waitFor(() => expect(screen.getByText("Инструменты ассистента")).toBeTruthy());
     const search = screen.getByPlaceholderText(/поиск/i);
     // по описанию: «заметк» оставляет только note_*

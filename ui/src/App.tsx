@@ -8,11 +8,13 @@ import { contextBudget, contextSource } from "./lib/context";
 import { activeModel } from "./lib/attachments";
 import ProjectDialog from "./components/ProjectDialog";
 import ProjectPanel from "./components/ProjectPanel";
+import ProjectsGrid from "./components/ProjectsGrid";
+import Dashboard from "./components/Dashboard";
 import ConfirmModal from "./components/ConfirmModal";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
 import Inspector from "./components/Inspector";
-import Settings from "./components/Settings";
+import Settings, { type SettingsTab } from "./components/Settings";
 import TodoPanel from "./components/TodoPanel";
 import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
@@ -175,7 +177,11 @@ export default function App() {
   /** профиль для ещё не начатых чатов (после первого сообщения берётся из сессии) */
   const [profileId, setProfileId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  /** вкладка, с которой откроются настройки; undefined — обычные «Провайдеры» */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [showProject, setShowProject] = useState(false);
+  // мокап: правая колонка-инспектор открыта по умолчанию
+  /** правая панель при запуске закрыта: открывается кнопкой в шапке чата */
   const [panelOpen, setPanelOpen] = useState(false);
   /** ширины колонок, тянутся мышью и запоминаются в localStorage */
   const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", SID.dflt, SID.min, SID.max));
@@ -199,6 +205,8 @@ export default function App() {
   const [confirmDel, setConfirmDel] = useState<SessionMeta | null>(null);
   // ── задача 41226: глобальные вкладки и план-события ──
   const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | null>(null);
+  /** мокап «Главная»: дашборд показывается поверх остальных вкладок */
+  const [dash, setDash] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
   /** живая активность по сессиям: sid → фаза хода. Обновляется из moh://event
    *  даже когда пользователь на другом экране — карточки задач показывают,
@@ -242,6 +250,9 @@ export default function App() {
   // устаревший sessionId — события хода льлись бы в чужой/пустой таймлайн
   const openSidRef = useRef<string | null>(null);
   openSidRef.current = sessionId;
+  /** токен последнего выбора проекта: медленный ответ projectInfo/listSessions
+    // от предыдущего проекта не должен ложиться в панель уже выбранного */
+  const wsReqRef = useRef(0);
   const docsRef = useRef(false);
   /** сводка сессии ДО этого хода: живой ход прибавляется к ней, а не перезаписывает */
   const turnBaseRef = useRef<SessionMetrics | null>(null);
@@ -380,6 +391,7 @@ export default function App() {
   }, [wsId, sessionId, running, backend]);
 
   function backToProjects() {
+    setGlobalView(null);
     setWsId(null);
     setSessions([]);
     setSessionId(null);
@@ -404,8 +416,9 @@ export default function App() {
       .catch(() => setCtxReport(null));
   }
 
-  /** что известно о проекте с диска: README, стек, карта, команды, скриншоты, Project_Docs */
-  function refreshProject(w: string | null) {
+  /** что известно о проекте с диска: README, стек, карта, команды, скриншоты, Project_Docs.
+    // req — токен выбора проекта: устаревший ответ не перетирает панель актуального */
+  function refreshProject(w: string | null, req = ++wsReqRef.current) {
     if (!backend || !w) {
       setProjInfo(null);
       return;
@@ -413,9 +426,16 @@ export default function App() {
     setProjLoading(true);
     backend
       .projectInfo(w)
-      .then(setProjInfo)
-      .catch(() => setProjInfo(null))
-      .finally(() => setProjLoading(false));
+      .then((info) => {
+        if (req !== wsReqRef.current) return;
+        setProjInfo(info);
+      })
+      .catch(() => {
+        if (req === wsReqRef.current) setProjInfo(null);
+      })
+      .finally(() => {
+        if (req === wsReqRef.current) setProjLoading(false);
+      });
   }
 
   /** «собрать информацию о проекте»: ход агента под выбранной моделью, прогресс в чате */
@@ -474,6 +494,9 @@ export default function App() {
   }
 
   async function selectWorkspace(id: string) {
+    // выбор проекта выводит на экран проекта: глобальные вкладки (задачи, заметки, ассистент) закрываются
+    setGlobalView(null);
+    const req = ++wsReqRef.current;
     setWsId(id);
     setSessionId(null);
     setDraft(false);
@@ -483,16 +506,23 @@ export default function App() {
     setMetrics(null);
     setCtxReport(null);
     setError(null);
+    // чистим панель предыдущего проекта, иначе его README/стек/дерево
+    // «просвечивают» в новом проекте, пока грузится projectInfo
+    setProjInfo(null);
     if (!backend) return;
     // список сессий показываем, но саму сессию НЕ открываем: чат пустой до выбора
-    setSessions(await backend.listSessions(id));
-    setSessArchives(await backend.listArchivedSessions(id).catch(() => []));
-    refreshProject(id);
+    const list = await backend.listSessions(id).catch(() => [] as SessionMeta[]);
+    const arch = await backend.listArchivedSessions(id).catch(() => [] as SessionMeta[]);
+    if (req !== wsReqRef.current) return; // пользователь уже переключился на другой проект
+    setSessions(list);
+    setSessArchives(arch);
+    refreshProject(id, req);
   }
 
   /** выход из чата к панели проекта: клик по закреплённому проекту или повторный клик по сессии.
       Можно выйти и во время хода — он продолжится в фоне, его события не льются в другие чаты */
   function exitSession() {
+    setGlobalView(null);
     setSessionId(null);
     setDraft(false);
     loadedRef.current = null;
@@ -573,6 +603,8 @@ export default function App() {
 
   /** клик по сессии открывает её историю; повторный клик по открытой — выход к панели проекта */
   async function selectSession(id: string) {
+    // открыть сессию — значит вернуться к чату: глобальная вкладка закрывается
+    setGlobalView(null);
     if (!backend || !wsId) return;
     if (id === sessionId) {
       exitSession(); // уже открыта: второй клик — назад, к панели проекта
@@ -1108,6 +1140,7 @@ export default function App() {
   /** кнопка в шапке «Сессии»: открывает пустой черновик. Сессия создаётся только когда
       пользователь реально пишет первое сообщение — иначе её нет ни на диске, ни в списке */
   function newSession() {
+    setGlobalView(null);
     if (!wsId) return;
     setDraft(true);
     setSessionId(null);
@@ -1255,6 +1288,14 @@ export default function App() {
   /** открытие настроек: подтягиваем диск — `fetch_models` в ядре сам пишет
       слитые модели в settings.json, App без этого остался бы со старым списком */
   function openSettings() {
+    setSettingsTab(undefined);
+    setShowSettings(true);
+    if (backend) backend.getSettings().then(setSettings).catch(() => {});
+  }
+
+  /** настройки сразу на нужной вкладке (например, «Ассистент» из панели ассистента) */
+  function openSettingsAt(tab: SettingsTab) {
+    setSettingsTab(tab);
     setShowSettings(true);
     if (backend) backend.getSettings().then(setSettings).catch(() => {});
   }
@@ -1302,12 +1343,18 @@ export default function App() {
         activeSessionId={sessionId}
         liveSessionId={running ? runSidRef.current : null}
         globalModel={globalModel}
-        onSelect={selectWorkspace}
+        onSelect={(id) => {
+          setDash(false);
+          selectWorkspace(id);
+        }}
         onAdd={() => setShowProject(true)}
         onArchive={(id) => setConfirmArchive(workspaces.find((w) => w.id === id) ?? null)}
         archives={archives}
         onRestoreArchive={restoreArch}
-        onSelectSession={selectSession}
+        onSelectSession={(id) => {
+          setDash(false);
+          selectSession(id);
+        }}
         onNewSession={newSession}
         onBackToProjects={backToProjects}
         onExitSession={exitSession}
@@ -1321,14 +1368,45 @@ export default function App() {
         stt={sttDot(settings, sttStatus)}
         sttTitle={sttTitle(settings, sttStatus)}
         globalView={globalView}
-        onOpenGlobal={(v) => setGlobalView(v)}
+        onOpenGlobal={(v) => {
+          setDash(false);
+          setGlobalView(v);
+        }}
+        dash={dash}
+        onDash={() => {
+          // «Главная» открывает дашборд и закрывает глобальную вкладку (это не переключатель)
+          setDash(true);
+          setGlobalView(null);
+        }}
+        onProjects={() => {
+          setDash(false);
+          backToProjects();
+        }}
       />
       <div
         className="rz"
         title="тяни: сайдбар шире — чат уже, и наоборот"
         onPointerDown={(e) => resizeColumn(e, sidebarW, SID.min, SID.max, 1, setSidebarW, "moh.sidebar")}
       />
-      {globalView === "todo" && backend ? (
+      {dash ? (
+        /* мокап «Главная»: дашборд с hero, действиями, процессами, моделями и событиями */
+        <Dashboard
+          workspaces={workspaces}
+          tasks={tasks}
+          sessions={sessions}
+          settings={settings}
+          onNewProject={() => setShowProject(true)}
+          onOpenSettings={openSettings}
+          onOpenGlobal={(v) => {
+            setDash(false);
+            setGlobalView(v);
+          }}
+          onOpenWorkspace={(id) => {
+            setDash(false);
+            void selectWorkspace(id);
+          }}
+        />
+      ) : globalView === "todo" && backend ? (
         <TodoPanel
           backend={backend}
           workspaces={workspaces}
@@ -1349,7 +1427,18 @@ export default function App() {
           tasks={tasks}
           activity={activity}
           onOpenSession={openTaskSession}
-          onOpenSettings={() => setShowSettings(true)}
+          onOpenSettings={() => openSettingsAt("secretary")}
+        />
+      ) : !wsId ? (
+        /* мокап «Проекты»: без выбранного проекта в центре — сетка проектов */
+        <ProjectsGrid
+          workspaces={workspaces}
+          tasks={tasks}
+          onOpen={(id) => {
+            setDash(false);
+            void selectWorkspace(id);
+          }}
+          onAdd={() => setShowProject(true)}
         />
       ) : wsId && !sessionId && !draft ? (
         <ProjectPanel
@@ -1363,6 +1452,7 @@ export default function App() {
           onStartChat={() => void newSession()}
           onBuild={(pr, m) => void buildDocs(pr, m)}
           onRefresh={() => refreshProject(wsId)}
+          onBack={() => backToProjects()}
           tasks={tasks}
           globalQueueCount={tasks.filter((t) => t.queue_position != null).length}
           plan={sessionId ? planMap[sessionId] ?? null : null}
@@ -1379,6 +1469,8 @@ export default function App() {
         settings={viewSettings}
         error={error}
         workspaceName={workspaces.find((w) => w.id === wsId)?.name ?? null}
+        workspacePath={workspaces.find((w) => w.id === wsId)?.path ?? null}
+        workspaceIcon={workspaces.find((w) => w.id === wsId)?.icon ?? null}
         sessionTitle={sessions.find((s) => s.id === sessionId)?.title ?? null}
         profiles={profiles}
         profileId={sessions.find((s) => s.id === sessionId)?.profile ?? profileId ?? settings?.profile_id ?? null}
@@ -1468,6 +1560,8 @@ export default function App() {
         workspace={workspaces.find((w) => w.id === wsId) ?? null}
         session={sessions.find((s) => s.id === sessionId) ?? null}
         profiles={profiles}
+        tasks={tasks}
+        sessions={sessions}
         open={panelOpen}
         files={files}
         onRefresh={() => refreshFiles(wsId)}
@@ -1489,6 +1583,7 @@ export default function App() {
           onSaved={(s) => setSettings(s)}
           appCfg={appCfg}
           onAppCfgSaved={setAppCfg}
+          initialTab={settingsTab}
         />
       )}
       {showProject && backend && (

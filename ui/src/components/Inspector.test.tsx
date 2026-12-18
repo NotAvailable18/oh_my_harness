@@ -79,11 +79,32 @@ function row(container: HTMLElement, needle: string) {
   return Array.from(container.querySelectorAll(".trow")).find((r) => r.textContent?.includes(needle));
 }
 
+/** мокап-дефолт панели — вкладка «Обзор»; дерево живёт во вкладке «Файлы» */
+function openFiles(container: HTMLElement) {
+  const t = Array.from(container.querySelectorAll(".tab")).find((x) => x.textContent?.includes("Файлы"))!;
+  fireEvent.click(t);
+  return t;
+}
+
+/** раскрывает все папки дерева: по умолчанию они свёрнуты, тестам нужны файлы на виду */
+function expandAll(container: HTMLElement) {
+  for (let i = 0; i < 20; i++) {
+    const closed = Array.from(container.querySelectorAll(".trow.dir")).find(
+      (r) => r.firstElementChild?.textContent === "▸",
+    ) as HTMLElement | undefined;
+    if (!closed) return;
+    fireEvent.click(closed);
+  }
+}
+
 describe("Inspector: панель вкладками", () => {
   it("полоса вкладок: Файлы, Сессия, Браузер; клик переключает содержимое", () => {
     const { container } = render(<Inspector {...base} />);
-    expect(titles(container)).toEqual(["Файлы", "Сессия", "Браузер"]);
-    const filesTab = Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Файлы"))!;
+    // мокап: первая вкладка — обзор-карточки, активна по умолчанию
+    expect(titles(container)).toEqual(["Обзор", "Файлы", "Сессия", "Браузер"]);
+    expect(container.querySelector(".tab.on")?.textContent).toContain("Обзор");
+    expect(container.querySelector(".io-over")).toBeTruthy();
+    const filesTab = openFiles(container);
     expect(filesTab.className).toContain("on");
     expect(container.querySelector(".phead")).toBeTruthy();
     const session = Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Сессия"))!;
@@ -97,15 +118,19 @@ describe("Inspector: панель вкладками", () => {
 
   it("файл читается своей вкладкой: клик по строке дерева добавляет вкладку", async () => {
     const { container } = render(<Inspector {...base} />);
+    openFiles(container);
+    expandAll(container);
     const r = row(container, "agent.rs")!;
     fireEvent.click(r);
     expect(titles(container)).toContain("agent.rs");
     await waitFor(() => expect(container.querySelector(".fileview")?.textContent).toContain("// src/agent.rs"));
-    expect(titles(container)).toEqual(["Файлы", "Сессия", "Браузер", "agent.rs"]);
+    expect(titles(container)).toEqual(["Обзор", "Файлы", "Сессия", "Браузер", "agent.rs"]);
   });
 
   it("повторный клик по тому же файлу показывает уже открытую вкладку, а не дублирует", async () => {
     const { container } = render(<Inspector {...base} />);
+    openFiles(container);
+    expandAll(container);
     const r = row(container, "stt.rs")!;
     fireEvent.click(r);
     const before = titles(container).length;
@@ -117,6 +142,8 @@ describe("Inspector: панель вкладками", () => {
 
   it("крестик закрывает вкладку; когда вкладок нет — панель показывает Start", () => {
     const { container } = render(<Inspector {...base} />);
+    openFiles(container);
+    expandAll(container);
     fireEvent.click(row(container, "styles.css")!);
     expect(titles(container)).toContain("styles.css");
     const tab = Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("styles.css"))!;
@@ -144,33 +171,33 @@ describe("Inspector: панель вкладками", () => {
     expect(container.querySelector(".body")?.textContent).toContain("read_file");
   });
 
-  it("дерево: файл висит под своей папкой; на каждом уровне папки раньше файлов", () => {
+  it("дерево: папки свёрнуты по умолчанию; раскрытие показывает детей, сворачивание не трогает соседние ветки", () => {
     const { container } = render(<Inspector {...base} />);
-    const rows = Array.from(container.querySelectorAll(".trow")) as HTMLElement[];
-    expect(rows.map((r) => r.querySelector("b")?.textContent)).toEqual([
-      "src",
-      "agent.rs",
-      "stt.rs",
-      "ui",
-      "src",
-      "styles.css",
-      "README.md",
-      "demo.png",
-      "run.bat",
-    ]);
-    // отступ = уровень вложенности
-    expect(rows[0].style.paddingLeft).toBe("0.4rem");
-    expect(rows[1].style.paddingLeft).toBe("1rem");
-    expect(rows[5].style.paddingLeft).toBe("1.6rem");
-    // сворачивание папки скрывает только её детей, соседние ветки не трогает
-    fireEvent.click(rows[0]);
-    const after = Array.from(container.querySelectorAll(".trow")).map((r) => r.querySelector("b")?.textContent);
-    expect(after).not.toContain("agent.rs");
-    expect(after).toContain("styles.css");
+    openFiles(container);
+    const names = () => Array.from(container.querySelectorAll(".trow")).map((r) => r.querySelector("b")?.textContent);
+    const rowsNow = () => Array.from(container.querySelectorAll(".trow")) as HTMLElement[];
+    // по умолчанию видны только верхние папки и файлы; у папок стрелка «▸» (свернута)
+    expect(names()).toEqual(["src", "ui", "README.md", "demo.png", "run.bat"]);
+    expect(rowsNow().filter((r) => r.classList.contains("dir")).every((r) => r.firstElementChild?.textContent === "▸")).toBe(true);
+    // раскрываем src: дети на уровне 1 (отступ 1rem), файлы — раньше вложенных папок
+    fireEvent.click(rowsNow()[0]);
+    expect(names()).toEqual(["src", "agent.rs", "stt.rs", "ui", "README.md", "demo.png", "run.bat"]);
+    expect(rowsNow()[0].style.paddingLeft).toBe("0.4rem");
+    expect(rowsNow()[1].style.paddingLeft).toBe("1rem");
+    // раскрываем ui, затем вложенный ui/src: styles.css на уровне 2 (отступ 1.6rem)
+    fireEvent.click(rowsNow()[3]);
+    fireEvent.click(rowsNow()[4]);
+    expect(rowsNow()[5].querySelector("b")?.textContent).toBe("styles.css");
+    expect(rowsNow()[5].style.paddingLeft).toBe("1.6rem");
+    // сворачивание src скрывает только её детей; ветка ui/src остаётся раскрытой
+    fireEvent.click(rowsNow()[0]);
+    expect(names()).not.toContain("agent.rs");
+    expect(names()).toContain("styles.css");
   });
 
   it("поиск и фильтр по типу", () => {
     const { container } = render(<Inspector {...base} />);
+    openFiles(container);
     fireEvent.change(container.querySelector(".tsearch")!, { target: { value: "stt" } });
     const rows = Array.from(container.querySelectorAll(".trow"));
     // найденный файл показан под своей папкой, а не «фиг пойми где»

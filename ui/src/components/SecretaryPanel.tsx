@@ -3,6 +3,15 @@ import type { Backend, MicRecording } from "../lib/bridge";
 import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
 import type { AppCfg, Attachment, GuiSettings, SecretaryMessage, Task } from "../types";
 import MessageNav from "./MessageNav";
+import { useChatWidth } from "../lib/chatWide";
+import { FencedText } from "./Chat";
+import brandUrl from "../assets/brand.png";
+
+/** время сообщения ЧЧ:ММ (пусто, если дата не читается) */
+function msgTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toTimeString().slice(0, 5);
+}
 
 /** Линия «[вложение: имя]» — чип закреплённого файла; остальное — текст (транскрипт). */
 function renderSecBody(content: string) {
@@ -18,7 +27,7 @@ function renderSecBody(content: string) {
   return (
     <>
       {/* trim: старые записи журнала начинались с «\n» — пустая строка в bubble */}
-      {lines.join("\n").trim()}
+      {lines.join("\n").trim() && <FencedText text={lines.join("\n").trim()} />}
       {chips.map((c) => (
         <span key={c} className="msg-att" title="закреплённый аудиофайл">
           🎙 {c}
@@ -62,6 +71,7 @@ export default function SecretaryPanel({
   const [voice, setVoice] = useState<MicRecording | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const width = useChatWidth("moh.assistWidth");
   const scroller = useRef<HTMLDivElement>(null);
   /** навигация по сообщениям журнала ассистента (единый чат без сессий) */
   const navEntries = useMemo(
@@ -216,8 +226,14 @@ export default function SecretaryPanel({
   const secMode = cfg?.secretary_stt_mode ?? "auto";
 
   return (
-    <section className="main sec-panel">
-      <MessageNav entries={navEntries} scroller={scroller} />
+    <section className="main sec-panel" style={width.style}>
+      <div
+        className="col-grip"
+        role="separator"
+        aria-orientation="vertical"
+        title="потяни, чтобы расширить колонку ассистента"
+        onPointerDown={width.grab}
+      />
       <header className="head">
         <h1>Ассистент</h1>
         <div className="right">
@@ -233,8 +249,8 @@ export default function SecretaryPanel({
             {ttsOn ? "🔊 озвучка" : "🔇 озвучка"}
           </button>
           {onOpenSettings && (
-            <button className="pill" title="Модель ассистента и TTS — в Настройках" onClick={onOpenSettings}>
-              ⚙ модель ассистента
+            <button className="pill" title="Настройки ассистента: модель, голос и режимы — откроются во вкладке «Ассистент»" onClick={onOpenSettings}>
+              ⚙ настройки ассистента
             </button>
           )}
           <button className="pill" onClick={() => setConfirmClear(true)}>Очистить чат</button>
@@ -286,6 +302,9 @@ export default function SecretaryPanel({
         </div>
       )}
 
+      {/* обёртка области сообщений: навигатор позиционируется относительно неё, а не шапки */}
+      <div className="sec-area">
+        <MessageNav entries={navEntries} scroller={scroller} />
       <div className="sec-log" ref={scroller}>
         {msgs.length === 0 && !stream && (
           <div className="notes-empty">Единый чат без сессий: попроси завести задачу, заметку или запустить что-нибудь.</div>
@@ -295,19 +314,34 @@ export default function SecretaryPanel({
             {/* якорь для навигатора: нулевая высота, скролл идёт к нему */}
             <div className="nav-a" id={`nav-a-${m.id}`} aria-hidden="true" />
             <div className={`sec-msg ${m.role}`}>
-              <div className="sec-role">{m.role === "user" ? "ты" : "ассистент"}</div>
-              <div className="sec-body">{renderSecBody(m.content)}</div>
+              {m.role !== "user" && <img className="sec-ava" src={brandUrl} alt="" />}
+              <div className="sec-col">
+                {m.role !== "user" && <div className="sec-role">Moh</div>}
+                <div className="sec-bubble">
+                  <div className="sec-body">{renderSecBody(m.content)}</div>
+                  <div className="sec-meta">
+                    <span className="sec-time">{msgTime(m.created_at)}</span>
+                    {m.role === "user" && <span className="sec-ticks" aria-hidden="true">✓✓</span>}
+                  </div>
+                </div>
+              </div>
             </div>
           </Fragment>
         ))}
         {stream && (
           <div className="sec-msg assistant">
-            <div className="sec-role">ассистент</div>
-            <div className="sec-body">{stream}<span className="sec-cursor">▌</span></div>
+            <img className="sec-ava" src={brandUrl} alt="" />
+            <div className="sec-col">
+              <div className="sec-role">Moh</div>
+              <div className="sec-bubble">
+                <div className="sec-body">{stream}<span className="sec-cursor">▌</span></div>
+              </div>
+            </div>
           </div>
         )}
       </div>
 
+      </div>
       <footer className="composer">
         <div className="pill-box">
           {running && (

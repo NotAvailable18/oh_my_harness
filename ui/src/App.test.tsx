@@ -10,7 +10,7 @@ describe("App mount", () => {
       { timeout: 4000 },
     );
     expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0);
-    // панель инспектора по умолчанию свёрнута (остаётся в DOM, но closed)
+    // правая панель при запуске закрыта: открывается кнопкой «панель» в шапке чата
     expect(document.querySelectorAll(".insp.closed").length).toBe(1);
 
     const card = screen.getAllByText("oh_my_harness")[0].closest("button");
@@ -381,12 +381,6 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
       timeout: 4000,
     });
-    // кнопка — только svg-иконка, доступна по title
-    fireEvent.click(screen.getByTitle("панель"));
-    await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
-    fireEvent.click(screen.getByTitle("панель"));
-    await waitFor(() => expect(document.querySelectorAll(".insp.closed").length).toBe(1));
-
     const card = screen.getAllByText("oh_my_harness")[0].closest("button");
     if (!card) throw new Error("карточка проекта не найдена");
     fireEvent.click(card);
@@ -395,6 +389,15 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByPlaceholderText("Написать сообщение… — Enter").length).toBeGreaterThan(0), {
       timeout: 4000,
     });
+
+    // кнопка — только svg-иконка, доступна по title (живёт в шапке чата);
+    // панель закрыта по умолчанию: клик открывает, второй закрывает, третий открывает снова
+    fireEvent.click(screen.getByTitle("панель"));
+    await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
+    fireEvent.click(screen.getByTitle("панель"));
+    await waitFor(() => expect(document.querySelectorAll(".insp.closed").length).toBe(1));
+    fireEvent.click(screen.getByTitle("панель"));
+    await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },
@@ -442,7 +445,12 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText(/Проекты/i).length).toBeGreaterThan(0), {
       timeout: 4000,
     });
-    fireEvent.click(screen.getByText("Настройки"));
+    // «Настройки» есть и в сайдбаре, и на дашборде — клик по пункту сайдбара
+    const navSettings = () =>
+      [...document.querySelectorAll(".side-nav .nav-row")].find((r) =>
+        r.textContent?.includes("Настройки"),
+      ) as HTMLElement;
+    fireEvent.click(navSettings());
     await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0), { timeout: 4000 });
     fireEvent.click(screen.getAllByText("Настроить")[0]);
     fireEvent.click(screen.getByText("Загрузить доступные"));
@@ -453,7 +461,7 @@ describe("App mount", () => {
     // закрыть настройки и открыть заново: скачанная модель должна остаться
     fireEvent.click(screen.getByTitle("Закрыть"));
     await waitFor(() => expect(screen.queryAllByText("Настроить")).toHaveLength(0), { timeout: 4000 });
-    fireEvent.click(screen.getByText("Настройки"));
+    fireEvent.click(navSettings());
     await waitFor(() => expect(screen.getAllByText("Настроить").length).toBeGreaterThan(0), { timeout: 4000 });
     fireEvent.click(screen.getAllByText("Настроить")[0]);
     // id модели живёт в input — искали по display value

@@ -1,0 +1,927 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   Material Design 3 — слой поверх styles.css.
+   Подключается последним (main.tsx), поэтому при равной специфичности
+   перекрывает прежние glass-правила. Тональная палитра M3 (dark),
+   засеяна индиго из мокапа UI_Plan.
+   Поверхности непрозрачные (по M3): ползунки «прозрачность панелей»
+   из настроек на них не действуют, вуаль окна (--window-veil) — да.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ── тональные поверхности (роли M3 surface) ── */
+  --md-surface-dim: #131219;
+  --md-surface: #1a1820;
+  --md-surface-container-lowest: #0f0e15;
+  --md-surface-container-low: #1d1b24;
+  --md-surface-container: #232029;
+  --md-surface-container-high: #2c2935;
+  --md-surface-container-highest: #37343f;
+
+  --md-on-surface: #e7e1ea;
+  --md-on-surface-variant: #c9c3d0;
+  --md-outline: #948f9c;
+  --md-outline-variant: #48454f;
+
+  /* ── акценты ── */
+  --md-primary: #c7bfff;
+  --md-on-primary: #2a1d74;
+  --md-primary-container: #4b40b3;
+  --md-on-primary-container: #e6e0ff;
+  --md-secondary-container: #3b3572;
+  --md-on-secondary-container: #e4ddff;
+  --md-error: #ffb4ab;
+  --md-error-container: #6e1b18;
+  --md-on-error-container: #ffdad6;
+  --md-success: #8fd9a8;
+  --md-warning: #f0c677;
+  --md-scrim: rgba(8, 7, 14, 0.56);
+
+  /* ── формы (M3 shape scale) ── */
+  --md-shape-xs: 0.25rem;
+  --md-shape-sm: 0.5rem;
+  --md-shape-md: 0.75rem;
+  --md-shape-lg: 1rem;
+  --md-shape-xl: 1.75rem;
+  --md-shape-full: 999px;
+
+  /* ── высота (M3 elevation) ── */
+  --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
+  --md-elev-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
+  --md-elev-3: 0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
+
+  --md-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* state layer: полупрозрачный слой поверх поверхности при hover */
+  --md-state: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+
+  /* ── маппинг старых токенов styles.css на M3: все старые правила разом ── */
+  --panel: var(--md-surface-container-low);
+  --panel-2: var(--md-surface-container);
+  --panel-3: var(--md-surface-container-high);
+  --hair: rgba(228, 224, 240, 0.1);
+  --hair-2: rgba(228, 224, 240, 0.18);
+  --text: var(--md-on-surface);
+  --text-2: var(--md-on-surface-variant);
+  --text-3: #938d9c;
+  --accent: var(--md-primary);
+  --accent-2: var(--md-primary);
+  --grad: var(--md-primary-container);
+  --ok: var(--md-success);
+  --err: var(--md-error);
+  --warn: var(--md-warning);
+  --shadow: var(--md-elev-2);
+  --r-sm: var(--md-shape-sm);
+  --r: var(--md-shape-md);
+  --r-md: var(--md-shape-lg);
+  --r-lg: var(--md-shape-xl);
+  --ui: "Roboto Flex", Roboto, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+/* ── база ── */
+body {
+  background: var(--md-surface-dim);
+  color: var(--md-on-surface);
+  letter-spacing: 0.01em;
+}
+
+.app {
+  background: none;
+  background-attachment: scroll;
+}
+
+/* фокус с клавиатуры — видимый, у мыши остаётся тихим */
+:is(button, [role="button"], a):focus-visible {
+  outline: 2px solid var(--md-primary) !important;
+  outline-offset: 2px;
+}
+
+/* ── поля ввода: filled text field (подчёркивание вместо рамки) ── */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="email"] {
+  background: var(--md-surface-container-highest);
+  border: 1px solid transparent;
+  border-bottom: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
+  color: var(--md-on-surface);
+  font-family: var(--ui);
+  font-size: 0.9rem;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+input[type="email"]:focus {
+  border-bottom-color: var(--md-primary);
+  box-shadow: inset 0 -1px 0 var(--md-primary);
+}
+
+/* ── сайдбар: navigation drawer ── */
+.side {
+  background: var(--md-surface-container-low);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.side .brand .mark {
+  border: none;
+  box-shadow: none;
+  border-radius: var(--md-shape-md);
+}
+
+.side .brand .name {
+  font-size: 1.05rem;
+  font-weight: 500;
+}
+
+.side .brand .sub {
+  color: var(--md-on-surface-variant);
+}
+
+/* пункты навигации: пилюля с индикатором активного пункта (M3 active indicator) */
+.side .side-nav {
+  gap: 0.15rem;
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+
+.side .side-nav .nav-row {
+  gap: 0.85rem;
+  height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: var(--md-shape-full);
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+  transition: background-color 0.2s var(--md-ease), color 0.2s var(--md-ease);
+}
+
+.side .side-nav .nav-row:hover {
+  background: var(--md-state);
+  color: var(--md-on-surface);
+}
+
+.side .side-nav .nav-row.on {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow: none;
+}
+
+.side .side-nav .nav-row .ico,
+.side .side-nav .nav-row.on .ico {
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1rem;
+}
+
+.side .side-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--md-on-surface-variant);
+}
+
+.side .side-add:hover {
+  background: var(--md-state);
+}
+
+/* выбранный проект — поднятая карточка-поверхность */
+.side .pinned-card {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: none;
+}
+
+.side .pinned-card.clickable:hover {
+  background: var(--md-surface-container-highest);
+  box-shadow: var(--md-elev-1);
+}
+
+.side .back {
+  border: none;
+  background: none;
+  color: var(--md-primary);
+  border-radius: var(--md-shape-full);
+  padding: 0.3rem 0.6rem;
+}
+
+.side .back:hover {
+  background: var(--md-state);
+}
+
+/* строки проектов и сессий — M3 list items: прозрачные, с state layer */
+.side .card {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--md-shape-md);
+  box-shadow: none;
+  transition: background-color 0.2s var(--md-ease);
+}
+
+.side .card:hover {
+  background: var(--md-state);
+  border-color: transparent;
+}
+
+.side .card.active {
+  background: var(--md-secondary-container);
+  border-color: transparent;
+}
+
+.side .card.active,
+.side .card.active .p,
+.side .card.active .meta {
+  color: var(--md-on-secondary-container);
+}
+
+/* нижняя карточка статуса — filled card */
+.side .core-card {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: none;
+}
+
+.side .core-card .cc-dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-success) 22%, transparent);
+}
+
+/* ── колонки и ручки ── */
+.rz:hover,
+.rz:active {
+  background: color-mix(in srgb, var(--md-primary) 30%, transparent);
+}
+
+.app > .main,
+.app > .dash,
+.app > .home,
+.app > .proj {
+  background: var(--md-surface);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: none;
+}
+
+/* ── кнопки: filled / tonal / text, state layer через currentColor ── */
+.btn {
+  min-height: 2.25rem;
+  padding: 0.45rem 1.1rem;
+  border: none;
+  border-radius: var(--md-shape-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  transition: box-shadow 0.2s var(--md-ease), background-color 0.2s var(--md-ease);
+}
+
+.btn:hover {
+  border-color: transparent;
+  background-image: linear-gradient(
+    color-mix(in srgb, currentColor 10%, transparent),
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
+  box-shadow: var(--md-elev-1);
+}
+
+.btn:disabled {
+  opacity: 0.38;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+.btn.on {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.btn.danger,
+.btn.primary.red {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+/* extended FAB для «Новый проект» на экране проектов */
+.home .home-new {
+  min-height: 3.5rem;
+  padding: 0 1.5rem;
+  border-radius: var(--md-shape-lg);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  box-shadow: var(--md-elev-3);
+  font-size: 0.95rem;
+}
+
+/* чипы (assist / filter) для переключателей в шапке */
+.pill {
+  height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: var(--md-shape-sm);
+  border: 1px solid var(--md-outline-variant);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color 0.2s var(--md-ease);
+}
+
+.pill:hover {
+  background: var(--md-state);
+  color: var(--md-on-surface);
+  border-color: var(--md-outline);
+}
+
+.pill.on {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border-color: transparent;
+}
+
+.pill:disabled {
+  opacity: 0.38;
+}
+
+/* кнопки-подсказки на пустом экране чата — outlined assist chips */
+button.hint {
+  border: 1px solid var(--md-outline-variant);
+  background: transparent;
+  border-radius: var(--md-shape-sm);
+  color: var(--md-on-surface-variant);
+}
+
+button.hint:hover {
+  background: var(--md-state);
+  border-color: var(--md-outline);
+  color: var(--md-on-surface);
+}
+
+/* ── шапка чата: top app bar без рамки ── */
+.app > .main > .head {
+  background: transparent;
+  border: none;
+}
+
+.head h1 {
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.head-tile {
+  border-radius: var(--md-shape-md);
+  background: var(--md-secondary-container);
+  border: none;
+  color: var(--md-on-secondary-container);
+}
+
+.head-sub {
+  color: var(--md-on-surface-variant);
+}
+
+/* ── сообщения ── */
+.msg-user {
+  background: var(--md-secondary-container);
+  border: none;
+  color: var(--md-on-secondary-container);
+  border-radius: 1.25rem 1.25rem 0.3rem 1.25rem;
+  box-shadow: none;
+}
+
+.msg-ts {
+  color: var(--md-on-surface-variant);
+}
+
+.warn-note {
+  background: color-mix(in srgb, var(--md-error-container) 85%, transparent);
+  color: var(--md-on-error-container);
+  border: none;
+  border-radius: var(--md-shape-md);
+  box-shadow: var(--md-elev-2);
+}
+
+/* ── композер: поле-пилюля с поднятием при фокусе ── */
+.pill-box {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: var(--md-elev-1);
+}
+
+.pill-box:focus-within {
+  border-color: transparent;
+  background: var(--md-surface-container-highest);
+  box-shadow: var(--md-elev-2);
+}
+
+.pill-box textarea {
+  background: transparent;
+  border: none;
+  color: var(--md-on-surface);
+}
+
+.composer .send {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-1);
+}
+
+.composer .send:hover {
+  box-shadow: var(--md-elev-2);
+}
+
+.composer .send:disabled {
+  background: color-mix(in srgb, var(--md-on-surface) 12%, transparent);
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  box-shadow: none;
+}
+
+.composer .send.stop {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.row2 .icon:hover {
+  background: var(--md-state);
+  color: var(--md-on-surface);
+}
+
+/* выпадающие меню и popup `/` — elevated surface */
+.pickwrap .menu,
+.slash-menu {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-md);
+  box-shadow: var(--md-elev-3);
+}
+
+/* ── дашборд: hero — primary container, карточки — filled cards ── */
+.dash .dash-hero {
+  background: var(--md-primary-container);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: var(--md-elev-1);
+  color: var(--md-on-primary-container);
+}
+
+.hero-mark {
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-2);
+}
+
+.dash .hero-txt h2 {
+  color: var(--md-on-primary-container);
+  font-size: 1.75rem;
+  font-weight: 400;
+}
+
+.dash .hero-txt p {
+  color: color-mix(in srgb, var(--md-on-primary-container) 82%, transparent);
+}
+
+.dash .dash-ok {
+  background: color-mix(in srgb, var(--md-success) 18%, transparent);
+  border: none;
+  color: var(--md-success);
+}
+
+.dash .dash-card,
+.dash .dash-proj {
+  background: var(--md-surface-container);
+  background-image: none;
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-1);
+}
+
+.dash .dash-proj:hover {
+  background: var(--md-surface-container-high);
+  box-shadow: var(--md-elev-2);
+}
+
+/* правая панель (инспектор) использует те же карточки и заголовки, что дашборд */
+.app > .insp {
+  background: var(--md-surface-container-low);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.insp .io-card {
+  background: var(--md-surface-container);
+  background-image: none;
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-1);
+}
+
+.dash-h {
+  color: var(--md-on-surface);
+  font-weight: 500;
+}
+
+/* иконные контейнеры — tonal, без градиентов */
+.dash-h .nico,
+.dash-tile,
+.dash-quick button i {
+  background: var(--md-secondary-container);
+  border: none;
+  color: var(--md-on-secondary-container);
+  border-radius: var(--md-shape-md);
+}
+
+.dash .dash-count {
+  background: var(--md-surface-container-highest);
+  border: none;
+  color: var(--md-on-surface-variant);
+  border-radius: var(--md-shape-full);
+}
+
+/* быстрые действия — elevated tonal buttons */
+.dash .dash-quick button {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-1);
+  color: var(--md-on-surface);
+  font-weight: 500;
+  transition: background-color 0.2s var(--md-ease), box-shadow 0.2s var(--md-ease);
+}
+
+.dash .dash-quick button:hover {
+  background: var(--md-surface-container-highest);
+  box-shadow: var(--md-elev-2);
+  border-color: transparent;
+}
+
+/* статусные таблетки: success tonal / neutral */
+.dash-pill {
+  background: color-mix(in srgb, var(--md-success) 16%, transparent);
+  border: none;
+  color: var(--md-success);
+  border-radius: var(--md-shape-full);
+}
+
+.dash-pill.off {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
+
+/* ── экран проектов ── */
+.home .home-titles h1 {
+  font-size: 2rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.home .home-titles p {
+  color: var(--md-on-surface-variant);
+}
+
+.home .home-search {
+  height: 3rem;
+  padding: 0 1.25rem;
+  border: none;
+  border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-high);
+  box-shadow: none;
+}
+
+.home .home-search:focus {
+  background: var(--md-surface-container-highest);
+  box-shadow: var(--md-elev-1);
+}
+
+.pgrid-card {
+  background: var(--md-surface-container-low);
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: var(--md-shape-lg);
+  box-shadow: var(--md-elev-1);
+  overflow: hidden;
+}
+
+.pgrid-card:hover {
+  background: var(--md-surface-container);
+  box-shadow: var(--md-elev-2);
+  border-color: transparent;
+}
+
+.pgrid-create {
+  background: transparent;
+  border: 1px dashed var(--md-outline);
+  border-radius: var(--md-shape-lg);
+}
+
+.pgrid-create:hover {
+  background: var(--md-state);
+  border-color: var(--md-primary);
+}
+
+.pgrid-badge {
+  border: 1px solid var(--md-outline-variant);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  border-radius: var(--md-shape-sm);
+}
+
+.pgrid-badge.ok {
+  background: color-mix(in srgb, var(--md-success) 16%, transparent);
+  border-color: transparent;
+  color: var(--md-success);
+}
+
+/* ── диалоги и модалки: dialog — surface-container-high, scrim ── */
+.backdrop,
+.dlg-back {
+  background: var(--md-scrim);
+  backdrop-filter: none;
+}
+
+.modal,
+.dlg {
+  background: var(--md-surface-container-high);
+  border: none;
+  border-radius: var(--md-shape-xl);
+  box-shadow: var(--md-elev-3);
+  backdrop-filter: none;
+}
+
+.modal h2,
+.dlg h2 {
+  font-size: 1.4rem;
+  font-weight: 400;
+  color: var(--md-on-surface);
+}
+
+.modal-foot {
+  border-top: none;
+}
+
+/* левая навигация настроек: пилюли с индикатором */
+.set-nav button {
+  border-radius: var(--md-shape-full);
+}
+
+.set-nav button:hover {
+  background: var(--md-state);
+}
+
+.set-nav button.on {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+/* ── переключатели: один M3 switch для input.switch и чекбоксов полей («Карточки», провайдеры…).
+   Геометрия в rem, как и весь слой: трек 3.25×2rem с рамкой 0.125rem, ползунок 1rem → 1.5rem,
+   центрирован по вертикали, ход — по левому краю. Селекторы с .set-body имеют ту же
+   специфичность, что правила styles.css, и подключены позже — поэтому перекрывают их. ── */
+input.switch,
+.field > input[type="checkbox"],
+.set-body .field > input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 3.25rem;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  border: 0.125rem solid var(--md-outline);
+  border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-highest);
+  cursor: pointer;
+  transition: background-color 0.2s var(--md-ease), border-color 0.2s var(--md-ease);
+}
+
+input.switch::after,
+.field > input[type="checkbox"]::after,
+.set-body .field > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0.375rem;
+  width: 1rem;
+  height: 1rem;
+  margin-top: -0.5rem;
+  border-radius: 50%;
+  background: var(--md-outline);
+  transform: none;
+  transition: left 0.2s var(--md-ease), width 0.2s var(--md-ease), height 0.2s var(--md-ease),
+    margin-top 0.2s var(--md-ease), background-color 0.2s var(--md-ease);
+}
+
+/* прежний квадратик-галочка (::before) у чекбоксов полей здесь не нужен */
+input.switch::before,
+.field > input[type="checkbox"]::before,
+.set-body .field > input[type="checkbox"]::before {
+  display: none;
+}
+
+input.switch:checked,
+.field > input[type="checkbox"]:checked,
+.set-body .field > input[type="checkbox"]:checked {
+  background: var(--md-primary);
+  border-color: var(--md-primary);
+}
+
+input.switch:checked::after,
+.field > input[type="checkbox"]:checked::after,
+.set-body .field > input[type="checkbox"]:checked::after {
+  left: 1.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: -0.75rem;
+  transform: none;
+  background: var(--md-on-primary);
+}
+
+/* ── ручка ширины: без лишнего блика на всю высоту ── */
+.rz {
+  transition: background-color 0.15s ease;
+}
+
+/* ── ассистент (большой): центрированная колонка 46rem, как чат в мокапе.
+   Аватар Moh, подпись, пузырь ассистента — тёмный, пользователя — primary-контейнер,
+   время и галочки у пользователя ── */
+.sec-panel .sec-log {
+  align-items: stretch;
+}
+
+.sec-panel .sec-log .sec-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: var(--chat-col);
+  margin-left: auto;
+  margin-right: auto;
+  align-self: auto;
+}
+
+.sec-panel .sec-log .sec-msg.user {
+  justify-content: flex-end;
+}
+
+.sec-ava {
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: none;
+  border-radius: 0.75rem;
+  margin-top: 1.25rem;
+  box-shadow: var(--md-elev-1);
+}
+
+.sec-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 86%;
+}
+
+.sec-msg.user .sec-col {
+  align-items: flex-end;
+  max-width: 78%;
+}
+
+.sec-role {
+  align-self: flex-start;
+  padding: 0.1rem 0.65rem;
+  border-radius: var(--md-shape-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.sec-bubble {
+  min-width: 0;
+  padding: 0.65rem 0.9rem 0.45rem;
+  border-radius: 1.2rem;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  box-shadow: var(--md-elev-1);
+}
+
+.sec-msg.user .sec-bubble {
+  border-radius: 1.2rem;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.sec-body,
+.sec-msg.user .sec-body {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sec-body .codecard {
+  margin: 0.45rem 0;
+}
+
+.sec-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+  font-size: 0.7rem;
+  color: var(--md-on-surface-variant);
+}
+
+.sec-msg.user .sec-meta {
+  color: color-mix(in srgb, var(--md-on-primary-container) 75%, transparent);
+}
+
+.sec-ticks {
+  color: var(--md-primary);
+  letter-spacing: -0.1em;
+}
+
+/* ── поле ввода: компактное по умолчанию, высоту можно потянуть ручкой (resize) ── */
+.pill-box textarea {
+  min-height: 2.2rem;
+  max-height: 50vh;
+  resize: vertical;
+}
+
+/* ── ширина колонки: тянется ручкой .col-grip на её краю; значение — в --chat-col ── */
+.main {
+  --chat-col: 78ch;
+}
+
+.sec-panel {
+  --chat-col: 46rem;
+}
+
+.tl-inner,
+.pill-box {
+  width: min(100%, var(--chat-col));
+}
+
+.col-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% + var(--chat-col) / 2);
+  width: 12px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  z-index: 5;
+}
+
+.col-grip::after {
+  content: "";
+  position: absolute;
+  top: 35%;
+  bottom: 35%;
+  left: 50%;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.col-grip:hover::after,
+.col-grip:active::after {
+  background: var(--md-primary);
+}
+
+/* область сообщений ассистента: под шапкой, навигатор ☰ ↑ ↓ — справа внутри неё */
+.sec-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
