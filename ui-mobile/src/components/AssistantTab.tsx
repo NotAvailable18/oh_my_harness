@@ -38,6 +38,10 @@ export default function AssistantTab() {
   // события: только своя область (scope=mobile), чужой секретарь не показываем
   useEffect(() => {
     return onEvent((evt) => {
+      if (evt.name === "moh://lagged") {
+        reload(); // события потеряны: перечитываем журнал
+        return;
+      }
       const p = evt.payload as Record<string, any> | undefined;
       if (evt.name === "secretary://event" && p?.scope === "mobile") {
         if (p.type === "delta") setStream((s) => s + (p.text ?? ""));

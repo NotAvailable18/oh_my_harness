@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "../lib/api";
+import { forgetDevice, invoke } from "../lib/api";
 import { getMode, setMode, type ThemeMode } from "../lib/theme";
 import type { GuiSettings, Profile } from "../lib/types";
-import { Field } from "./Sheet";
+import { Confirm, Field } from "./Sheet";
 
-/** Вкладка «Настройки»: провайдеры, модели, контекст, поведение, профиль. */
-export default function SettingsTab() {
+/** Вкладка «Настройки»: провайдеры, модели, контекст, поведение, профиль, устройство. */
+export default function SettingsTab({ onForgotten }: { onForgotten: () => void }) {
   const [settings, setSettings] = useState<GuiSettings | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getMode());
+  const [confirmForget, setConfirmForget] = useState(false);
 
   const pickTheme = (m: ThemeMode) => {
     setMode(m);
@@ -35,6 +36,18 @@ export default function SettingsTab() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /** Отзыв собственного токена на ПК. Локально токен стирается всегда, поэтому уходим на сопряжение. */
+  const forget = async () => {
+    setConfirmForget(false);
+    try {
+      await forgetDevice();
+    } catch (e) {
+      // ПК мог не ответить: на телефоне токен всё равно стёрт, доступ на ПК отзовите в /pair
+      console.error("pair/forget", e);
+    }
+    onForgotten();
+  };
 
   const patch = (p: Partial<GuiSettings>) => {
     setSettings((s) => (s ? { ...s, ...p } : s));
@@ -233,7 +246,29 @@ export default function SettingsTab() {
             </div>
           </>
         )}
+
+        <SectionTitle>Устройство</SectionTitle>
+        <div className="settings-block">
+          <div className="hint">
+            Этот телефон подключён к Moh по коду сопряжения. «Забыть» отзывает его доступ на ПК. Чтобы
+            подключиться снова, понадобится новый код.
+          </div>
+          <div className="sheet-actions">
+            <button className="btn danger ghost" onClick={() => setConfirmForget(true)}>
+              Забыть устройство
+            </button>
+          </div>
+        </div>
       </div>
+
+      {confirmForget && (
+        <Confirm
+          text="Забыть это устройство? Доступ телефона к Moh на ПК будет отозван."
+          yesLabel="Забыть"
+          onNo={() => setConfirmForget(false)}
+          onYes={() => void forget()}
+        />
+      )}
     </div>
   );
 }

@@ -60,6 +60,18 @@ cd src-tauri && cargo test                 # moh-shell
 
 Линтеры/форматтеры (clippy, rustfmt, eslint) в скриптах и CI не настроены.
 
+## Android (android/)
+
+```bash
+# JDK 21, Android SDK: platform 37.2 (compileSdk 37, minor 2), build-tools 36.0.0.
+# android\local.properties (не коммитится): sdk.dir=<путь к Android SDK>
+android\gradlew.bat assembleDebug        # APK: android\app\build\outputs\apk\debug\app-debug.apk
+android\gradlew.bat testDebugUnitTest    # JVM-тесты (260 шт.)
+```
+
+Версии: Gradle 9.9.4, AGP 9.5.3 (Kotlin встроен в AGP), Kotlin 2.5.0, Compose BOM 2026.12.00.
+Сопряжение: сначала запусти `moh-shell` (LAN-порт 8787), затем на телефоне QR или «Ввести вручную». Эмулятор обращается к ПК как `10.0.2.2`.
+
 ## Версии окружения
 
 - rustc 1.99.1 (проверено на машине), edition 2021; файл `rust-toolchain.toml` отсутствует.

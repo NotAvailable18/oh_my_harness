@@ -376,39 +376,23 @@ async fn http_stream(
     let mut messages = vec![json!({ "role": "system", "content": system })];
     messages.extend(history.iter().cloned());
 
-    let mut body = json!({
-        "model": cfg.model,
-        "messages": messages,
-        "stream": true,
-        // OpenAI-совместимые серверы отдают usage в последнем кадре только по
-        // этому флагу; без него все токен-метрики хода остаются нулевыми.
-        "stream_options": {"include_usage": true},
-    });
-    if send_tools {
-        body["tools"] = json!(crate::mcp::merged(
-            &tools::schemas_for(&cfg.allowed_tools),
-            &cfg.mcp_servers
-        ));
-        body["tool_choice"] = json!("auto");
-    }
-    // Optional thinking knobs: only sent when configured, so strict servers stay happy.
-    if let Some(n) = cfg.max_tokens {
-        body["max_tokens"] = json!(n);
-    }
-    if let Some(on) = cfg.enable_thinking {
-        body["enable_thinking"] = json!(on);
-    }
-    if let Some(effort) = &cfg.reasoning_effort {
-        body["reasoning_effort"] = json!(effort);
-    }
-    if let Some(mode) = &cfg.reasoning_mode {
-        body["reasoning"] = json!(mode);
-    }
+    let body = chat_body(cfg, system, history, send_tools);
 
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         // спящий телефон или умерший сервер не должен вешать ход навсегда
-        .connect_timeout(Duration::from_secs(10))
-        .build()?;
+        .connect_timeout(Duration::from_secs(10));
+    // HTTP/2 выключен по умолчанию: запросы прибиты к HTTP/1.1. Настройка
+    // `http2` над TLS договорится об h2 через ALPN; по http:// останется 1.1
+    // (h2c без prior knowledge reqwest не использует).
+    if !cfg.http2 {
+        builder = builder.http1_only();
+    }
+    // «Залипшие» соединения — переиспользованные полумёртвые keep-alive.
+    // 0 секунд: соединение не возвращается в пул, каждый запрос на новом TCP.
+    if let Some(secs) = cfg.http_pool_idle_secs {
+        builder = builder.pool_idle_timeout(Duration::from_secs(secs));
+    }
+    let client = builder.build()?;
     let resp = client
         .post(format!("{}/chat/completions", cfg.base_url))
         .bearer_auth(&cfg.api_key)
@@ -467,6 +451,74 @@ async fn http_stream(
     Ok(result)
 }
 
+/// Тело `/chat/completions`. Ключи раздумий собираются отдельно по формату
+/// `reasoning_format`: строгие серверы (new-api и Go-каналы внутри) падают на
+/// строковом `reasoning` («cannot unmarshal string into openRouterReasoning»),
+/// поэтому по умолчанию ключ не отправляется вовсе — только OpenAI-стандартный
+/// `reasoning_effort`.
+fn chat_body(cfg: &Config, system: &str, history: &[Value], send_tools: bool) -> Value {
+    let mut messages = vec![json!({ "role": "system", "content": system })];
+    messages.extend(history.iter().cloned());
+
+    let mut body = json!({
+        "model": cfg.model,
+        "messages": messages,
+        "stream": true,
+        // OpenAI-совместимые серверы отдают usage в последнем кадре только по
+        // этому флагу; без него все токен-метрики хода остаются нулевыми.
+        "stream_options": {"include_usage": true},
+    });
+    if send_tools {
+        body["tools"] = json!(crate::mcp::merged(
+            &tools::schemas_for(&cfg.allowed_tools),
+            &cfg.mcp_servers
+        ));
+        body["tool_choice"] = json!("auto");
+    }
+    // Optional thinking knobs: only sent when configured, so strict servers stay happy.
+    if let Some(n) = cfg.max_tokens {
+        body["max_tokens"] = json!(n);
+    }
+    if let Some(on) = cfg.enable_thinking {
+        body["enable_thinking"] = json!(on);
+    }
+    match cfg.reasoning_format.as_deref().unwrap_or("auto") {
+        // Старый формат llama.cpp-серверов: переключатель строкой «on»/«off».
+        "string" => {
+            if let Some(mode) = &cfg.reasoning_mode {
+                body["reasoning"] = json!(mode);
+            }
+            if let Some(effort) = &cfg.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+        }
+        // OpenRouter: объект {"enabled": true, "effort": …}. Выключено — ключа нет.
+        "object" => {
+            if cfg.reasoning_mode.as_deref() == Some("on") {
+                let mut r = json!({ "enabled": true });
+                if let Some(effort) = &cfg.reasoning_effort {
+                    r["effort"] = json!(effort);
+                }
+                body["reasoning"] = r;
+            }
+            if let Some(effort) = &cfg.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+        }
+        // Ничего reasoning-подобного не отправляем.
+        "none" => {}
+        // По умолчанию — OpenAI-стандарт: только `reasoning_effort`, ключ
+        // `reasoning` отсутствует всегда (даже при «off» — отсутствие ключа,
+        // а не строка «off»/«none»).
+        _ => {
+            if let Some(effort) = &cfg.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+        }
+    }
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,6 +531,70 @@ mod tests {
         frame(json!({
             "choices": [{"delta": {"content": content, "reasoning_content": reasoning}}]
         }))
+    }
+
+    fn cfg(format: Option<&str>, mode: Option<&str>, effort: Option<&str>) -> Config {
+        Config {
+            name: "Moh".into(),
+            base_url: "http://x/v1".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            workspace: std::env::current_dir().unwrap(),
+            session_path: std::path::PathBuf::from("s.jsonl"),
+            media_dir: std::env::current_dir().unwrap(),
+            temp_dir: std::env::current_dir().unwrap().join("shots"),
+            context_budget_tokens: 8000,
+            auto_compact: true,
+            compact_trigger: crate::compact::DEFAULT_TRIGGER,
+            max_tokens: None,
+            max_tool_rounds: 12,
+            loop_repeats: crate::loopguard::DEFAULT_LOOP_REPEATS,
+            show_reasoning: true,
+            pretty: true,
+            enable_thinking: None,
+            reasoning_effort: effort.map(str::to_string),
+            reasoning_mode: mode.map(str::to_string),
+            reasoning_format: format.map(str::to_string),
+            http2: false,
+            http_pool_idle_secs: None,
+            fake: true,
+            vision: false,
+            audio: false,
+            stt: crate::stt::SttSettings::default(),
+            web: Default::default(),
+            stop: crate::cancel::stop_ref(),
+            profile_id: "chat".into(),
+            profile_prompt: None,
+            allowed_tools: Vec::new(),
+            mcp_servers: Vec::new(),
+            extra_system: None,
+            ask: crate::ask::AskRegistry::new(),
+            responder: crate::ask::Responder::Event,
+            skills: None,
+        }
+    }
+
+    #[test]
+    fn reasoning_field_follows_the_format_setting() {
+        // по умолчанию (auto): ключ `reasoning` не отправляется — только effort
+        let b = chat_body(&cfg(None, Some("on"), Some("high")), "s", &[], false);
+        assert!(b.get("reasoning").is_none(), "ключа reasoning быть не должно");
+        assert_eq!(b["reasoning_effort"], json!("high"));
+        // выключено: ни ключа, ни effort — отсутствие, а не «off» строкой
+        let b = chat_body(&cfg(None, None, None), "s", &[], false);
+        assert!(b.get("reasoning").is_none());
+        assert!(b.get("reasoning_effort").is_none());
+        // string: старый переключатель строкой
+        let b = chat_body(&cfg(Some("string"), Some("on"), Some("high")), "s", &[], false);
+        assert_eq!(b["reasoning"], json!("on"));
+        assert_eq!(b["reasoning_effort"], json!("high"));
+        // object: OpenRouter-объект
+        let b = chat_body(&cfg(Some("object"), Some("on"), Some("high")), "s", &[], false);
+        assert_eq!(b["reasoning"], json!({"enabled": true, "effort": "high"}));
+        // none: ничего reasoning-подобного
+        let b = chat_body(&cfg(Some("none"), Some("on"), Some("high")), "s", &[], false);
+        assert!(b.get("reasoning").is_none());
+        assert!(b.get("reasoning_effort").is_none());
     }
 
     #[test]

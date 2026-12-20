@@ -5,30 +5,31 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0e1015;
-  --bg-2: #151823;
-  --panel: rgba(22, 25, 36, 0.92);
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #e8eaf0;
-  --muted: #8b90a0;
-  --accent: #5b8cff;
-  --accent-2: #3d6fe0;
-  --accent-soft: rgba(91, 140, 255, 0.1);
-  --accent-border: rgba(91, 140, 255, 0.45);
+  /* Moh redesign (UI_Plan): сливово-фиолетовая тёмная тема */
+  --bg: #17111f;
+  --bg-2: #1e1729;
+  --panel: rgba(33, 24, 46, 0.92);
+  --border: rgba(205, 186, 255, 0.1);
+  --text: #edeaf6;
+  --muted: #a89fc2;
+  --accent: #8b5cf6;
+  --accent-2: #6d4df6;
+  --accent-soft: rgba(139, 92, 246, 0.12);
+  --accent-border: rgba(139, 92, 246, 0.45);
   --on-accent: #ffffff;
   --danger: #ff5b6a;
   --danger-soft: rgba(255, 91, 106, 0.12);
   --danger-border: rgba(255, 91, 106, 0.4);
   --danger-text: #ffb3ba;
   --ok: #3ecf8e;
-  --hover: rgba(255, 255, 255, 0.06);
-  --hover-strong: rgba(255, 255, 255, 0.09);
-  --track: rgba(255, 255, 255, 0.13);
-  --chip-bg: rgba(255, 255, 255, 0.06);
-  --input-bg: #0e1015;
-  --reasoning-bg: rgba(255, 255, 255, 0.03);
-  --grip: rgba(255, 255, 255, 0.18);
-  --radius: 14px;
+  --hover: rgba(205, 186, 255, 0.06);
+  --hover-strong: rgba(205, 186, 255, 0.1);
+  --track: rgba(205, 186, 255, 0.14);
+  --chip-bg: rgba(205, 186, 255, 0.07);
+  --input-bg: #17111f;
+  --reasoning-bg: rgba(205, 186, 255, 0.04);
+  --grip: rgba(205, 186, 255, 0.2);
+  --radius: 16px;
   --tabbar-h: 58px;
 }
 
@@ -40,10 +41,10 @@
   --border: rgba(23, 28, 45, 0.13);
   --text: #1b2030;
   --muted: #65708a;
-  --accent: #3563d8;
-  --accent-2: #2d55bd;
-  --accent-soft: rgba(53, 99, 216, 0.09);
-  --accent-border: rgba(53, 99, 216, 0.45);
+  --accent: #6d4df6;
+  --accent-2: #5b3fd6;
+  --accent-soft: rgba(109, 77, 246, 0.09);
+  --accent-border: rgba(109, 77, 246, 0.45);
   --on-accent: #ffffff;
   --danger: #d92c3c;
   --danger-soft: rgba(217, 44, 60, 0.09);

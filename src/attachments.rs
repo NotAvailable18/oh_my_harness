@@ -104,6 +104,14 @@ pub fn user_content(
                         }));
                     } else {
                         skipped.push(a.name.clone());
+                        // модель должна знать, почему голоса нет: иначе она угадывает файл и пробует его открыть
+                        parts.push(json!({
+                            "type": "text",
+                            "text": format!(
+                                "Голосовое сообщение «{}» не передано модели: она не принимает аудио, а транскрипта нет (включите STT или режим «расшифровать и отправить транскрипт»). Не пытайся открыть его как файл.",
+                                a.name
+                            )
+                        }));
                     }
                 }
             }
@@ -237,9 +245,11 @@ mod tests {
         let (v, sk) = user_content("смотри", &atts, true, false);
         assert_eq!(sk, vec!["voice.webm".to_string()]);
         let parts = v.as_array().unwrap();
-        assert_eq!(parts.len(), 2);
+        // текст, картинка и пояснение, почему голос не ушёл модели
+        assert_eq!(parts.len(), 3);
         assert_eq!(parts[0]["type"], "text");
         assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAA");
+        assert!(parts[2]["text"].as_str().unwrap().contains("voice.webm"));
 
         let (v2, sk2) = user_content("", &atts, false, true);
         assert_eq!(sk2, vec!["shot.png".to_string()]);
@@ -284,6 +294,17 @@ mod tests {
         assert_eq!(sk, vec!["a.png".to_string()]);
         let txt = v.as_array().unwrap()[0]["text"].as_str().unwrap();
         assert!(txt.contains("a.png"));
+    }
+
+    #[test]
+    fn skipped_audio_tells_the_model_why_instead_of_staying_silent() {
+        let atts = vec![att("audio", "voice.wav", Some("AAA"), None)];
+        let (v, sk) = user_content("привет", &atts, false, false);
+        assert_eq!(sk, vec!["voice.wav".to_string()]);
+        let all = v.to_string();
+        assert!(all.contains("voice.wav"));
+        assert!(all.contains("не передано модели"));
+        assert!(all.contains("Не пытайся открыть его как файл"));
     }
 
     #[test]

@@ -1,47 +1,114 @@
-//! HTTP/WS-мост для мобильного фронтенда (`ui-mobile`): те же команды, что и Tauri invoke
-//! (`POST /api/<cmd>`, JSON-тело), и те же события (`moh://event`, `secretary://event`,
-//! `tts_audio`, события ядра) через WebSocket `/ws`.
+//! HTTP/WS-мост для мобильного фронтенда (`ui-mobile`) и Android-приложения.
 //!
-//! Запускается вместе с moh-shell (отдельный поток + свой tokio-runtime), слушает
-//! `0.0.0.0:8787` (настраивается `MOH_API_HOST`/`MOH_API_PORT`) и раздаёт собранный
-//! мобильный UI из `ui-mobile/dist` в корне — телефон открывает `http://<ip-ПК>:8787`.
+//! Два слушателя (раздел 2.1 плана):
+//! - **LAN**: HTTPS на `MOH_API_HOST:MOH_API_PORT` (по умолчанию `0.0.0.0:8787`). Маршруты
+//!   `/api/*`, `/ws` и раздача `ui-mobile/dist`. Все `/api/*`, кроме `health` и `pair/complete`,
+//!   требуют `Authorization: Bearer`; `/ws` принимает тот же токен в `?access_token=`.
+//!   Host на этом слушателе не проверяется: сервер доступен по IP, по `10.0.2.2` из эмулятора и по
+//!   любым именам LAN, защита — токен.
+//! - **Admin**: HTTP на `127.0.0.1:MOH_ADMIN_PORT` (по умолчанию 8788). Только loopback. Страница
+//!   `/pair` и `/admin/*`; каждый admin-запрос несёт `X-Moh-Admin` и Host `localhost:<порт>` или
+//!   `127.0.0.1:<порт>`. Admin-маршруты в LAN-роутер не монтируются.
+//!
+//! Команды (`POST /api/<cmd>`, JSON) и события (`moh://event`, `secretary://event`, …) — те же, что у
+//! Tauri invoke/emit. События уходят по WS кадрами `{seq, ts, name, payload}`.
 
+use anyhow::anyhow;
 use axum::body::Bytes;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
-use axum::response::IntoResponse;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
+use axum_server::tls_rustls::RustlsConfig;
 use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 use tauri::Manager;
-use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
+use tokio::sync::{broadcast, mpsc};
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::pairing::{self, now_ms, PairError, Pairing, Revoke};
+use crate::tls::{self, TlsIdentity};
 use crate::AppState;
 
 // ── Шина событий: каждый `app.emit(...)` из main.rs дублируется сюда → WS-клиентам ──
 
-static BUS: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
+/// Кадр шины. `seq` монотонен, `text` — уже сериализованный JSON `{seq, ts, name, payload}`.
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub seq: u64,
+    pub text: Arc<str>,
+}
 
-fn bus() -> &'static broadcast::Sender<Value> {
-    BUS.get_or_init(|| broadcast::channel(512).0)
+static BUS: OnceLock<broadcast::Sender<Frame>> = OnceLock::new();
+/// Последний выданный seq. Выдача и отправка в канал идут под одним замком,
+/// поэтому порядок seq совпадает с порядком кадров в канале.
+static SEQ: Mutex<u64> = Mutex::new(0);
+const BUS_CAPACITY: usize = 512;
+
+fn bus() -> &'static broadcast::Sender<Frame> {
+    BUS.get_or_init(|| broadcast::channel(BUS_CAPACITY).0)
+}
+
+fn encode_frame(seq: u64, name: &str, payload: Value) -> Frame {
+    let text = json!({ "seq": seq, "ts": now_ms(), "name": name, "payload": payload }).to_string();
+    Frame {
+        seq,
+        text: text.into(),
+    }
 }
 
 /// Зеркало события для мобильного моста (вызывается рядом с `app.emit` в main.rs).
-/// Кадр: `{"name": "moh://event", "payload": {...}}`.
+/// Кадр: `{"seq": u64, "ts": ms, "name": "moh://event", "payload": {...}}`.
 pub fn bus_send(name: &str, payload: Value) {
-    let _ = bus().send(json!({ "name": name, "payload": payload }));
+    let mut last = SEQ.lock().unwrap_or_else(|e| e.into_inner());
+    *last += 1;
+    let _ = bus().send(encode_frame(*last, name, payload));
 }
 
-// ── Запуск сервера ─────────────────────────────────────────────────────────────
+// ── Запуск ─────────────────────────────────────────────────────────────────────
 
-#[derive(Clone)]
-struct Ctx {
-    app: tauri::AppHandle,
+/// Состояние, общее для обоих слушателей. Поля приватны модулю; тесты строят его напрямую.
+pub struct Hub {
+    pairing: Pairing,
+    /// секрет admin-API: случайный на каждый запуск, вшит в HTML `/pair`
+    admin_secret: String,
+    lan_port: u16,
+    admin_port: u16,
+    /// `<data>/tls`: сюда пишет перевыпуск сертификата
+    tls_dir: PathBuf,
+    /// живой конфиг rustls LAN-слушателя (None в тестах)
+    tls: Option<RustlsConfig>,
+    /// отпечаток текущего сертификата (меняется при перевыпуске)
+    fingerprint: RwLock<String>,
+    computer_name: String,
+}
+
+impl Hub {
+    fn fingerprint(&self) -> String {
+        self.fingerprint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+/// Живой hub процесса: Tauri-команды вкладки «Телефон» читают его отсюда
+/// (в state приложения hub не кладётся — он живёт в потоке `moh-api`).
+static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
+
+fn hub() -> anyhow::Result<Arc<Hub>> {
+    HUB.get()
+        .cloned()
+        .ok_or_else(|| anyhow!("мобильный мост ещё не запущен"))
 }
 
 /// Старт сервера в отдельном потоке: не зависит от runtime'а tauri и не блокирует окно.
@@ -66,26 +133,124 @@ pub fn start(app: tauri::AppHandle) {
         .ok();
 }
 
-async fn serve(app: tauri::AppHandle) -> std::io::Result<()> {
-    let host = std::env::var("MOH_API_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-    let port: u16 = std::env::var("MOH_API_PORT")
+fn env_port(name: &str, default: u16) -> u16 {
+    std::env::var(name)
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(8787);
-    let router = router(Ctx { app });
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    eprintln!(
-        "mobile API слушает http://{}:{}/ — мобильный UI раздаётся из dist",
-        listener.local_addr()?,
-        port
-    );
-    axum::serve(listener, router).await
+        .unwrap_or(default)
 }
 
-fn router(ctx: Ctx) -> Router {
+/// Порт admin-слушателя: `MOH_ADMIN_PORT`, по умолчанию 8788.
+pub fn admin_port() -> u16 {
+    env_port("MOH_ADMIN_PORT", 8788)
+}
+
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Moh".to_string())
+}
+
+fn random_hex(n: usize) -> anyhow::Result<String> {
+    let mut bytes = vec![0u8; n];
+    getrandom::getrandom(&mut bytes).map_err(|e| anyhow!("CSPRNG недоступен: {e}"))?;
+    Ok(tls::hex_lower(&bytes))
+}
+
+async fn serve(app: tauri::AppHandle) -> anyhow::Result<()> {
+    let host = std::env::var("MOH_API_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let lan_port = env_port("MOH_API_PORT", 8787);
+    let admin_port = admin_port();
+    // данные рядом с exe — тот же каталог, что у todo.db и config.json
+    let data = app.state::<AppState>().app_data.clone();
+    let tls_dir = data.join("tls");
+    let ident: TlsIdentity = tls::load_or_create(&tls_dir)?;
+    let tls_cfg = RustlsConfig::from_config(tls::server_config(&ident)?);
+    let hub = Arc::new(Hub {
+        pairing: Pairing::open(data.join("devices.json"))?,
+        admin_secret: random_hex(32)?,
+        lan_port,
+        admin_port,
+        tls_dir,
+        tls: Some(tls_cfg.clone()),
+        fingerprint: RwLock::new(ident.fingerprint.clone()),
+        computer_name: computer_name(),
+    });
+    let _ = HUB.set(hub.clone());
+    let lan_addr = tokio::net::lookup_host((host.as_str(), lan_port))
+        .await?
+        .next()
+        .ok_or_else(|| anyhow!("адрес {host}:{lan_port} не разрешился"))?;
+    let admin_listener = tokio::net::TcpListener::bind(("127.0.0.1", admin_port)).await?;
+    eprintln!(
+        "mobile API: https://{lan_addr}/ (отпечаток {}), админка http://127.0.0.1:{admin_port}/pair",
+        ident.fingerprint
+    );
+    let lan = lan_router(
+        Ctx {
+            app: Some(app),
+            hub: hub.clone(),
+        },
+        mobile_dist(),
+    );
+    let admin = admin_router(hub);
+    // анонс в LAN (раздел 2.8): сбой анонса не мешает слушателям, см. crate::mdns::start
+    crate::mdns::start(&ident.fingerprint, lan_port, &computer_name());
+    let served = tokio::select! {
+        r = axum_server::bind_rustls(lan_addr, tls_cfg).serve(lan.into_make_service()) => r,
+        r = axum::serve(admin_listener, admin) => r,
+    };
+    crate::mdns::shutdown();
+    served?;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Ctx {
+    /// приложение Tauri; None только в тестах роутера, где состояние ядра не нужно
+    app: Option<tauri::AppHandle>,
+    hub: Arc<Hub>,
+}
+
+impl Ctx {
+    fn app(&self) -> Result<&tauri::AppHandle, ApiError> {
+        self.app
+            .as_ref()
+            .ok_or_else(|| ApiError("ядро ещё не запущено".to_string()))
+    }
+}
+
+/// LAN-роутер. Публичны: health, сопряжение, WS (сам проверяет токен), статика.
+/// Остальной `/api/*` — за `require_bearer` (route_layer: неизвестные пути остаются 404).
+fn lan_router(ctx: Ctx, dist: Option<PathBuf>) -> Router {
+    let protected = protected_routes().route_layer(middleware::from_fn_with_state(
+        ctx.clone(),
+        require_bearer,
+    ));
     let r = Router::new()
-        .route("/api/health", get(|| async { Json(json!({ "ok": true })) }))
+        .route("/api/health", get(h_health))
+        .route("/api/pair/complete", post(h_pair_complete))
         .route("/ws", get(ws_upgrade))
+        .merge(protected)
+        .with_state(ctx);
+    // собранный мобильный UI (если есть) — в корне; остальное — index.html (SPA)
+    match dist {
+        Some(dist) => {
+            let index = dist.join("index.html");
+            r.fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)))
+        }
+        None => r,
+    }
+}
+
+/// Маршруты, которые требуют Bearer-токен.
+fn protected_routes() -> Router<Ctx> {
+    Router::new()
+        .route("/api/pair/forget", post(h_pair_forget))
+        .route("/api/pending_asks", post(h_pending_asks))
         // проекты / воркспейсы
         .route("/api/app_root", post(h_app_root))
         .route("/api/list_workspaces", post(h_list_workspaces))
@@ -163,16 +328,7 @@ fn router(ctx: Ctx) -> Router {
         .route("/api/stt_status", post(h_stt_status))
         .route("/api/stt_transcribe", post(h_stt_transcribe))
         .route("/api/app_cfg_get", post(h_app_cfg_get))
-        .layer(CorsLayer::permissive())
-        .with_state(ctx);
-    // собранный мобильный UI (если есть) — в корне; остальное — index.html (SPA)
-    match mobile_dist() {
-        Some(dist) => {
-            let index = dist.join("index.html");
-            r.fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)))
-        }
-        None => r,
-    }
+        .route("/api/app_cfg_set", post(h_app_cfg_set))
 }
 
 /// Где искать собранный `ui-mobile/dist`: env → исходники репо → рядом с exe.
@@ -198,36 +354,493 @@ fn mobile_dist() -> Option<PathBuf> {
         .find(|p| p.join("index.html").is_file())
 }
 
-// ── WebSocket: шина событий → клиент ───────────────────────────────────────────
+// ── Авторизация LAN ───────────────────────────────────────────────────────────
 
-async fn ws_upgrade(ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(socket)
+/// Кто прошёл Bearer-проверку: кладётся middleware в extensions запроса.
+#[derive(Clone, Debug)]
+struct Caller {
+    device_id: String,
 }
 
-async fn socket(socket: WebSocket) {
-    let mut rx = bus().subscribe();
+/// Токен из `Authorization: Bearer <token>`.
+fn bearer_of(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let mut parts = value.splitn(2, ' ');
+    let scheme = parts.next()?;
+    let token = parts.next()?.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then(|| token.to_string())
+}
+
+fn unauthorized() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "unauthorized" })),
+    )
+        .into_response()
+}
+
+async fn require_bearer(State(ctx): State<Ctx>, mut req: Request, next: Next) -> Response {
+    match bearer_of(req.headers()).and_then(|t| ctx.hub.pairing.authenticate(&t, now_ms())) {
+        Some(device_id) => {
+            req.extensions_mut().insert(Caller { device_id });
+            next.run(req).await
+        }
+        None => unauthorized(),
+    }
+}
+
+// ── Публичные и парные маршруты LAN ───────────────────────────────────────────
+
+async fn h_health(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "app": "moh",
+        "name": ctx.hub.computer_name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "pairing": true,
+    }))
+}
+
+fn valid_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+/// Имя устройства с телефона: без управляющих символов, до 100 знаков.
+fn clean_device_name(name: &str) -> String {
+    let t: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect();
+    if t.is_empty() {
+        "Телефон".to_string()
+    } else {
+        t
+    }
+}
+
+/// `POST /api/pair/complete` (публичный): код → токен.
+async fn h_pair_complete(State(ctx): State<Ctx>, body: Bytes) -> Response {
+    let b = body_json(body);
+    let code = opt::<String>(&b, "code").unwrap_or_default();
+    let device_id = opt::<String>(&b, "device_id").unwrap_or_default();
+    let device_name = opt::<String>(&b, "device_name").unwrap_or_default();
+    if !valid_device_id(&device_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "bad_request", "field": "device_id" })),
+        )
+            .into_response();
+    }
+    let name = clean_device_name(&device_name);
+    match ctx
+        .hub
+        .pairing
+        .complete(&code, &device_id, &name, now_ms())
+    {
+        Ok(p) => Json(json!({ "device_id": p.device_id, "token": p.token })).into_response(),
+        Err(PairError::BadCode { attempts_left }) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "bad_code", "attempts_left": attempts_left })),
+        )
+            .into_response(),
+        Err(PairError::Expired) => (
+            StatusCode::GONE,
+            Json(json!({ "error": "expired" })),
+        )
+            .into_response(),
+        Err(PairError::Locked) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "locked" })),
+        )
+            .into_response(),
+        Err(PairError::Storage(e)) => {
+            eprintln!("сопряжение: не записан devices.json: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "storage" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// `POST /api/pair/forget` (Bearer): устройство отзывает собственный токен.
+async fn h_pair_forget(State(ctx): State<Ctx>, Extension(caller): Extension<Caller>) -> ApiResult {
+    ctx.hub.pairing.revoke(&caller.device_id).map_err(bad)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `POST /api/pending_asks {session_id}` (Bearer): открытые `ask_user` сессии (раздел 2.7).
+async fn h_pending_asks(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let sid = req_str(&body_json(body), "session_id")?;
+    let state = ctx.app()?.state::<AppState>();
+    let map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(ok(map.get(&sid).cloned().unwrap_or_default()))
+}
+
+// ── WebSocket: шина событий → клиент ──────────────────────────────────────────
+
+/// Пауза между ping-кадрами сервера.
+const PING_EVERY: Duration = Duration::from_secs(20);
+/// Без pong дольше этого сокет закрывается.
+const PONG_TIMEOUT: Duration = Duration::from_secs(60);
+/// Код закрытия при отзыве устройства.
+const CLOSE_REVOKED: u16 = 4401;
+
+#[derive(Deserialize)]
+struct WsQuery {
+    access_token: Option<String>,
+}
+
+/// `GET /ws`: Bearer-заголовок или `?access_token=`. Токен в лог не пишется.
+async fn ws_upgrade(
+    State(ctx): State<Ctx>,
+    headers: HeaderMap,
+    Query(q): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let token = bearer_of(&headers).or(q.access_token);
+    let Some(device_id) = token.and_then(|t| ctx.hub.pairing.authenticate(&t, now_ms())) else {
+        return unauthorized();
+    };
+    // подписка до апгрейда: кадры между ответом 101 и стартом цикла не теряются
+    let bus_rx = bus().subscribe();
+    let revoke_rx = ctx.hub.pairing.subscribe();
+    ws.on_upgrade(move |socket| run_socket(socket, device_id, bus_rx, revoke_rx))
+}
+
+fn close_frame(code: u16, reason: &'static str) -> Message {
+    Message::Close(Some(CloseFrame {
+        code: code.into(),
+        reason: reason.into(),
+    }))
+}
+
+/// Цикл доставки одного клиента: кадры шины → исходящая очередь.
+///
+/// Возвращается, когда шина закрыта, устройство отозвано (4401 уже в очереди) или писатель умер.
+/// Если клиент отстал, цикл не останавливается: клиенту уходит `moh://lagged {missed}`,
+/// затем поток продолжается с актуальных кадров.
+pub async fn pump_bus(
+    mut rx: broadcast::Receiver<Frame>,
+    mut revoked: broadcast::Receiver<Revoke>,
+    device_id: String,
+    out: mpsc::Sender<Message>,
+) {
+    let mut last_seq = 0u64;
+    let mut revoke_open = true;
+    loop {
+        tokio::select! {
+            biased;
+            rev = revoked.recv(), if revoke_open => match rev {
+                Ok(Revoke::All) => {
+                    let _ = out.send(close_frame(CLOSE_REVOKED, "revoked")).await;
+                    return;
+                }
+                Ok(Revoke::Device(id)) if id == device_id => {
+                    let _ = out.send(close_frame(CLOSE_REVOKED, "revoked")).await;
+                    return;
+                }
+                Ok(Revoke::Device(_)) => {}
+                // пропуск сообщения об отзыве недопустим: закрываем, клиент переподключится и получит 401
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = out.send(close_frame(CLOSE_REVOKED, "revoked")).await;
+                    return;
+                }
+                Err(broadcast::error::RecvError::Closed) => revoke_open = false,
+            },
+            frame = rx.recv() => match frame {
+                Ok(f) => {
+                    last_seq = f.seq;
+                    if out.send(Message::Text(f.text.to_string().into())).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(missed)) => {
+                    // маркер для клиента: по нему он перезапрашивает состояние; seq — последний доставленный
+                    let lag = encode_frame(last_seq, "moh://lagged", json!({ "missed": missed }));
+                    if out.send(Message::Text(lag.text.to_string().into())).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+        }
+    }
+}
+
+/// Сессия WS: pump шины, ping/pong и отдельный писатель в сокет.
+async fn run_socket(
+    socket: WebSocket,
+    device_id: String,
+    bus_rx: broadcast::Receiver<Frame>,
+    revoke_rx: broadcast::Receiver<Revoke>,
+) {
     let (mut sink, mut stream) = socket.split();
-    let forward = tokio::spawn(async move {
-        while let Ok(evt) = rx.recv().await {
-            // `.into()` — на String (tungstenite ≤0.24) и на Utf8Bytes (0.25+)
-            if sink
-                .send(Message::Text(evt.to_string().into()))
-                .await
-                .is_err()
-            {
+    let (out_tx, mut out_rx) = mpsc::channel::<Message>(256);
+    // единственный писатель: всё, что уходит клиенту, проходит через очередь
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = out_rx.recv().await {
+            if sink.send(msg).await.is_err() {
                 break;
             }
         }
     });
-    // читаем, пока клиент не отключился (пинги/клиент-сообщения нам не нужны)
-    while let Some(msg) = stream.next().await {
-        match msg {
-            Err(_) => break,
-            Ok(Message::Close(_)) => break,
-            _ => {}
+    let mut pump = tokio::spawn(pump_bus(bus_rx, revoke_rx, device_id, out_tx.clone()));
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
+    let mut last_pong = Instant::now();
+    loop {
+        tokio::select! {
+            msg = stream.next() => match msg {
+                Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+            _ = ping.tick() => {
+                if last_pong.elapsed() > PONG_TIMEOUT {
+                    let _ = out_tx.send(close_frame(1001, "ping timeout")).await;
+                    break;
+                }
+                if out_tx.send(Message::Ping(Vec::new())).await.is_err() {
+                    break;
+                }
+            }
+            _ = &mut pump => break,
         }
     }
-    forward.abort();
+    pump.abort();
+    drop(out_tx);
+    // даём писателю дослать финальный close-кадр, но не дольше двух секунд
+    let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+}
+
+// ── Admin-слушатель 127.0.0.1 ──────────────────────────────────────────────────
+
+/// Admin-роутер: страница `/pair` и `/admin/*`. Монтируется только на loopback-слушатель.
+fn admin_router(hub: Arc<Hub>) -> Router {
+    let api = Router::new()
+        .route("/admin/offer", post(admin_offer))
+        .route("/admin/devices", get(admin_devices))
+        .route("/admin/revoke", post(admin_revoke))
+        .route("/admin/regenerate_cert", post(admin_regenerate))
+        .route_layer(middleware::from_fn_with_state(
+            hub.clone(),
+            admin_secret_guard,
+        ));
+    Router::new()
+        .route("/pair", get(admin_pair_page))
+        .merge(api)
+        // Host проверяется для всех admin-маршрутов, включая страницу (защита от DNS rebinding)
+        .layer(middleware::from_fn_with_state(hub.clone(), admin_host_guard))
+        .with_state(hub)
+}
+
+/// Принимаем только `localhost:<порт>` и `127.0.0.1:<порт>`; остальное — 421.
+async fn admin_host_guard(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let port = hub.admin_port;
+    if host == format!("localhost:{port}") || host == format!("127.0.0.1:{port}") {
+        next.run(req).await
+    } else {
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            Json(json!({ "error": "bad_host" })),
+        )
+            .into_response()
+    }
+}
+
+/// Заголовок `X-Moh-Admin` должен совпасть с секретом процесса (сравнение за постоянное время).
+async fn admin_secret_guard(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+    let given = req
+        .headers()
+        .get("x-moh-admin")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if bool::from(given.as_bytes().ct_eq(hub.admin_secret.as_bytes())) {
+        next.run(req).await
+    } else {
+        unauthorized()
+    }
+}
+
+async fn admin_pair_page(State(hub): State<Arc<Hub>>) -> Html<String> {
+    Html(include_str!("pair_page.html").replace("__ADMIN_SECRET__", &hub.admin_secret))
+}
+
+/// Пары `moh://pair?v=1&h=<ip>&p=<порт>&c=<код>&fp=<отпечаток>` для каждого LAN-адреса.
+pub fn pair_url(host: &str, port: u16, code: &str, fingerprint: &str) -> String {
+    format!("moh://pair?v=1&h={host}&p={port}&c={code}&fp={fingerprint}")
+}
+
+/// QR-код в SVG (сервер рисует сам, на странице без внешних ресурсов).
+fn qr_svg_of(data: &str) -> anyhow::Result<String> {
+    let code = qrcode::QrCode::new(data.as_bytes())?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .build())
+}
+
+/// IPv4-адреса интерфейсов ПК для LAN: без loopback, link-local и unspecified.
+pub fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
+    let ips: Vec<IpAddr> = if_addrs::get_if_addrs()
+        .map(|v| v.into_iter().map(|i| i.ip()).collect())
+        .unwrap_or_default();
+    select_lan_v4(&ips)
+}
+
+/// Отбор LAN-адресов: частные (10/8, 172.16/12, 192.168/16) раньше прочих, затем по значению.
+pub fn select_lan_v4(ips: &[IpAddr]) -> Vec<Ipv4Addr> {
+    fn is_private(a: &Ipv4Addr) -> bool {
+        let o = a.octets();
+        o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
+    }
+    let mut out: Vec<Ipv4Addr> = ips
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4)
+                if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() =>
+            {
+                Some(*v4)
+            }
+            _ => None,
+        })
+        .collect();
+    out.sort_by_key(|a| (!is_private(a), *a));
+    out.dedup();
+    out
+}
+
+/// `POST /admin/offer`: новый код сопряжения (старый гаснет), адреса и QR.
+async fn admin_offer(State(hub): State<Arc<Hub>>) -> ApiResult {
+    offer_json(&hub).map(Json).map_err(bad)
+}
+
+/// Тело offer-а: новый код, LAN-адреса и QR на каждый адрес. Общее тело для
+/// admin-роутера (`POST /admin/offer`) и Tauri-команды `phone_offer`.
+fn offer_json(h: &Hub) -> anyhow::Result<Value> {
+    let offer = h.pairing.new_offer(now_ms())?;
+    let fingerprint = h.fingerprint();
+    let addresses: Vec<String> = lan_ipv4_addresses()
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    let qr: Vec<String> = addresses
+        .iter()
+        .map(|a| pair_url(a, h.lan_port, &offer.code, &fingerprint))
+        .collect();
+    let mut qr_svg = Vec::with_capacity(qr.len());
+    for u in &qr {
+        qr_svg.push(qr_svg_of(u)?);
+    }
+    Ok(json!({
+        "code": offer.code,
+        "expires_at": offer.expires_at,
+        "ttl_s": pairing::CODE_TTL_MS / 1000,
+        "fingerprint": fingerprint,
+        "port": h.lan_port,
+        "addresses": addresses,
+        "qr": qr,
+        "qr_svg": qr_svg,
+    }))
+}
+
+/// `GET /admin/devices`: список без хэшей токенов.
+async fn admin_devices(State(hub): State<Arc<Hub>>) -> Json<Value> {
+    Json(json!(hub.pairing.list()))
+}
+
+/// `POST /admin/revoke {device_id}`: отзыв; сокеты устройства закрываются с кодом 4401.
+async fn admin_revoke(State(hub): State<Arc<Hub>>, body: Bytes) -> Response {
+    let id = match req_str(&body_json(body), "device_id") {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match hub.pairing.revoke(&id) {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "not_found" })),
+        )
+            .into_response(),
+        Err(e) => bad(e).into_response(),
+    }
+}
+
+/// `POST /admin/regenerate_cert`: новый сертификат, живой конфиг обновляется, все устройства отозваны.
+async fn admin_regenerate(State(hub): State<Arc<Hub>>) -> ApiResult {
+    let ident = tls::regenerate(&hub.tls_dir).map_err(bad)?;
+    if let Some(cfg) = &hub.tls {
+        cfg.reload_from_config(tls::server_config(&ident).map_err(bad)?);
+    }
+    *hub.fingerprint.write().unwrap_or_else(|e| e.into_inner()) = ident.fingerprint.clone();
+    // TXT `fp` анонса обновляется вместе с сертификатом (раздел 2.8)
+    crate::mdns::republish(&ident.fingerprint);
+    hub.pairing.revoke_all().map_err(bad)?;
+    Ok(Json(json!({ "ok": true, "fingerprint": ident.fingerprint })))
+}
+
+// ── Tauri-команды: вкладка «Телефон» в настройках десктопа ─────────────────
+// Зеркало admin-API моста (`/admin/offer`, `/admin/devices`, `/admin/revoke`,
+// `/admin/regenerate_cert`), но без HTTP-секрета: вызывает только само окно Moh.
+
+/// Статус моста: жив ли, порт LAN, отпечаток сертификата, адреса и число устройств.
+#[tauri::command]
+pub fn phone_status() -> Result<Value, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    Ok(json!({
+        "running": true,
+        "lan_port": h.lan_port,
+        "fingerprint": h.fingerprint(),
+        "addresses": lan_ipv4_addresses().iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+        "devices": h.pairing.list().len(),
+    }))
+}
+
+/// Новый код сопряжения: тот же JSON, что и `POST /admin/offer`.
+#[tauri::command]
+pub fn phone_offer() -> Result<Value, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    offer_json(&h).map_err(|e| format!("{e:#}"))
+}
+
+/// Список сопряжённых устройств (без хэшей токенов).
+#[tauri::command]
+pub fn phone_devices() -> Result<Vec<crate::pairing::DeviceView>, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    Ok(h.pairing.list())
+}
+
+/// Отзыв устройства: его токены гаснут, открытые сокеты закрываются.
+#[tauri::command]
+pub fn phone_revoke(device_id: String) -> Result<bool, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    h.pairing.revoke(&device_id).map_err(|e| format!("{e:#}"))
+}
+
+/// Перевыпуск сертификата: новый отпечаток, живой конфиг обновляется,
+/// все устройства отзываются (телефоны сопрягают заново).
+#[tauri::command]
+pub fn phone_regenerate_cert() -> Result<String, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    let ident = tls::regenerate(&h.tls_dir).map_err(|e| format!("{e:#}"))?;
+    if let Some(cfg) = &h.tls {
+        cfg.reload_from_config(tls::server_config(&ident).map_err(|e| format!("{e:#}"))?);
+    }
+    *h.fingerprint.write().unwrap_or_else(|e| e.into_inner()) = ident.fingerprint.clone();
+    // TXT `fp` анонса обновляется вместе с сертификатом (раздел 2.8)
+    crate::mdns::republish(&ident.fingerprint);
+    h.pairing.revoke_all().map_err(|e| format!("{e:#}"))?;
+    Ok(ident.fingerprint)
 }
 
 // ── Ошибки и разбор аргументов ─────────────────────────────────────────────────
@@ -301,17 +914,17 @@ fn ok<T: serde::ser::Serialize>(v: T) -> Json<Value> {
 // ── Проекты / воркспейсы ───────────────────────────────────────────────────────
 
 async fn h_app_root(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     Ok(ok(crate::app_root(state)))
 }
 
 async fn h_list_workspaces(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     crate::list_workspaces(state).map_err(bad).map(ok)
 }
 
 async fn h_add_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let path = req_str(&b, "path")?;
     let name = opt::<String>(&b, "name");
@@ -322,24 +935,24 @@ async fn h_add_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_remove_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req_str(&body_json(body), "id")?;
     crate::remove_workspace(state, id).map_err(bad).map(ok)
 }
 
 async fn h_archive_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req_str(&body_json(body), "id")?;
     crate::archive_workspace(state, id).map_err(bad).map(ok)
 }
 
 async fn h_list_archives(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     crate::list_archives(state).map_err(bad).map(ok)
 }
 
 async fn h_restore_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req_str(&body_json(body), "id")?;
     crate::restore_workspace(state, id).map_err(bad).map(ok)
 }
@@ -347,7 +960,7 @@ async fn h_restore_workspace(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 // ── Сессии ─────────────────────────────────────────────────────────────────────
 
 async fn h_list_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let workspace_id = req_str(&body_json(body), "workspace_id")?;
     crate::list_sessions(state, workspace_id)
         .map_err(bad)
@@ -355,7 +968,7 @@ async fn h_list_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_create_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let title = opt::<String>(&b, "title");
@@ -368,7 +981,7 @@ async fn h_create_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_load_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -378,7 +991,7 @@ async fn h_load_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_delete_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -388,7 +1001,7 @@ async fn h_delete_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_archive_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -398,7 +1011,7 @@ async fn h_archive_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_list_archived_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let workspace_id = req_str(&body_json(body), "workspace_id")?;
     crate::list_archived_sessions(state, workspace_id)
         .map_err(bad)
@@ -406,7 +1019,7 @@ async fn h_list_archived_sessions(State(ctx): State<Ctx>, body: Bytes) -> ApiRes
 }
 
 async fn h_restore_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -416,7 +1029,7 @@ async fn h_restore_session(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_set_session_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -427,7 +1040,7 @@ async fn h_set_session_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult
 }
 
 async fn h_set_session_model(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -444,9 +1057,9 @@ async fn h_set_session_model(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 async fn h_run_turn(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     // два клиона: `state` заимствует свой AppHandle, а в run_turn уходит другой —
     // иначе компилятор ругается на move заимствованного значения
-    let holder = ctx.app.clone();
+    let holder = ctx.app()?.clone();
     let state = holder.state::<AppState>();
-    let app = ctx.app.clone();
+    let app = ctx.app()?.clone();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -469,20 +1082,20 @@ async fn h_run_turn(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_stop_turn(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     Ok(ok(crate::stop_turn(state)))
 }
 
 async fn h_answer_question(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let id = req_str(&b, "id")?;
     let answer = req_str(&b, "answer")?;
-    Ok(ok(crate::answer_question(ctx.app.clone(), state, id, answer)))
+    Ok(ok(crate::answer_question(ctx.app()?.clone(), state, id, answer)))
 }
 
 async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -492,7 +1105,7 @@ async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_session_stats(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -502,7 +1115,7 @@ async fn h_session_stats(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_compact_now(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let workspace_id = req_str(&b, "workspace_id")?;
     let session_id = req_str(&b, "session_id")?;
@@ -521,18 +1134,18 @@ async fn h_plan_get(_body: Bytes) -> ApiResult {
 // ── Профили ────────────────────────────────────────────────────────────────────
 
 async fn h_list_profiles(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     Ok(ok(crate::list_profiles(state)))
 }
 
 async fn h_save_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let profile = req(&body_json(body), "profile")?;
     crate::save_profile(state, profile).map_err(bad).map(ok)
 }
 
 async fn h_delete_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req_str(&body_json(body), "id")?;
     crate::delete_profile(state, id).map_err(bad).map(ok)
 }
@@ -540,18 +1153,18 @@ async fn h_delete_profile(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 // ── Настройки ──────────────────────────────────────────────────────────────────
 
 async fn h_get_settings(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     Ok(ok(crate::get_settings(state)))
 }
 
 async fn h_save_settings(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let settings = req(&body_json(body), "settings")?;
     crate::save_settings(state, settings).map_err(bad).map(ok)
 }
 
 async fn h_fetch_models(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let provider_id = req_str(&body_json(body), "provider_id")?;
     crate::fetch_models(state, provider_id)
         .await
@@ -589,13 +1202,13 @@ async fn h_todo_delete(body: Bytes) -> ApiResult {
 }
 
 async fn h_todo_start(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req(&body_json(body), "id")?;
     crate::todo_start(id, state).await.map_err(bad).map(ok)
 }
 
 async fn h_todo_stop(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let id = req(&body_json(body), "id")?;
     crate::todo_stop(id, state).await.map_err(bad).map(ok)
 }
@@ -689,7 +1302,7 @@ async fn h_notes_delete(body: Bytes) -> ApiResult {
 /// Ход секретаря. `scope: "mobile"` — отдельный журнал и отдельная озвучка от
 /// десктопа; `tts` — явный запрос звука (единственное условие — мастер `tts_enabled`).
 async fn h_secretary_send(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let app = ctx.app.clone();
+    let app = ctx.app()?.clone();
     let b = body_json(body);
     let text = req_str(&b, "text")?;
     let attachments = opt::<Vec<harness::attachments::Attachment>>(&b, "attachments");
@@ -712,7 +1325,7 @@ async fn h_secretary_messages_list(body: Bytes) -> ApiResult {
 }
 
 async fn h_secretary_clear_history(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let app = ctx.app.clone();
+    let app = ctx.app()?.clone();
     let scope = opt::<String>(&body_json(body), "scope");
     crate::secretary_clear_history(app, scope)
         .await
@@ -721,7 +1334,7 @@ async fn h_secretary_clear_history(State(ctx): State<Ctx>, body: Bytes) -> ApiRe
 }
 
 async fn h_tts_speak(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let app = ctx.app.clone();
+    let app = ctx.app()?.clone();
     let b = body_json(body);
     let text = req_str(&b, "text")?;
     let scope = opt::<String>(&b, "scope");
@@ -732,12 +1345,12 @@ async fn h_tts_speak(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 }
 
 async fn h_stt_status(State(ctx): State<Ctx>, _body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     crate::stt_status(state).await.map_err(bad).map(ok)
 }
 
 async fn h_stt_transcribe(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
-    let state = ctx.app.state::<AppState>();
+    let state = ctx.app()?.state::<AppState>();
     let wav_b64 = req_str(&body_json(body), "wav_b64")?;
     crate::stt_transcribe(state, wav_b64)
         .await
@@ -747,4 +1360,972 @@ async fn h_stt_transcribe(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
 
 async fn h_app_cfg_get(_body: Bytes) -> ApiResult {
     Ok(ok(crate::app_cfg_get()))
+}
+
+/// Замок «прочитать → поменять → записать»: два запроса не затирают друг друга.
+static APP_CFG_WRITE: Mutex<()> = Mutex::new(());
+
+/// Режимы `secretary_stt_mode` (как в настройках GUI и мобильного приложения).
+const STT_MODES: &[&str] = &["auto", "transcript", "insert", "tool", "off"];
+/// Допустимая пауза авто-стопа записи, мс (по умолчанию 700).
+const STT_AUTO_STOP_MS: std::ops::RangeInclusive<u64> = 200..=5000;
+
+/// Частичное обновление настроек из тела запроса. Меняются только известные ключи,
+/// остальные игнорируются. Тип и диапазон проверяются до любого изменения: при ошибке
+/// возвращается 400, и вызывающий ничего не записывает.
+fn apply_app_cfg_patch(
+    mut cfg: harness::appcfg::AppCfg,
+    body: &Value,
+) -> Result<harness::appcfg::AppCfg, ApiError> {
+    let Some(obj) = body.as_object() else {
+        return Err(ApiError("тело должно быть JSON-объектом".to_string()));
+    };
+    let flag = |key: &str| -> Result<Option<bool>, ApiError> {
+        obj.get(key)
+            .map(|v| {
+                v.as_bool()
+                    .ok_or_else(|| ApiError(format!("'{key}': нужно true или false")))
+            })
+            .transpose()
+    };
+    if let Some(v) = flag("tts_enabled")? {
+        cfg.tts_enabled = v;
+    }
+    if let Some(v) = flag("tts_muted")? {
+        cfg.tts_muted = v;
+    }
+    if let Some(v) = flag("secretary_auto_send_voice")? {
+        cfg.secretary_auto_send_voice = v;
+    }
+    if let Some(v) = obj.get("secretary_stt_mode") {
+        let mode = v
+            .as_str()
+            .filter(|m| STT_MODES.contains(m))
+            .ok_or_else(|| {
+                ApiError(format!(
+                    "'secretary_stt_mode': одно из {}",
+                    STT_MODES.join(", ")
+                ))
+            })?;
+        cfg.secretary_stt_mode = mode.to_string();
+    }
+    if let Some(v) = obj.get("stt_auto_stop_ms") {
+        cfg.stt_auto_stop_ms = v
+            .as_u64()
+            .filter(|ms| STT_AUTO_STOP_MS.contains(ms))
+            .ok_or_else(|| {
+                ApiError(format!(
+                    "'stt_auto_stop_ms': целое число от {} до {} мс",
+                    STT_AUTO_STOP_MS.start(),
+                    STT_AUTO_STOP_MS.end()
+                ))
+            })?;
+    }
+    Ok(cfg)
+}
+
+/// `POST /api/app_cfg_set` (Bearer): частичное обновление `data/config.json`.
+/// Тело — JSON-объект с любым подмножеством ключей `tts_enabled`, `tts_muted`,
+/// `secretary_stt_mode`, `secretary_auto_send_voice`, `stt_auto_stop_ms`.
+/// Ответ — полный AppCfg после записи.
+async fn h_app_cfg_set(body: Bytes) -> ApiResult {
+    let patch: Value = serde_json::from_slice(&body)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| ApiError("тело должно быть JSON-объектом".to_string()))?;
+    let _guard = APP_CFG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = apply_app_cfg_patch(crate::app_cfg_get(), &patch)?;
+    let saved = crate::app_cfg_set(cfg).map_err(bad)?;
+    Ok(ok(saved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use std::io::{Read, Write};
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        crate::tls::test_scratch_dir(tag)
+    }
+
+    fn test_hub(tag: &str) -> Arc<Hub> {
+        let dir = tmp_dir(tag);
+        Arc::new(Hub {
+            pairing: Pairing::open(dir.join("devices.json")).unwrap(),
+            admin_secret: "test-admin-secret".to_string(),
+            lan_port: 8787,
+            admin_port: 8788,
+            tls_dir: dir.join("tls"),
+            tls: None,
+            fingerprint: RwLock::new("ab".repeat(32)),
+            computer_name: "test-pc".to_string(),
+        })
+    }
+
+    fn lan(hub: &Arc<Hub>) -> Router {
+        lan_router(
+            Ctx {
+                app: None,
+                hub: hub.clone(),
+            },
+            None,
+        )
+    }
+
+    fn admin(hub: &Arc<Hub>) -> Router {
+        admin_router(hub.clone())
+    }
+
+    fn build(
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> axum::http::Request<Body> {
+        let mut b = axum::http::Request::builder().method(method).uri(uri);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let body = match body {
+            Some(v) => {
+                b = b.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        b.body(body).unwrap()
+    }
+
+    async fn send_raw(app: &Router, req: axum::http::Request<Body>) -> (StatusCode, String) {
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    async fn send(app: &Router, req: axum::http::Request<Body>) -> (StatusCode, Value) {
+        let (status, text) = send_raw(app, req).await;
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn next_json(rx: &mut mpsc::Receiver<Message>) -> Value {
+        let msg = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("кадр не пришёл вовремя")
+            .expect("очередь закрыта раньше времени");
+        match msg {
+            Message::Text(t) => serde_json::from_str(&t).expect("кадр — валидный JSON"),
+            other => panic!("ожидался текстовый кадр, пришло {other:?}"),
+        }
+    }
+
+    // ── LAN: авторизация ──
+
+    #[tokio::test]
+    async fn lan_api_requires_bearer() {
+        let hub = test_hub("bearer");
+        let app = lan(&hub);
+        // без токена — 401 на защищённом маршруте
+        let (s, v) = send(
+            &app,
+            build("POST", "/api/list_workspaces", &[], Some(json!({}))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        assert_eq!(v["error"], "unauthorized");
+        // неверный токен — тоже 401
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/api/list_workspaces",
+                &[("authorization", "Bearer nope")],
+                Some(json!({})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+        // настоящий токен из сопряжения проходит проверку: handler отвечает уже не 401
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let (s, paired) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/complete",
+                &[],
+                Some(json!({ "code": offer.code, "device_id": "dev-1", "device_name": "Pixel" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let auth = format!("Bearer {}", paired["token"].as_str().unwrap());
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/api/list_workspaces",
+                &[("authorization", auth.as_str())],
+                Some(json!({})),
+            ),
+        )
+        .await;
+        assert_ne!(s, StatusCode::UNAUTHORIZED, "токен должен пройти middleware");
+        // forget отзывает свой токен: следующий запрос уже 401
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/forget",
+                &[("authorization", auth.as_str())],
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["ok"], true);
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/forget",
+                &[("authorization", auth.as_str())],
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "отозванный токен больше не работает");
+    }
+
+    // ── app_cfg_set ──
+
+    /// Bearer сопряжённого устройства: тот же путь, что у приложения (offer → pair/complete).
+    async fn paired_auth(app: &Router, hub: &Arc<Hub>, device: &str) -> String {
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let (s, paired) = send(
+            app,
+            build(
+                "POST",
+                "/api/pair/complete",
+                &[],
+                Some(json!({ "code": offer.code, "device_id": device, "device_name": "Pixel" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        format!("Bearer {}", paired["token"].as_str().unwrap())
+    }
+
+    fn patched(
+        cur: harness::appcfg::AppCfg,
+        body: Value,
+    ) -> Result<harness::appcfg::AppCfg, String> {
+        apply_app_cfg_patch(cur, &body).map_err(|ApiError(m)| m)
+    }
+
+    #[test]
+    fn app_cfg_patch_keeps_fields_not_in_body_and_ignores_unknown_keys() {
+        let cur = harness::appcfg::AppCfg {
+            tts_enabled: true,
+            stt_auto_stop_ms: 700,
+            secretary_stt_mode: "auto".to_string(),
+            max_concurrent_tasks: 3,
+            ..Default::default()
+        };
+        let out = patched(
+            cur.clone(),
+            json!({ "tts_muted": true, "bogus": 1, "max_concurrent_tasks": 9 }),
+        )
+        .unwrap();
+        assert!(out.tts_muted);
+        assert!(out.tts_enabled, "ключ не из тела — значение прежнее");
+        assert_eq!(out.stt_auto_stop_ms, 700);
+        assert_eq!(out.secretary_stt_mode, "auto");
+        assert_eq!(out.max_concurrent_tasks, 3, "не настраивается с телефона");
+        // пустое тело — без изменений
+        let same = patched(cur, json!({})).unwrap();
+        assert!(same.tts_enabled && !same.tts_muted);
+        assert_eq!(same.stt_auto_stop_ms, 700);
+    }
+
+    #[test]
+    fn app_cfg_patch_applies_all_settable_keys() {
+        let out = patched(
+            harness::appcfg::AppCfg::default(),
+            json!({
+                "tts_enabled": false,
+                "tts_muted": true,
+                "secretary_stt_mode": "transcript",
+                "secretary_auto_send_voice": true,
+                "stt_auto_stop_ms": 1200
+            }),
+        )
+        .unwrap();
+        assert!(!out.tts_enabled && out.tts_muted && out.secretary_auto_send_voice);
+        assert_eq!(out.secretary_stt_mode, "transcript");
+        assert_eq!(out.stt_auto_stop_ms, 1200);
+    }
+
+    #[test]
+    fn app_cfg_patch_rejects_wrong_types_and_values() {
+        let cur = harness::appcfg::AppCfg::default();
+        for body in [
+            json!({ "tts_enabled": "yes" }),
+            json!({ "tts_muted": 1 }),
+            json!({ "secretary_auto_send_voice": null }),
+            json!({ "secretary_stt_mode": 7 }),
+            json!({ "secretary_stt_mode": "loud" }),
+            json!({ "stt_auto_stop_ms": "700" }),
+            json!({ "stt_auto_stop_ms": 700.5 }),
+            json!({ "stt_auto_stop_ms": -1 }),
+            json!({ "stt_auto_stop_ms": 50 }),
+            json!({ "stt_auto_stop_ms": 60000 }),
+            // один неверный ключ отклоняет всё тело, частичного применения нет
+            json!({ "tts_muted": true, "tts_enabled": "no" }),
+            json!([true]),
+        ] {
+            assert!(
+                patched(cur.clone(), body.clone()).is_err(),
+                "должно быть отказом: {body}"
+            );
+        }
+        let Err(msg) = patched(cur, json!({ "stt_auto_stop_ms": 50 })) else {
+            panic!("ожидался отказ")
+        };
+        assert!(msg.contains("stt_auto_stop_ms"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn app_cfg_set_requires_bearer_and_rejects_bad_bodies() {
+        let hub = test_hub("app-cfg-set");
+        let app = lan(&hub);
+        // без токена — 401 (тело даже не разбирается)
+        let (s, v) = send(
+            &app,
+            build("POST", "/api/app_cfg_set", &[], Some(json!({ "tts_muted": true }))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        assert_eq!(v["error"], "unauthorized");
+        let auth = paired_auth(&app, &hub, "dev-cfg").await;
+        // неверный тип при верном токене — 400 с текстом ошибки, запись не происходит
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/api/app_cfg_set",
+                &[("authorization", auth.as_str())],
+                Some(json!({ "tts_enabled": "yes" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(v["error"].as_str().is_some_and(|e| e.contains("tts_enabled")), "{v}");
+        // тело — не объект
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/api/app_cfg_set",
+                &[("authorization", auth.as_str())],
+                Some(json!([1, 2])),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn app_cfg_set_saves_partial_update() {
+        // путь настроек указываем во временную папку, а не в рабочую директорию тестов
+        let dir = tmp_dir("app-cfg-set-save");
+        harness::appcfg::init(&dir);
+        let hub = test_hub("app-cfg-set-save");
+        let app = lan(&hub);
+        let auth = paired_auth(&app, &hub, "dev-cfg-save").await;
+        let seed = harness::appcfg::AppCfg {
+            tts_enabled: true,
+            stt_auto_stop_ms: 700,
+            ..Default::default()
+        };
+        harness::appcfg::save(&seed).unwrap();
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/api/app_cfg_set",
+                &[("authorization", auth.as_str())],
+                Some(json!({ "tts_muted": true, "stt_auto_stop_ms": 900, "bogus": 1 })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["tts_muted"], true);
+        assert_eq!(v["tts_enabled"], true, "поле не из тела сохраняется");
+        assert_eq!(v["stt_auto_stop_ms"], 900);
+        // на диске то же, что вернули
+        let disk = harness::appcfg::load();
+        assert!(disk.tts_muted && disk.tts_enabled);
+        assert_eq!(disk.stt_auto_stop_ms, 900);
+    }
+
+    #[tokio::test]
+    async fn health_is_public_and_lan_accepts_any_host() {
+        let hub = test_hub("health");
+        let app = lan(&hub);
+        for host in ["10.0.2.2:8787", "evil.example", "pc.lan"] {
+            let (s, v) = send(&app, build("GET", "/api/health", &[("host", host)], None)).await;
+            assert_eq!(s, StatusCode::OK, "Host {host}");
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["app"], "moh");
+            assert_eq!(v["name"], "test-pc");
+            assert_eq!(v["pairing"], true);
+            assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+        }
+    }
+
+    #[tokio::test]
+    async fn lan_router_has_no_admin_routes() {
+        let hub = test_hub("no-admin");
+        let app = lan(&hub);
+        let (s, _) = send_raw(&app, build("POST", "/admin/offer", &[], Some(json!({})))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = send_raw(&app, build("GET", "/admin/devices", &[], None)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = send_raw(&app, build("GET", "/pair", &[], None)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = send_raw(&app, build("POST", "/admin/regenerate_cert", &[], None)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn pair_complete_maps_errors_to_statuses() {
+        let hub = test_hub("pair-errors");
+        let app = lan(&hub);
+        // кода ещё нет
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/complete",
+                &[],
+                Some(json!({ "code": "123456", "device_id": "dev-1", "device_name": "P" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE);
+        assert_eq!(v["error"], "expired");
+        // неверный идентификатор устройства — 400, попытка не тратится
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/complete",
+                &[],
+                Some(json!({ "code": "123456", "device_id": "bad id!", "device_name": "P" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        // offer есть, код неверный — 401 с остатком попыток
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let wrong = if offer.code == "000000" { "000001" } else { "000000" };
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/api/pair/complete",
+                &[],
+                Some(json!({ "code": wrong, "device_id": "dev-1", "device_name": "P" })),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        assert_eq!(v["error"], "bad_code");
+        assert_eq!(v["attempts_left"], pairing::MAX_ATTEMPTS as u64 - 1);
+    }
+
+    // ── Admin: Host, секрет, маршруты ──
+
+    #[tokio::test]
+    async fn admin_rejects_wrong_secret_and_wrong_host() {
+        let hub = test_hub("admin-guard");
+        let app = admin(&hub);
+        let good_host = ("host", "localhost:8788");
+
+        // нет секрета
+        let (s, _) = send(
+            &app,
+            build("POST", "/admin/offer", &[good_host], Some(json!({}))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        // неверный секрет
+        let (s, _) = send(
+            &app,
+            build(
+                "POST",
+                "/admin/offer",
+                &[good_host, ("x-moh-admin", "wrong")],
+                Some(json!({})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        // DNS rebinding: чужой Host даже с верным секретом
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/admin/offer",
+                &[("host", "evil.example:8788"), ("x-moh-admin", "test-admin-secret")],
+                Some(json!({})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::MISDIRECTED_REQUEST);
+        assert_eq!(v["error"], "bad_host");
+        // другой порт не считается своим
+        let (s, _) = send(
+            &app,
+            build(
+                "GET",
+                "/admin/devices",
+                &[("host", "127.0.0.1:9999"), ("x-moh-admin", "test-admin-secret")],
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::MISDIRECTED_REQUEST);
+        // страница тоже закрыта для чужого Host
+        let (s, _) = send_raw(&app, build("GET", "/pair", &[("host", "evil.example:8788")], None)).await;
+        assert_eq!(s, StatusCode::MISDIRECTED_REQUEST);
+        // верные Host и секрет
+        let (s, v) = send(
+            &app,
+            build(
+                "POST",
+                "/admin/offer",
+                &[("host", "127.0.0.1:8788"), ("x-moh-admin", "test-admin-secret")],
+                Some(json!({})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let code = v["code"].as_str().unwrap();
+        assert_eq!(code.len(), 6);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(v["ttl_s"], 120);
+        assert_eq!(v["fingerprint"], "ab".repeat(32));
+        assert_eq!(v["port"], 8787);
+        assert_eq!(v["qr"].as_array().unwrap().len(), v["addresses"].as_array().unwrap().len());
+        assert_eq!(v["qr_svg"].as_array().unwrap().len(), v["qr"].as_array().unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn admin_page_embeds_secret_and_loads_nothing_external() {
+        let hub = test_hub("page");
+        let app = admin(&hub);
+        let (s, html) = send_raw(&app, build("GET", "/pair", &[("host", "localhost:8788")], None)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(html.contains("\"test-admin-secret\""), "секрет вшит в страницу");
+        assert!(!html.contains("__ADMIN_SECRET__"), "плейсхолдер заменён");
+        assert!(!html.contains("src=\"http"), "нет внешних скриптов и картинок");
+        assert!(!html.contains("href=\"http"), "нет внешних стилей и ссылок");
+        assert!(!html.contains("<script src"), "скрипт встроен");
+    }
+
+    #[tokio::test]
+    async fn admin_revoke_and_devices_list() {
+        let hub = test_hub("admin-revoke");
+        let app = admin(&hub);
+        let mut rx = hub.pairing.subscribe();
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        hub.pairing
+            .complete(&offer.code, "dev-1", "Pixel", now_ms())
+            .unwrap();
+        // список без хэшей токенов
+        let auth = [("host", "127.0.0.1:8788"), ("x-moh-admin", "test-admin-secret")];
+        let (s, v) = send(&app, build("GET", "/admin/devices", &auth, None)).await;
+        assert_eq!(s, StatusCode::OK);
+        let text = v.to_string();
+        assert!(text.contains("dev-1"));
+        assert!(!text.contains("token"), "в списке нет полей токенов");
+        assert!(!text.contains("token_sha256"), "в списке нет хэшей");
+        // отзыв известного устройства
+        let (s, _) = send(
+            &app,
+            build("POST", "/admin/revoke", &auth, Some(json!({ "device_id": "dev-1" }))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(rx.try_recv().unwrap(), Revoke::Device("dev-1".into()));
+        // повторный отзыв — 404
+        let (s, _) = send(
+            &app,
+            build("POST", "/admin/revoke", &auth, Some(json!({ "device_id": "dev-1" }))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    // ── Формат событий и WS ──
+
+    #[test]
+    fn frame_carries_seq_ts_name_and_payload() {
+        let f = encode_frame(7, "moh://event", json!({ "a": 1 }));
+        assert_eq!(f.seq, 7);
+        let v: Value = serde_json::from_str(&f.text).unwrap();
+        assert_eq!(v["seq"], 7);
+        assert_eq!(v["name"], "moh://event");
+        assert_eq!(v["payload"]["a"], 1);
+        assert!(v["ts"].as_u64().unwrap() > 1_600_000_000_000, "ts в миллисекундах");
+    }
+
+    #[test]
+    fn bus_send_assigns_increasing_seq() {
+        let mut rx = bus().subscribe();
+        bus_send("test://first", json!(1));
+        bus_send("test://second", json!(2));
+        let a = rx.try_recv().unwrap();
+        let b = rx.try_recv().unwrap();
+        assert_eq!(b.seq, a.seq + 1);
+        let va: Value = serde_json::from_str(&a.text).unwrap();
+        assert_eq!(va["name"], "test://first");
+        assert_eq!(va["seq"], a.seq);
+    }
+
+    #[tokio::test]
+    async fn slow_subscriber_gets_lagged_then_keeps_streaming() {
+        // ёмкость 4: десять кадров без чтения → подписчик отстал на 6
+        let (tx, rx) = broadcast::channel::<Frame>(4);
+        let (_rev_tx, rev_rx) = broadcast::channel::<Revoke>(8);
+        for seq in 1..=10u64 {
+            tx.send(encode_frame(seq, "test://n", json!({ "n": seq }))).unwrap();
+        }
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
+        let task = tokio::spawn(pump_bus(rx, rev_rx, "dev-a".to_string(), out_tx));
+
+        let lagged = next_json(&mut out_rx).await;
+        assert_eq!(lagged["name"], "moh://lagged");
+        assert_eq!(lagged["payload"]["missed"], 6);
+        // после отставания поток идёт дальше: актуальные кадры 7..10
+        for expect in 7..=10u64 {
+            let v = next_json(&mut out_rx).await;
+            assert_eq!(v["seq"], expect);
+        }
+        // и новые кадры тоже доходят
+        tx.send(encode_frame(11, "test://n", json!({}))).unwrap();
+        assert_eq!(next_json(&mut out_rx).await["seq"], 11);
+        // шина закрыта — цикл завершается
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("цикл должен завершиться после закрытия шины")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn revocation_closes_socket_with_4401() {
+        let (tx, rx) = broadcast::channel::<Frame>(16);
+        let (rev_tx, rev_rx) = broadcast::channel::<Revoke>(16);
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
+        let task = tokio::spawn(pump_bus(rx, rev_rx, "dev-a".to_string(), out_tx));
+
+        tx.send(encode_frame(1, "test://n", json!({}))).unwrap();
+        assert_eq!(next_json(&mut out_rx).await["seq"], 1);
+        // отзыв другого устройства сокет не трогает
+        rev_tx.send(Revoke::Device("dev-b".into())).unwrap();
+        tx.send(encode_frame(2, "test://n", json!({}))).unwrap();
+        assert_eq!(next_json(&mut out_rx).await["seq"], 2);
+        // отзыв нашего устройства: close 4401, после него цикл завершается
+        rev_tx.send(Revoke::Device("dev-a".into())).unwrap();
+        let msg = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+            .await
+            .expect("close-кадр должен прийти")
+            .expect("очередь открыта");
+        match msg {
+            Message::Close(Some(cf)) => assert_eq!(u16::from(cf.code), 4401),
+            other => panic!("ожидался close 4401, пришло {other:?}"),
+        }
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("цикл завершился")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn revoke_all_closes_every_socket() {
+        let (_tx, rx) = broadcast::channel::<Frame>(16);
+        let (rev_tx, rev_rx) = broadcast::channel::<Revoke>(16);
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
+        let task = tokio::spawn(pump_bus(rx, rev_rx, "dev-z".to_string(), out_tx));
+        rev_tx.send(Revoke::All).unwrap();
+        let msg = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+            .await
+            .expect("close-кадр")
+            .expect("очередь открыта");
+        match msg {
+            Message::Close(Some(cf)) => assert_eq!(u16::from(cf.code), 4401),
+            other => panic!("ожидался close 4401, пришло {other:?}"),
+        }
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+    }
+
+    // ── Прочее ──
+
+    #[test]
+    fn pair_url_has_contract_format() {
+        assert_eq!(
+            pair_url("192.168.1.5", 8787, "123456", "abcd"),
+            "moh://pair?v=1&h=192.168.1.5&p=8787&c=123456&fp=abcd"
+        );
+    }
+
+    #[test]
+    fn lan_addresses_prefer_private_and_drop_non_lan() {
+        let ips: Vec<IpAddr> = [
+            "127.0.0.1",
+            "169.254.10.1",
+            "0.0.0.0",
+            "8.8.8.8",
+            "192.168.1.10",
+            "10.0.0.5",
+            "192.168.1.10",
+            "::1",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        let got: Vec<String> = select_lan_v4(&ips).iter().map(|a| a.to_string()).collect();
+        assert_eq!(got, vec!["10.0.0.5", "192.168.1.10", "8.8.8.8"]);
+    }
+
+    #[test]
+    fn bearer_header_parsing() {
+        let mk = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::AUTHORIZATION, v.parse().unwrap());
+            h
+        };
+        assert_eq!(bearer_of(&mk("Bearer abc")).as_deref(), Some("abc"));
+        assert_eq!(bearer_of(&mk("bearer   abc ")).as_deref(), Some("abc"));
+        assert_eq!(bearer_of(&mk("Basic abc")), None);
+        assert_eq!(bearer_of(&mk("Bearer ")), None);
+        assert_eq!(bearer_of(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn device_id_and_name_are_sanitized() {
+        assert!(valid_device_id("7f3c2a10-aaaa-4bbb-8ccc-0123456789ab"));
+        assert!(!valid_device_id(""));
+        assert!(!valid_device_id("a b"));
+        assert!(!valid_device_id(&"x".repeat(65)));
+        assert_eq!(clean_device_name("  Pixel\u{7} 8 "), "Pixel 8");
+        assert_eq!(clean_device_name("   "), "Телефон");
+        assert_eq!(clean_device_name(&"я".repeat(150)).chars().count(), 100);
+    }
+
+    // ── Настоящий TLS-сокет: WS-апгрейд, Host и отпечаток ──
+
+    /// Клиент с закреплением по отпечатку (как Android): имя хоста и цепочку не проверяем,
+    /// отпечаток DER-сертификата — единственный якорь. Подписи TLS здесь не проверяются (тест).
+    #[derive(Debug)]
+    struct PinnedFingerprint(String);
+
+    impl rustls::client::danger::ServerCertVerifier for PinnedFingerprint {
+        fn verify_server_cert(
+            &self,
+            end_entity: &rustls::pki_types::CertificateDer<'_>,
+            _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+            _server_name: &rustls::pki_types::ServerName<'_>,
+            _ocsp: &[u8],
+            _now: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            if tls::fingerprint_of_der(end_entity.as_ref()) == self.0 {
+                Ok(rustls::client::danger::ServerCertVerified::assertion())
+            } else {
+                Err(rustls::Error::General("отпечаток не совпал".into()))
+            }
+        }
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &rustls::pki_types::CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &rustls::pki_types::CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            vec![
+                rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+                rustls::SignatureScheme::RSA_PSS_SHA256,
+                rustls::SignatureScheme::ED25519,
+            ]
+        }
+    }
+
+    fn tls_connect(
+        addr: SocketAddr,
+        fingerprint: &str,
+    ) -> rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream> {
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedFingerprint(fingerprint.to_string())))
+        .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let sock = std::net::TcpStream::connect(addr).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        rustls::StreamOwned::new(conn, sock)
+    }
+
+    fn ws_request(host: &str, path: &str, bearer: Option<&str>) -> String {
+        let auth = bearer
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{auth}\r\n"
+        )
+    }
+
+    /// Заголовки ответа до пустой строки.
+    fn read_head(s: &mut impl Read) -> String {
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            s.read_exact(&mut byte).expect("ответ сервера");
+            buf.push(byte[0]);
+            if buf.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
+    /// Один текстовый кадр от сервера (без маски): возвращает (name, payload).
+    fn read_ws_event(s: &mut impl Read) -> (String, Value) {
+        let mut hdr = [0u8; 2];
+        s.read_exact(&mut hdr).expect("заголовок кадра");
+        assert_eq!(hdr[0] & 0x0f, 0x1, "ожидался текстовый кадр");
+        assert_eq!(hdr[1] & 0x80, 0, "от сервера кадр без маски");
+        let len = match hdr[1] & 0x7f {
+            126 => {
+                let mut b = [0u8; 2];
+                s.read_exact(&mut b).unwrap();
+                u16::from_be_bytes(b) as usize
+            }
+            127 => {
+                let mut b = [0u8; 8];
+                s.read_exact(&mut b).unwrap();
+                u64::from_be_bytes(b) as usize
+            }
+            n => n as usize,
+        };
+        let mut payload = vec![0u8; len];
+        s.read_exact(&mut payload).unwrap();
+        let v: Value = serde_json::from_slice(&payload).expect("JSON кадра");
+        (v["name"].as_str().unwrap_or("").to_string(), v["payload"].clone())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ws_over_tls_accepts_any_host_and_needs_token() {
+        let dir = tmp_dir("wss");
+        let ident = tls::regenerate(&dir.join("tls")).unwrap();
+        let cfg = RustlsConfig::from_config(tls::server_config(&ident).unwrap());
+        let hub = Arc::new(Hub {
+            pairing: Pairing::open(dir.join("devices.json")).unwrap(),
+            admin_secret: "test-admin-secret".to_string(),
+            lan_port: 8787,
+            admin_port: 8788,
+            tls_dir: dir.join("tls"),
+            tls: Some(cfg.clone()),
+            fingerprint: RwLock::new(ident.fingerprint.clone()),
+            computer_name: "test-pc".to_string(),
+        });
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let token = hub
+            .pairing
+            .complete(&offer.code, "dev-ws", "Pixel", now_ms())
+            .unwrap()
+            .token;
+
+        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let addr = std_listener.local_addr().unwrap();
+        let app = lan_router(
+            Ctx {
+                app: None,
+                hub: hub.clone(),
+            },
+            None,
+        );
+        let server = tokio::spawn(
+            axum_server::from_tcp_rustls(std_listener, cfg).serve(app.into_make_service()),
+        );
+
+        let fp = ident.fingerprint.clone();
+        let bearer_token = token.clone();
+        let query_token = token.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // 1) без токена: TLS проходит, апгрейд отклонён 401
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(ws_request("evil.example:8787", "/ws", None).as_bytes())
+                .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 401"), "без токена: {head}");
+            drop(s);
+
+            // 2) Bearer-заголовок, Host произвольный (IP эмулятора, чужое имя): 101
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(ws_request("10.0.2.2:8787", "/ws", Some(&bearer_token)).as_bytes())
+                .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 101"), "Bearer + Host 10.0.2.2: {head}");
+            // событие шины доходит по TLS-сокету
+            bus_send("test://ws-tls", json!({ "hello": 1 }));
+            loop {
+                let (name, payload) = read_ws_event(&mut s);
+                if name == "test://ws-tls" {
+                    assert_eq!(payload["hello"], 1);
+                    break;
+                }
+            }
+            drop(s);
+
+            // 3) браузерный вариант: токен в ?access_token=, Host без порта: 101
+            let path = format!("/ws?access_token={query_token}");
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(ws_request("pc.lan", &path, None).as_bytes()).unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 101"), "?access_token: {head}");
+        })
+        .await;
+        server.abort();
+        result.expect("сценарий WS по TLS");
+    }
+
+    #[test]
+    fn qr_svg_is_rendered_server_side() {
+        let svg = qr_svg_of("moh://pair?v=1&h=10.0.0.5&p=8787&c=000001&fp=ab").unwrap();
+        assert!(svg.contains("<svg"));
+    }
 }

@@ -40,10 +40,12 @@ export function Sheet({
 /** Подтверждение действия (удаление и т.п.). */
 export function Confirm({
   text,
+  yesLabel = "Удалить",
   onYes,
   onNo,
 }: {
   text: string;
+  yesLabel?: string;
   onYes: () => void;
   onNo: () => void;
 }) {
@@ -56,7 +58,7 @@ export function Confirm({
             Отмена
           </button>
           <button className="btn danger" onClick={onYes}>
-            Удалить
+            {yesLabel}
           </button>
         </div>
       </div>

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Флоат-ассистент — мокап трёх состояний</title>
+<style>
+  /* имитация рабочего стола: флоат живёт у правого края экрана */
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 20% 10%, #24304d 0%, transparent 60%),
+      radial-gradient(900px 500px at 70% 90%, #1d3a35 0%, transparent 55%),
+      #10131c;
+  }
+  .hint {
+    position: fixed;
+    left: 14px;
+    bottom: 10px;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 12px;
+    user-select: none;
+    max-width: 62ch;
+  }
+  .hint b { color: rgba(255, 255, 255, 0.65); }
+  .demo-btn {
+    position: fixed;
+    left: 14px;
+    top: 14px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #e8eaf2;
+    border-radius: 10px;
+    padding: 7px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .demo-btn:hover { background: rgba(255, 255, 255, 0.14); }
+
+  /* верх панели: панель и «тянучка» привязаны к одной и той же высоте,
+     поэтому состояния не прыгают по вертикали */
+  :root { --panel-h: 560px; --panel-top: calc(50% - var(--panel-h) / 2); }
+
+  /* ══ одна боковая панелька для скрытого и уведомления ══
+     скрыта — прозрачная полоска 5px; уведомление — та же панелька выдвигается
+     из края в иконку. Высота и верх одинаковые в обоих состояниях → ничего
+     не прыгает, движение только по горизонтали (выдвигание из экрана) */
+  .rail {
+    position: fixed;
+    right: 0;
+    top: var(--panel-top);
+    height: 56px;
+    width: 5px;                       /* свёрнутая: тонкая полоска, цвет читаемый */
+    background: rgba(232, 234, 242, 0.75);
+    border-radius: 8px 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    cursor: pointer;
+    overflow: hidden;
+    transition: width 0.22s ease, background 0.22s ease;
+    z-index: 5;
+  }
+  .rail:hover { background: rgba(232, 234, 242, 0.45); }
+  /* когда панель открыта — тянучка прячется (возвращается при сворачивании) */
+  .rail.tucked { opacity: 0; pointer-events: none; transition: opacity 0.15s ease; }
+  /* выдвинулась как уведомление: та же высота и та же полупрозрачная
+     светлая плашка, что и у скрытой полоски (жёлтый фон был от.demo-тона) */
+  .rail.notify { width: 56px; background: rgba(232, 234, 242, 0.85); }
+  .rail.notify:hover { background: rgba(232, 234, 242, 0.95); }
+  .rail-icon {
+    width: 56px;
+    font-size: 22px;
+    text-align: center;
+    color: #16324f;
+    opacity: 0;
+    transition: opacity 0.16s ease 0.06s;
+    user-select: none;
+  }
+  .rail.notify .rail-icon { opacity: 1; }
+  .rail.notify.tone-question .rail-icon { color: #713f12; }
+  .rail.notify.tone-error .rail-icon { color: #7f1d1d; }
+
+  /* ══ состояние 1: открытая панель у правого края ══ */
+  .float-root {
+    position: fixed;
+    right: 0;
+    top: var(--panel-top);
+    width: 340px;
+    height: var(--panel-h);
+    display: flex;
+    flex-direction: column;
+    background: rgba(18, 20, 28, 0.94);
+    color: #e8eaf2;
+    border-radius: 14px 0 0 14px; /* скруглены только левые углы: панель у края */
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-right: none;
+    box-shadow: -14px 12px 44px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    /* закрыта: уезжает за правый край. Переход работает в обе стороны —
+       и появление, и сворачивание анимированы (display:none рвал бы уход) */
+    transform: translateX(calc(100% + 24px));
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.2s ease, opacity 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .float-root.open {
+    transform: translateX(0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+
+  /* шапка: перетаскиваемая зона + × («свернуть», не закрыть) */
+  .float-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    user-select: none;
+    flex: 0 0 auto;
+    cursor: grab;
+  }
+  .float-title { font-weight: 600; font-size: 12px; letter-spacing: 0.4px; opacity: 0.85; }
+  .float-x {
+    border: 0; background: transparent; color: #aab; font-size: 18px; line-height: 1;
+    cursor: pointer; padding: 2px 8px; border-radius: 8px;
+  }
+  .float-x:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+
+  /* полоса активных задач */
+  .float-tasks {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 8px 0;
+    max-height: 9.5em;
+    overflow-y: auto;
+  }
+  .float-task {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 12px;
+  }
+  .float-task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .float-task-stage { opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+  .float-task-prog { flex: 0 0 auto; font-variant-numeric: tabular-nums; opacity: 0.9; display: inline-flex; align-items: center; gap: 5px; }
+
+  /* «делается сейчас» — кружащийся жёлтый круг */
+  .spin {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    border: 2px solid rgba(217, 179, 86, 0.25);
+    border-top-color: #d9b356;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* лента сообщений */
+  .float-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .float-msg { white-space: pre-wrap; word-break: break-word; padding: 7px 10px; border-radius: 10px; max-width: 92%; }
+  .float-user { align-self: flex-end; background: #2f6feb33; border: 1px solid #2f6feb66; }
+  .float-assistant { align-self: flex-start; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.09); }
+  .cursor { opacity: 0.7; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* чип голосовой записи */
+  .float-voicechip {
+    display: flex; align-items: center; gap: 6px;
+    align-self: flex-start; font-size: 12px;
+    padding: 1px 8px; border-radius: 999px;
+    background: #2f6feb22; border: 1px solid #2f6feb55;
+    margin: 0 10px; flex: 0 0 auto; width: fit-content;
+  }
+  .float-voicechip button { border: 0; background: transparent; color: #f87171; cursor: pointer; font-size: 12px; padding: 0 2px; }
+
+  /* карточка вопроса */
+  .float-ask {
+    flex: 0 0 auto; margin: 8px 8px 0; padding: 8px 9px;
+    border-radius: 10px; background: rgba(234, 179, 8, 0.12);
+    border: 1px solid rgba(234, 179, 8, 0.5);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .float-ask-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+  .float-ask-head button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 14px; }
+  .float-ask-q { font-size: 12px; white-space: pre-wrap; }
+  .float-ask-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .float-ask-opts button {
+    border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06);
+    color: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .float-ask-opts button:hover { background: rgba(255, 255, 255, 0.14); }
+  .float-ask-row { display: flex; gap: 5px; }
+  .float-ask-row input {
+    flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.06); color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;
+    padding: 5px 8px; font: inherit; outline: none;
+  }
+  .float-ask-row button { flex: 0 0 auto; width: 30px; border: 0; border-radius: 8px; background: #2f6feb; color: #fff; cursor: pointer; }
+
+  /* ввод */
+  .float-foot {
+    flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px;
+    padding: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .float-inputrow { display: flex; gap: 6px; align-items: flex-end; }
+  .float-inputrow textarea {
+    flex: 1; resize: none; background: rgba(255, 255, 255, 0.06); color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;
+    padding: 6px 8px; font: inherit; outline: none;
+  }
+  .float-inputrow textarea:focus { border-color: #2f6feb; }
+  .float-mic {
+    flex: 0 0 auto; width: 34px; height: 34px;
+    border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06); color: inherit; font-size: 15px; cursor: pointer;
+  }
+  .float-mic:hover { background: rgba(255, 255, 255, 0.12); }
+  .float-mic.rec { background: #b91c1c; border-color: #b91c1c; color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+  .float-send {
+    flex: 0 0 auto; width: 34px; height: 34px; border: 0; border-radius: 8px;
+    background: #2f6feb; color: #fff; font-size: 16px; cursor: pointer;
+  }
+
+  .float-body::-webkit-scrollbar, .float-tasks::-webkit-scrollbar { width: 6px; }
+  .float-body::-webkit-scrollbar-thumb, .float-tasks::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.15); border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+
+<button class="demo-btn" id="demoNotify">🔔 показать уведомление (демо)</button>
+<div class="hint">
+  <b>×</b> — сворачивает в тонкую полоску у края (не закрывает) ·
+  <b>клик по полоске</b> — раскрывает панель ·
+  <b>уведомление</b> — та же полоска выдвигается в иконку на ~4 с и возвращается обратно;
+  верх и высота у всех состояний одни, ничего не прыгает
+</div>
+
+<!-- одна боковая панелька: скрытое состояние (5px) и уведомление (выдвигается в иконку) -->
+<div class="rail" id="rail" title="развернуть ассистента">
+  <span class="rail-icon" id="railIcon">✅</span>
+</div>
+
+<!-- состояние 1: открытая панель -->
+<div class="float-root" id="panel">
+  <header class="float-head">
+    <span class="float-title">Ассистент</span>
+    <button class="float-x" id="collapse" title="свернуть к краю (не закрывать)">×</button>
+  </header>
+
+  <div class="float-tasks">
+    <div class="float-task" title="Переписать STT на новый движок">
+      <span class="float-task-title">⚙ Переписать STT</span>
+      <span class="float-task-stage">▸ правлю tests</span>
+      <span class="float-task-prog"><span class="spin"></span>2/3</span>
+    </div>
+  </div>
+
+  <div class="float-body">
+    <div class="float-msg float-user">проверь, как собирается проект</div>
+    <div class="float-msg float-assistant">Собрал: cargo check прошёл, 170 тестов зелёные. Остался один шаг — прогон vitest.<span class="cursor">▌</span></div>
+  </div>
+
+  <div class="float-voicechip">
+    <span>🎙 запись ≈4 с</span>
+    <button title="убрать запись">✕</button>
+  </div>
+
+  <div class="float-ask">
+    <div class="float-ask-head">
+      <span>❓ проект «Moh» ждёт ответа</span>
+      <button title="скрыть">×</button>
+    </div>
+    <div class="float-ask-q">Куда положить скриншоты проверки — в temp/ или в Project_Docs/?</div>
+    <div class="float-ask-opts">
+      <button>temp/</button>
+      <button>Project_Docs/</button>
+    </div>
+    <div class="float-ask-row">
+      <input placeholder="свой ответ…">
+      <button>↑</button>
+    </div>
+  </div>
+
+  <footer class="float-foot">
+    <div class="float-inputrow">
+      <textarea rows="2" placeholder="Сообщение… (Enter — отправить)"></textarea>
+      <button class="float-mic rec" title="идёт запись — нажми, чтобы остановить">⏹</button>
+      <button class="float-send" title="отправить">↑</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+  // панелька-ручка (скрытое + уведомление) и открытая панель привязаны к одному
+  // верху и высоте (--panel-top/--panel-h), поэтому переходы между состояниями
+  // идут только по горизонтали — без вертикальных прыжков
+  const panel = document.getElementById("panel");
+  const rail = document.getElementById("rail");
+  const railIcon = document.getElementById("railIcon");
+  let notifyTimer = 0;
+
+  function open() {
+    panel.classList.add("open");
+    rail.classList.remove("notify");
+    rail.classList.add("tucked");
+    window.clearTimeout(notifyTimer);
+  }
+  function collapse() {
+    panel.classList.remove("open");
+    rail.classList.remove("notify");
+    rail.classList.remove("tucked");
+    window.clearTimeout(notifyTimer);
+  }
+  function notify(tone, icon) {
+    panel.classList.remove("open");
+    rail.className = "rail notify" + (tone ? ` tone-${tone}` : "");
+    railIcon.textContent = icon;
+    notifyTimer = window.setTimeout(collapse, 4000);
+  }
+
+  // × — сворачиваем в полоску, а не закрываем
+  document.getElementById("collapse").addEventListener("click", collapse);
+  // клик по полоске (или по выдвинутому уведомлению) — открываем панель
+  rail.addEventListener("click", open);
+
+  // демо уведомления: та же полоска выдвигается в иконку на 4 секунды
+  document.getElementById("demoNotify").addEventListener("click", () => notify(null, "✅"));
+
+  // старт: открытое состояние
+  open();
+</script>
+</body>
+</html>

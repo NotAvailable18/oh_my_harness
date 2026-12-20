@@ -75,3 +75,18 @@ vite.config.ts  — dev :5174, прокси /api и /ws в :8787
 ask_user.rs, compaction.rs, exec_powershell.rs, exec_ram.rs, fake_turn.rs,
 loop_guard.rs, round_cap.rs, shot_resize_live.rs, stt.rs, todo_autorun.rs
 ```
+
+## Мост и Android (дополнение)
+
+```
+src-tauri/src/tls.rs          — самоподписанный сертификат ECDSA P-256, отпечаток SHA-256 от DER
+src-tauri/src/pairing.rs      — коды сопряжения, device-токены (только хэши), devices.json, отзыв
+src-tauri/src/mdns.rs         — анонс _moh._tcp.local. (fp, name, v=1)
+src-tauri/src/pair_page.html  — страница /pair (admin, 127.0.0.1:8788)
+android/app/src/main/java/com/moh/companion/
+  net/      MohHttp, MohSocket (WS, закрепление TLS), PinnedTls, Discovery (mDNS), dto/
+  data/     репозитории по доменам (команды api.rs), local/: TokenVault, PairingStore, EventLog
+  notify/   NotifyMapper, NotifyPolicy, NotifyPoster, ConnectionService, BootReceiver
+  pairing/  parsePairingUri, PairingController
+  ui/       chat/, assistant/, tasks/, notes/, projects/, profiles/, settings/, more/, pairing/, nav/
+```

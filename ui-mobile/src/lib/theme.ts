@@ -9,7 +9,7 @@
 export type ThemeMode = "auto" | "light" | "dark";
 
 const KEY = "mohm.theme";
-const DARK_BG = "#0e1015";
+const DARK_BG = "#17111f";
 const LIGHT_BG = "#eef1f6";
 
 export function getMode(): ThemeMode {

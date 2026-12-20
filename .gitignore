@@ -27,3 +27,29 @@ src-tauri/gen/
 
 # временный tauri-проект для проверки add_child/data-url
 probe/
+
+# Live2D: Р°СЃСЃРµС‚С‹ РјРѕРґРµР»РµР№ Рё СЏРґСЂРѕ Cubism (Р»РёС†РµРЅР·РёСЏ Live2D, РІ git РЅРµ РєРѕРјРјРёС‚РёРј)
+src-tauri/resources/live2d/
+ui/public/live2d/
+
+# Android (android/): СЃР±РѕСЂРєР°, Р»РѕРєР°Р»СЊРЅС‹Р№ РїСѓС‚СЊ SDK, РєР»СЋС‡Рё РїРѕРґРїРёСЃРё
+android/build/
+android/.gradle/
+android/local.properties
+android/app/build/
+*.jks
+keystore.properties
+# isolated verification build cache
+target-verify/
+# downloaded external pages (may contain API keys)
+downloads/
+
+# временный профиль chrome из самопроверки UI
+ui/.tmp-build/
+
+# данные kotlin-компилятора
+android/.kotlin/
+# отладочные скриншоты проверки UI
+/composer_crop.png
+/rail_check.png
+/rail_now.png

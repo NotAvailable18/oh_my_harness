@@ -6994,3 +6994,73 @@ body,
   flex-wrap: wrap;
   margin-top: 0.2rem;
 }
+
+/* ─── вкладка «Телефон»: QR-сопряжение, список устройств ─── */
+.phone-offer {
+  display: flex;
+  gap: 1.2rem;
+  align-items: flex-start;
+  margin-top: 0.6rem;
+}
+
+.phone-qr {
+  flex: none;
+  width: 15rem;
+  background: #fff;
+  border-radius: 0.8rem;
+  padding: 0.6rem;
+}
+
+.phone-qr svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.phone-offer-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.phone-offer-side p {
+  margin: 0;
+}
+
+.phone-code {
+  font: 600 1.6rem var(--mono);
+  letter-spacing: 0.35rem;
+  color: #fff;
+}
+
+.phone-devices {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.phone-devices th,
+.phone-devices td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+}
+
+.phone-devices th {
+  color: var(--text-3);
+  font-weight: 550;
+}
+
+.phone-devices .btn {
+  padding: 0.3rem 0.8rem;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 46rem) {
+  .phone-offer {
+    flex-direction: column;
+  }
+}

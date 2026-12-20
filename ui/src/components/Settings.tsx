@@ -4,6 +4,8 @@ import type { AppCfg, GuiSettings, ModelInfo, Provider, SttStatus, ToolEntry, Tt
 import { group } from "../lib/format";
 import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 import { orderedProviders, defaultModelId } from "./ModelPicker";
+import PetSettings from "./PetSettings";
+import PhoneSettings from "./PhoneSettings";
 
 interface Props {
   settings: GuiSettings;
@@ -17,10 +19,10 @@ interface Props {
   initialTab?: SettingsTab;
 }
 
-export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui";
+export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui" | "character" | "phone";
 type Tab = SettingsTab;
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки", character: "Персонаж", phone: "Телефон" };
 /* пресеты фона в индиго-гамме редизайна (мокап UI_Plan) */
 const SWATCHES = ["#2a2a40", "#232336", "#31314a", "#262639", "#2e2e44"];
 
@@ -264,6 +266,9 @@ export default function Settings(p: Props) {
           <button className={tab === "secretary" ? "on" : ""} onClick={() => setTab("secretary")}>
             <span className="nico" aria-hidden="true">✉</span> Ассистент
           </button>
+          <button className={tab === "character" ? "on" : ""} onClick={() => setTab("character")}>
+            <span className="nico" aria-hidden="true">☺</span> Персонаж
+          </button>
           <button className={tab === "tts" ? "on" : ""} onClick={() => setTab("tts")}>
             <span className="nico" aria-hidden="true">🔊</span> TTS
           </button>
@@ -278,6 +283,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "genui" ? "on" : ""} onClick={() => setTab("genui")}>
             <span className="nico" aria-hidden="true">▦</span> Карточки
+          </button>
+          <button className={tab === "phone" ? "on" : ""} onClick={() => setTab("phone")}>
+            <span className="nico" aria-hidden="true">📱</span> Телефон
           </button>
         </nav>
 
@@ -549,7 +557,8 @@ export default function Settings(p: Props) {
               <div className="field">
                 <label>Как ассистент понимает голосовые записи</label>
                 <select value={cfgDraft.secretary_stt_mode ?? "auto"} onChange={(e) => patchCfg((c) => (c.secretary_stt_mode = e.target.value))}>
-                  <option value="auto">авто</option>
+                  <option value="auto">авто (модель слышит → аудио; иначе расшифровка)</option>
+                  <option value="transcript">расшифровать и отправить транскрипт + файл</option>
                   <option value="insert">в поле ввода</option>
                   <option value="tool">через инструмент</option>
                   <option value="off">выключено</option>
@@ -559,9 +568,11 @@ export default function Settings(p: Props) {
                     ? "в поле ввода — STT-сервер расшифровывает запись, текст ложится в поле для правки перед отправкой."
                     : cfgDraft.secretary_stt_mode === "tool"
                       ? "через инструмент — запись уходит вложением, ассистент расшифровывает её сам инструментом transcribe."
+                      : cfgDraft.secretary_stt_mode === "transcript"
+                        ? "расшифровать и отправить транскрипт + файл — бэкенд сам расшифровывает запись (нужен включённый STT) и в чат уходят транскрипт и голосовой файл. Аудио модели не отправляется, поэтому галка «принимает аудио» не нужна."
                       : cfgDraft.secretary_stt_mode === "off"
                         ? "выключено — запись уходит вложением как есть, без обработки."
-                        : "авто — если модель поддерживает аудио, запись отдаётся ей; иначе бэкенд расшифровывает её и отправляет в сессию транскрипт с закреплённым аудиофайлом."}
+                        : "авто — если модель слышит аудио, запись уходит ей как есть. Иначе, при включённом STT, бэкенд расшифровывает запись до отправки, и в чат уходят транскрипт и прикреплённый аудиофайл. Без STT уходит только файл."}
                 </p>
               </div>
               <div className="field">
@@ -794,6 +805,8 @@ export default function Settings(p: Props) {
             </>
           )}
 
+          {tab === "character" && <PetSettings />}
+          {tab === "phone" && <PhoneSettings backend={p.backend} />}
           {tab === "genui" && (
             <>
               <div className="field">

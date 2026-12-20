@@ -39,10 +39,12 @@ export default function TasksTab({
     invoke<TaskType[]>("task_types_list").then(setTypes).catch(() => {});
   }, [refresh]);
 
-  // ядро шлёт события об изменениях задач — перечитываем список
+  // ядро шлёт события об изменениях задач — перечитываем список; moh://lagged — события потеряны
   useEffect(() => {
     return onEvent((evt) => {
-      if (["task_updated", "queue_updated", "task_started", "task_error", "plan_updated"].includes(evt.name)) {
+      if (
+        ["task_updated", "queue_updated", "task_started", "task_error", "plan_updated", "moh://lagged"].includes(evt.name)
+      ) {
         refresh();
       }
     });

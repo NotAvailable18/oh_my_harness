@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moh — подключить телефон</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  #qr svg { width: 240px; height: 240px; display: block; }
+  .code { font-size: 32px; letter-spacing: 6px; font-family: monospace; }
+  .muted { color: #666; font-size: 13px; }
+  .warn { color: #a40; min-height: 1.2em; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  button { padding: 6px 12px; margin-right: 8px; cursor: pointer; }
+  code { font-family: monospace; word-break: break-all; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; }
+  .col { flex: 1; min-width: 260px; }
+</style>
+</head>
+<body>
+<h1>Подключить телефон</h1>
+
+<section>
+  <div class="row">
+    <div>
+      <div id="qr"></div>
+      <p class="muted">Отсканируйте QR-код в приложении Moh или введите данные вручную.</p>
+    </div>
+    <div class="col">
+      <p>Код: <span id="code" class="code">------</span></p>
+      <p class="muted">Осталось секунд: <span id="left">--</span></p>
+      <p><button id="new-code" type="button">Новый код</button></p>
+      <p>
+        <label>Адрес ПК в сети:
+          <select id="addr"></select>
+        </label>
+      </p>
+      <p>Порт: <code id="port"></code></p>
+      <p>Отпечаток сертификата:<br><code id="fp"></code></p>
+      <p class="muted">Ссылка для QR: <code id="qr-url"></code></p>
+      <p id="msg" class="warn"></p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Подключённые устройства</h2>
+  <table>
+    <thead>
+      <tr><th>Имя</th><th>Сопряжено</th><th>Был в сети</th><th></th></tr>
+    </thead>
+    <tbody id="devices"></tbody>
+  </table>
+  <p class="muted" id="no-devices"></p>
+</section>
+
+<section>
+  <h2>Сертификат</h2>
+  <p class="muted">Перевыпуск создаёт новый сертификат и отзывает все устройства. Телефоны придётся сопрячь заново.</p>
+  <button id="regen" type="button">Перевыпустить сертификат</button>
+</section>
+
+<script>
+(function () {
+  "use strict";
+  // секрет admin-API: создаётся при старте процесса, в запросах уходит в заголовке X-Moh-Admin
+  var SECRET = "__ADMIN_SECRET__";
+  var offer = null;
+  var expired = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function api(path, body) {
+    var opts = { method: body === undefined ? "GET" : "POST", headers: { "X-Moh-Admin": SECRET } };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { throw new Error(j.error || ("HTTP " + r.status)); }
+        return j;
+      });
+    });
+  }
+
+  function say(text) { $("msg").textContent = text || ""; }
+
+  function fmt(ms) { return ms ? new Date(ms).toLocaleString("ru-RU") : "—"; }
+
+  /** Код истёк: снимаем и код, и QR с ним. Иначе QR с протухшим кодом остаётся висеть на экране. */
+  function markExpired() {
+    if (expired) { return; }
+    expired = true;
+    $("left").textContent = "истёк";
+    $("code").textContent = "------";
+    renderQr();
+    say("Код истёк. Нажмите «Новый код».");
+  }
+
+  function tick() {
+    if (!offer) { return; }
+    var s = Math.max(0, Math.round((offer.expires_at - Date.now()) / 1000));
+    if (s > 0) {
+      $("left").textContent = String(s);
+    } else {
+      markExpired();
+    }
+  }
+
+  function renderQr() {
+    if (!offer) { return; }
+    if (expired) {
+      // QR содержит истёкший код: заглушка вместо устаревшей картинки
+      $("qr").innerHTML = "";
+      var note = document.createElement("div");
+      note.className = "muted";
+      note.textContent = "QR-код больше не действителен — нажмите «Новый код».";
+      $("qr").appendChild(note);
+      $("qr-url").textContent = "";
+      return;
+    }
+    var i = Number($("addr").value || 0);
+    // SVG формирует сам ПК из своих данных, поэтому вставка как HTML безопасна
+    $("qr").innerHTML = (offer.qr_svg && offer.qr_svg[i]) || "";
+    $("qr-url").textContent = (offer.qr && offer.qr[i]) || "";
+  }
+
+  function showOffer(o) {
+    offer = o;
+    expired = false;
+    $("code").textContent = o.code;
+    $("fp").textContent = o.fingerprint;
+    $("port").textContent = String(o.port);
+    var sel = $("addr");
+    sel.textContent = "";
+    o.addresses.forEach(function (a, i) {
+      var opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = a;
+      sel.appendChild(opt);
+    });
+    if (o.addresses.length === 0) {
+      say("Не найден ни один IPv4-адрес этого ПК в локальной сети.");
+    }
+    renderQr();
+    tick();
+  }
+
+  function newOffer() {
+    say("");
+    return api("/admin/offer", {}).then(showOffer).catch(function (e) {
+      say("Не удалось создать код: " + e.message);
+    });
+  }
+
+  function revoke(d) {
+    if (!confirm("Отозвать устройство «" + d.name + "»? Оно потеряет доступ, пока его не сопрягут заново.")) { return; }
+    api("/admin/revoke", { device_id: d.id }).then(function () {
+      say("Устройство отозвано.");
+      return loadDevices();
+    }).catch(function (e) { say("Ошибка отзыва: " + e.message); });
+  }
+
+  function loadDevices() {
+    return api("/admin/devices").then(function (list) {
+      var tb = $("devices");
+      tb.textContent = "";
+      $("no-devices").textContent = list.length ? "" : "Устройств пока нет.";
+      list.forEach(function (d) {
+        var tr = document.createElement("tr");
+        // имена устройств приходят с телефонов: только textContent, никакого innerHTML
+        [d.name, fmt(d.created_at), fmt(d.last_seen_at)].forEach(function (text) {
+          var td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        });
+        var btnCell = document.createElement("td");
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Отозвать";
+        btn.addEventListener("click", function () { revoke(d); });
+        btnCell.appendChild(btn);
+        tr.appendChild(btnCell);
+        tb.appendChild(tr);
+      });
+    }).catch(function (e) { say("Не удалось загрузить список: " + e.message); });
+  }
+
+  function regenerate() {
+    if (!confirm("Перевыпустить сертификат? Все устройства будут отозваны, телефоны придётся сопрячь заново.")) { return; }
+    api("/admin/regenerate_cert", {}).then(function (r) {
+      say("Сертификат перевыпущен. Новый отпечаток: " + r.fingerprint);
+      return Promise.all([newOffer(), loadDevices()]);
+    }).catch(function (e) { say("Ошибка перевыпуска: " + e.message); });
+  }
+
+  $("new-code").addEventListener("click", newOffer);
+  $("addr").addEventListener("change", renderQr);
+  $("regen").addEventListener("click", regenerate);
+  newOffer();
+  loadDevices();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

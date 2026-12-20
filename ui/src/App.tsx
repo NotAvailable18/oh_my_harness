@@ -20,6 +20,8 @@ import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
 import SkillsPanel from "./components/SkillsPanel";
 import Toasts from "./components/Toasts";
+import PetOverlay from "./components/PetOverlay";
+import { flashPetError, getPetState, setPetState } from "./lib/pet";
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -318,6 +320,8 @@ export default function App() {
       b.onNamed("task_error", (e: any) =>
         setTaskError({ title: e?.title ?? "задача", error: e?.error ?? "неизвестная ошибка" }),
       );
+      // пункт трея «Подключить телефон…»: открыть настройки на вкладке «Телефон»
+      b.onNamed("moh://open_phone_settings", () => openSettingsAt("phone"));
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
       if (demoWanted && ws[0]) {
         setWsId(ws[0].id);
@@ -785,6 +789,9 @@ export default function App() {
         break;
       case "delta": {
         live.current.answerChars += e.text.length;
+        // ответ пошёл: персонаж перестал читать и начал писать (признак хода — runSidRef, не состояние:
+        // сжатие могло перебить «думает», а ход продолжается)
+        if (runSidRef.current && getPetState() !== "writing") setPetState("writing");
         live.current.phase = "answer";
         if (!live.current.startedAt) live.current.startedAt = Date.now();
         setBlocks((b) => {
@@ -843,12 +850,16 @@ export default function App() {
         );
         break;
       case "compact_start":
+        // контекст сжимается: персонаж выдвигает печь и жжёт бумаги
+        setPetState("compacting");
         setBlocks((b) => [
           ...b,
           { kind: "compact", id: nid(), text: `сжимаю контекст: ${e.messages} сообщений…`, meta: { done: false } },
         ]);
         break;
       case "compact_end": {
+        // сжатие кончилось, а ход продолжается — персонаж снова «думает», иначе — покой
+        if (getPetState() === "compacting") setPetState(runSidRef.current ? "thinking" : "idle");
         const line = `контекст сжат: ${e.messages} сообщений → конспект ~${fmtTok(e.summary_tokens)} ток., освобождено ~${fmtTok(Math.max(0, e.freed_tokens - e.summary_tokens))} ток. · ${(e.ms / 1000).toFixed(1)} с`;
         setBlocks((b) => {
           const idx = [...b].reverse().findIndex((x) => x.kind === "compact" && !x.meta?.done);
@@ -876,6 +887,11 @@ export default function App() {
       }
       case "done": {
         setRunning(false);
+        // ход закончился: ошибка — на 2 с, иначе персонаж возвращается в покой (сжатие не трогаем)
+        if (getPetState() !== "compacting") {
+          if (e.error) flashPetError();
+          else setPetState("idle");
+        }
         const endedSid = runSidRef.current;
         runSidRef.current = null;
         if (e.error) setError(e.error);
@@ -913,6 +929,7 @@ export default function App() {
     if (!running) return;
     void backend?.stopTurn();
     setRunning(false);
+    if (getPetState() === "thinking" || getPetState() === "writing") setPetState("idle");
     runSidRef.current = null;
     setError("ход остановлен: ядро прекращает чтение потока (то, что уже пришло, остаётся в сессии)");
   }
@@ -938,6 +955,7 @@ export default function App() {
     }
     try {
       setBlocks((b) => [...b, { kind: "compact", id: nid(), text: "сжимаю контекст по команде…", meta: { done: false } }]);
+      setPetState("compacting");
       const r = await backend.compactNow(wsId, sessionId);
       const line = r
         ? `контекст сжат: ${r.count} сообщений → конспект ~${fmtTok(r.summaryTokens)} ток. (чат полный)`
@@ -951,7 +969,9 @@ export default function App() {
         return copy;
       });
       refreshReport(wsId, sessionId);
+      if (getPetState() === "compacting") setPetState("idle");
     } catch (e) {
+      if (getPetState() === "compacting") setPetState("idle");
       setBlocks((b) => {
         const idx = [...b].reverse().findIndex((x) => x.kind === "compact" && !x.meta?.done);
         if (idx < 0) return b;
@@ -1043,6 +1063,8 @@ export default function App() {
       },
     ]);
     setRunning(true);
+    // ход пошёл: персонаж читает книжку, пока модель думает
+    setPetState("thinking");
     runSidRef.current = sid;
     setStats(null);
     live.current = { startedAt: 0, answerChars: 0, reasoningChars: 0, phase: "" };
@@ -1052,6 +1074,7 @@ export default function App() {
       setError(String(err));
       setRunning(false);
       runSidRef.current = null;
+      flashPetError();
     }
   }
   sendRef.current = send;
@@ -1575,6 +1598,8 @@ export default function App() {
         browserSlot={backend ? (slot, visible) => backend.browserSlot(slot, visible) : null}
         onHide={() => setPanelOpen(false)}
       />
+      {/* персонаж — оверлей поверх UI; клики проходят мимо, кроме самой модели */}
+      <PetOverlay />
       {showSettings && settings && backend && (
         <Settings
           settings={settings}

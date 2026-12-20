@@ -107,6 +107,13 @@ export default function ChatView({
   // живой ход: события moh://event с этим же sid
   useEffect(() => {
     return onEvent((evt) => {
+      if (evt.name === "moh://lagged") {
+        // события потеряны: перечитываем открытую сессию и метрики
+        load();
+        loadMeta();
+        loadMetrics();
+        return;
+      }
       if (evt.name !== "moh://event") return;
       const p = evt.payload as MohEvent & { sid?: string };
       if (p.sid !== sid) return;

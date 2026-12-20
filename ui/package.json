@@ -4,14 +4,18 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/sync-live2d.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-live2d.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run"
   },
   "dependencies": {
+    "@jannchie/pixi-live2d-display": "^1.4.0",
     "@tauri-apps/api": "^2.1.0",
     "mermaid": "^12.4.1",
+    "pixi.js": "^8.24.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.187.0"

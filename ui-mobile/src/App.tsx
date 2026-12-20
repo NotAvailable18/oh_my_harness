@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "./lib/api";
+import { connectEvents, invoke, onUnauthorized } from "./lib/api";
+import { getToken } from "./lib/auth";
 import type { Workspace } from "./lib/types";
 import ChatTab from "./components/ChatTab";
 import AssistantTab from "./components/AssistantTab";
@@ -7,6 +8,7 @@ import TasksTab from "./components/TasksTab";
 import NotesTab from "./components/NotesTab";
 import SettingsTab from "./components/SettingsTab";
 import NotifyToast from "./components/NotifyToast";
+import PairScreen from "./components/PairScreen";
 
 export type Tab = "chat" | "assistant" | "tasks" | "notes" | "settings";
 
@@ -16,7 +18,26 @@ export interface ChatTarget {
   sessionId: string;
 }
 
+/** Корень: без токена показываем сопряжение; при 401 или отзыве (4401) возвращаемся на него. */
 export default function App() {
+  const [paired, setPaired] = useState(() => getToken() !== null);
+
+  useEffect(() => onUnauthorized(() => setPaired(false)), []);
+
+  if (!paired) {
+    return (
+      <PairScreen
+        onPaired={() => {
+          setPaired(true);
+          connectEvents();
+        }}
+      />
+    );
+  }
+  return <PairedApp onUnpaired={() => setPaired(false)} />;
+}
+
+function PairedApp({ onUnpaired }: { onUnpaired: () => void }) {
   const [tab, setTab] = useState<Tab>("chat");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWsId, setActiveWsId] = useState<string | null>(
@@ -94,7 +115,7 @@ export default function App() {
         {tab === "assistant" && <AssistantTab />}
         {tab === "tasks" && <TasksTab workspaces={workspaces} onOpenChat={openChat} />}
         {tab === "notes" && <NotesTab />}
-        {tab === "settings" && <SettingsTab />}
+        {tab === "settings" && <SettingsTab onForgotten={onUnpaired} />}
       </main>
       <nav className="tabbar" aria-label="Разделы">
         {(

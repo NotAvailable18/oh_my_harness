@@ -20,6 +20,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
 mod api;
+mod pairing;
+mod tls;
+mod mdns;
 mod embedded_browser;
 mod self_test_browser;
 
@@ -434,25 +437,49 @@ fn answer_question(app: tauri::AppHandle, state: State<AppState>, id: String, an
     if !ok {
         return false;
     }
-    // закрытый вопрос убираем из «открытых» реестра сессии и рассылаем событие:
+    // закрытый пункт убираем из «открытых» реестра сессии и рассылаем событие:
     // карточки в чате, флоате и на телефоне переключаются в «отвечено» (ответ
     // мог прийти из любого клиента — флоат, чат, мобильный сайт)
-    let mut sid: Option<String> = None;
-    {
+    let sid = {
         let mut map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
-        for (s, list) in map.iter_mut() {
-            let before = list.len();
-            list.retain(|q| q["id"] != id);
-            if list.len() < before {
-                sid = Some(s.clone());
-            }
-        }
-        map.retain(|_, list| !list.is_empty());
-    }
+        prune_answered(&mut map, &id)
+    };
     let payload = json!({"type": "question_answered", "qid": id, "answer": answer, "sid": sid});
     api::bus_send("moh://event", payload.clone());
     app.emit("moh://event", payload).ok();
     true
+}
+
+/// Снимает отвеченный пункт из открытых вопросов сессий. `item_id` — id пункта
+/// (`qN` из реестра: его принимает answer_question и шлют все клиенты). Вызов `ask_user`
+/// может нести несколько пунктов: он остаётся в реестре, пока в нём есть неотвеченные;
+/// когда пунктов не осталось, вызов уходит целиком, а пустая сессия — из карты.
+/// Возвращает сессию, где пункт найден (уходит в question_answered.sid).
+fn prune_answered(
+    map: &mut std::collections::HashMap<String, Vec<Value>>,
+    item_id: &str,
+) -> Option<String> {
+    let mut found: Option<String> = None;
+    for (sid, calls) in map.iter_mut() {
+        let mut hit = false;
+        for call in calls.iter_mut() {
+            if let Some(items) = call.get_mut("items").and_then(Value::as_array_mut) {
+                let before = items.len();
+                items.retain(|it| it["id"] != item_id);
+                hit |= items.len() < before;
+            }
+        }
+        calls.retain(|call| {
+            call.get("items")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        });
+        if hit {
+            found = Some(sid.clone());
+        }
+    }
+    map.retain(|_, calls| !calls.is_empty());
+    found
 }
 
 /// Открытые вопросы сессии: GUI перерисовывает карточки при входе в сессию
@@ -1302,7 +1329,7 @@ async fn run_text(
                 "question",
                 "Агент ждёт ответа",
                 q,
-                Some(json!({ "ws": ws.name, "sid": session_id, "ask": payload["items"] })),
+                Some(json!({ "event": "question", "ws": ws.name, "sid": session_id, "ask": payload["items"] })),
             );
         }
         api::bus_send("moh://event", payload.clone());
@@ -1324,10 +1351,10 @@ async fn run_text(
         Ok(_) => {
             let body = notify_excerpt(&acc.lock().unwrap_or_else(|e| e.into_inner()), 140);
             if !body.is_empty() {
-                send_notify(&app, "answer", "Ответ готов", &body, None);
+                send_notify(&app, "answer", "Ответ готов", &body, Some(json!({ "event": "turn_done" })));
             }
         }
-        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}"), None),
+        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}"), Some(json!({ "event": "turn_error" }))),
     }
     result.map_err(err)
 }
@@ -1772,6 +1799,12 @@ async fn secretary_send(
     // авто + модель не слышит аудио: СНАЧАЛА расшифровка (STT-сервер), потом в чат
     // уходит транскрипт + закреплённый аудиофайл; агенту — транскрипт с вложением
     let sec_stt_mode = harness::appcfg::load().secretary_stt_mode;
+    // режим «transcript»: модели аудио не отдаём вовсе (даже если галка стоит) — бэкенд
+    // расшифровывает запись, в чат уходят транскрипт и голосовой файл
+    let transcript_mode = sec_stt_mode == "transcript";
+    if transcript_mode {
+        cfg.audio = false;
+    }
     // Эхо в журнал: только непустые части через перевод строки. Раньше echo
     // начинался с «\n» при голосовой отправке без текста — в bubble выходила
     // пустая первая строка.
@@ -1782,8 +1815,7 @@ async fn secretary_send(
     }
     for a in atts.iter_mut() {
         if a.is_audio()
-            && sec_stt_mode == "auto"
-            && !cfg.audio
+            && (transcript_mode || (sec_stt_mode == "auto" && !cfg.audio))
             && cfg.stt.enabled
             && a.data.is_some()
         {
@@ -1831,7 +1863,7 @@ async fn secretary_send(
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
-            send_notify(&app, "question", "Ассистент ждёт ответа", q, None);
+            send_notify(&app, "question", "Ассистент ждёт ответа", q, Some(json!({ "event": "secretary_question" })));
         }
         api::bus_send("secretary://event", payload.clone());
         app.emit("secretary://event", payload).ok();
@@ -1854,10 +1886,10 @@ async fn secretary_send(
                 "answer",
                 "Ассистент ответил",
                 &notify_excerpt(&full, 140),
-                None,
+                Some(json!({ "event": "secretary_done" })),
             );
         }
-        Err(e) => send_notify(&app, "error", "Ошибка ассистента", &format!("{e:#}"), None),
+        Err(e) => send_notify(&app, "error", "Ошибка ассистента", &format!("{e:#}"), Some(json!({ "event": "secretary_error" }))),
         _ => {}
     }
     // TTS: озвучить ответ; звук помечен scope — каждый клиент играет только свой.
@@ -2395,7 +2427,9 @@ fn main() {
                 MenuItem::with_id(app, "toggle", "Показать / скрыть окно", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
+            let pair =
+                MenuItem::with_id(app, "pair", "Подключить телефон…", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&toggle, &pair, &sep, &quit])?;
             let icon = app
                 .default_window_icon()
                 .cloned()
@@ -2420,7 +2454,18 @@ fn main() {
                         // headless-браузер самопроверки убиваем до выхода,
                         // иначе он осядет сиротой в системе
                         self_test_browser::shutdown();
+                        // снимаем mDNS-анонс (goodbye), иначе браузеры помнят ПК до истечения TTL
+                        mdns::shutdown();
                         app.exit(0);
+                    }
+                    "pair" => {
+                        // отдельного окна сопряжения больше нет: показываем главное
+                        // окно и просим веб-морду открыть настройки на вкладке «Телефон»
+                        if let Some(w) = app.get_webview_window("main") {
+                            w.show().ok();
+                            w.set_focus().ok();
+                        }
+                        let _ = app.emit("moh://open_phone_settings", ());
                     }
                     "toggle" => {
                         if let Some(w) = app.get_webview_window("main") {
@@ -2453,7 +2498,7 @@ fn main() {
                             .flatten()
                             .map(|t| t.title)
                             .unwrap_or_else(|| format!("задача #{id}"));
-                        send_notify(&ev_app, "answer", "Задача выполнена", &title, None);
+                        send_notify(&ev_app, "answer", "Задача выполнена", &title, Some(json!({ "event": "task_done", "task_id": id })));
                     } else if status == "doing" && harness::db::watch_list().contains(&id) {
                         // проактивное слежение (секретарь: tool task_watch):
                         // каждый шаг плана — уведомление «шаг X/Y — стадия»
@@ -2465,7 +2510,7 @@ fn main() {
                             } else {
                                 format!("«{}»: шаг {} — {}", t.title, prog, stage)
                             };
-                            send_notify(&ev_app, "task", "Прогресс задачи", &body, None);
+                            send_notify(&ev_app, "task", "Прогресс задачи", &body, Some(json!({ "event": "task_progress", "task_id": id })));
                         }
                     }
                 }
@@ -2475,7 +2520,7 @@ fn main() {
                         "error",
                         "Ошибка задачи",
                         payload["error"].as_str().unwrap_or(""),
-                        None,
+                        Some(json!({ "event": "task_error", "task_id": payload["task_id"].clone() })),
                     );
                 }
             });
@@ -2710,7 +2755,12 @@ fn main() {
             skill_create,
             skill_delete,
             skill_validate,
-            files_search
+            files_search,
+            api::phone_status,
+            api::phone_offer,
+            api::phone_devices,
+            api::phone_revoke,
+            api::phone_regenerate_cert
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");
@@ -2718,7 +2768,45 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::notify_excerpt;
+    use super::{notify_excerpt, prune_answered};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    #[test]
+    fn answered_item_of_multi_call_keeps_the_rest() {
+        let mut map: HashMap<String, Vec<Value>> = HashMap::new();
+        map.insert(
+            "a".to_string(),
+            vec![json!({"id": "call1", "items": [{"id": "q1"}, {"id": "q2"}]})],
+        );
+        // один пункт отвечен: вызов остаётся с неотвеченным пунктом
+        assert_eq!(prune_answered(&mut map, "q1").as_deref(), Some("a"));
+        assert_eq!(map["a"], vec![json!({"id": "call1", "items": [{"id": "q2"}]})]);
+        // последний пункт: вызов и сессия уходят
+        assert_eq!(prune_answered(&mut map, "q2").as_deref(), Some("a"));
+        assert!(!map.contains_key("a"));
+    }
+
+    #[test]
+    fn answered_single_call_is_removed_and_other_sessions_untouched() {
+        let mut map: HashMap<String, Vec<Value>> = HashMap::new();
+        map.insert("a".to_string(), vec![json!({"id": "call1", "items": [{"id": "q1"}]})]);
+        map.insert(
+            "b".to_string(),
+            vec![json!({"id": "call2", "items": [{"id": "q2"}, {"id": "q3"}]})],
+        );
+        // одиночный вопрос сессии «a» уходит целиком, «b» не трогаем
+        assert_eq!(prune_answered(&mut map, "q1").as_deref(), Some("a"));
+        assert!(!map.contains_key("a"));
+        assert_eq!(
+            map["b"],
+            vec![json!({"id": "call2", "items": [{"id": "q2"}, {"id": "q3"}]})]
+        );
+        // неизвестный id (в том числе id вызова) ничего не меняет
+        assert_eq!(prune_answered(&mut map, "call2"), None);
+        assert_eq!(map["b"].len(), 1);
+        assert_eq!(map["b"][0]["items"].as_array().map(Vec::len), Some(2));
+    }
 
     #[test]
     fn excerpt_strips_code_and_markdown() {

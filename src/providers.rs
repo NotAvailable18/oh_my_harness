@@ -159,6 +159,18 @@ pub struct GuiSettings {
     pub show_reasoning: bool,
     pub pretty: bool,
     pub reasoning_mode: Option<String>,
+    /// Формат ключа `reasoning` на проводе: авто (ключ не слать, только
+    /// `reasoning_effort`) | string («on»/«off» строкой) | object (OpenRouter
+    /// `{"enabled": true, "effort": …}`) | none (ничего). Пусто — авто.
+    #[serde(default)]
+    pub reasoning_format: Option<String>,
+    /// HTTP/2 вместо HTTP/1.1. Выключено по умолчанию — запросы прибиты к 1.1.
+    #[serde(default)]
+    pub http2: bool,
+    /// Пул keep-alive: сколько секунд держать простое соединение (None —
+    /// дефолт reqwest, 90 с; 0 — соединения не переиспользовать вовсе).
+    #[serde(default)]
+    pub http_pool_idle_secs: Option<u64>,
     /// Папка для проектов по умолчанию: задача без проекта при запуске получает
     /// проект здесь (имя — из заголовка задачи). None — `<data>/projects`.
     #[serde(default)]
@@ -268,6 +280,9 @@ impl Default for GuiSettings {
             show_reasoning: true,
             pretty: true,
             reasoning_mode: Some("on".into()),
+            reasoning_format: None,
+            http2: false,
+            http_pool_idle_secs: None,
             projects_dir: None,
             fake: false,
             stt: crate::stt::SttSettings::default(),
@@ -440,7 +455,10 @@ pub fn merge_models(existing: &[ModelInfo], fetched: Vec<ModelInfo>) -> Vec<Mode
 /// Уровень раздумий для запроса: `(reasoning_effort, переключатель reasoning)`.
 /// Берётся из **выбранного уровня самой модели**; `setting` — общая настройка
 /// («on»/«off»/«auto»/пусто) как значение по умолчанию для моделей без выбора.
-/// «auto» ничего не шлёт, «off» шлёт выключатель, имя уровня — свой api_value.
+/// «auto» ничего не шлёт, «off» — тоже ничего: выключенные раздумья означают
+/// ОТСУТСТВИЕ ключа `reasoning`, а не строку «off» — строковый ключ роняет
+/// Go-серверы (new-api: «cannot unmarshal string into openRouterReasoning»).
+/// Имя уровня — свой api_value.
 pub fn reasoning_for(
     model: Option<&ModelInfo>,
     setting: Option<&str>,
@@ -456,7 +474,7 @@ pub fn reasoning_for(
         .unwrap_or("auto");
     match sel {
         "auto" => (None, None),
-        "off" => (None, Some("off".into())),
+        "off" => (None, None),
         level => {
             // «on» из старой настройки = самый высокий уровень таблицы
             let want = if level == "on" { "high" } else { level };
@@ -583,6 +601,9 @@ impl GuiSettings {
             enable_thinking: None,
             reasoning_effort: effort,
             reasoning_mode: wire,
+            reasoning_format: self.reasoning_format.clone(),
+            http2: self.http2,
+            http_pool_idle_secs: self.http_pool_idle_secs,
             fake: self.fake,
             // vision включаем только когда модель помечена как принимающая картинки
             vision: model.and_then(|m| m.images).unwrap_or(false),
@@ -629,12 +650,10 @@ mod tests {
             reasoning_for(Some(&m), Some("on")),
             (Some("low".into()), Some("on".into()))
         );
-        // выключенные раздумья: переключатель off, effort не шлём
+        // выключенные раздумья: ключ `reasoning` не шлём вовсе (строка «off»
+        // роняет Go-серверы), effort тоже
         m.reasoning_selected = Some("off".into());
-        assert_eq!(
-            reasoning_for(Some(&m), Some("on")),
-            (None, Some("off".into()))
-        );
+        assert_eq!(reasoning_for(Some(&m), Some("on")), (None, None));
         // без выбора — старая общая настройка; «on» = самый высокий уровень таблицы
         m.reasoning_selected = None;
         assert_eq!(

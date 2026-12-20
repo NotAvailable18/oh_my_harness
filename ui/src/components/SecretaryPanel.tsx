@@ -4,6 +4,8 @@ import { composerInsert, voiceGoesAsAttachment } from "../lib/stt";
 import type { AppCfg, Attachment, GuiSettings, SecretaryMessage, Task } from "../types";
 import MessageNav from "./MessageNav";
 import { useChatWidth } from "../lib/chatWide";
+import { flashPetError, getPetState, setPetState } from "../lib/pet";
+import { playSpeech, stopSpeech } from "../lib/petRuntime";
 import { FencedText } from "./Chat";
 import brandUrl from "../assets/brand.png";
 
@@ -97,8 +99,15 @@ export default function SecretaryPanel({
       // сообщение отправлено (в т.ч. из другого окна) — журнал обновляем сразу,
       // не дожидаясь конца ответа
       if (e?.type === "message") { reload(); return; }
-      if (e?.type === "delta") setStream((s) => s + (e.text ?? ""));
+      if (e?.type === "delta") {
+        setStream((s) => s + (e.text ?? ""));
+        // ответ пошёл: персонаж перестал читать и начал писать
+        if (getPetState() === "thinking") setPetState("writing");
+      }
       if (e?.type === "done") {
+        // ответ готов: ошибка — 2 с «ошибка»; иначе idle (озвучка перехватит состояние сама)
+        if (e.error) flashPetError();
+        else if (getPetState() === "thinking" || getPetState() === "writing") setPetState("idle");
         setRunning(false);
         setStream("");
         reload();
@@ -115,7 +124,8 @@ export default function SecretaryPanel({
       if (e?.data) {
         try {
           const audio = new Audio(`data:audio/wav;base64,${e.data}`);
-          void audio.play().catch(() => {});
+          // озвучка: предыдущая останавливается, рот в такт аудио, play() без старта — не зависаем
+          playSpeech(audio);
         } catch {
           /* webview без audio-кодека: озвучка пропускается */
         }
@@ -164,6 +174,9 @@ export default function SecretaryPanel({
     ]);
     scrollBottom();
     try {
+      // новый запрос: старый ответ больше не говорит — иначе два голоса одновременно
+      stopSpeech();
+      setPetState("thinking");
       await backend.secretarySend(t, atts.length ? atts : undefined);
     } catch (e) {
       setErr(String(e));
@@ -177,7 +190,10 @@ export default function SecretaryPanel({
       return;
     }
     try {
+      // пользователь начал говорить — озвучка прошлого ответа замолкает
+      stopSpeech();
       await backend.micStart(cfg?.stt_auto_stop_ms ?? 700);
+      setPetState("listening");
       setRecording(true);
       recordingRef.current = true;
     } catch (e) {
@@ -190,6 +206,7 @@ export default function SecretaryPanel({
     setRecording(false);
     try {
       const rec = await backend.micStop();
+      setPetState("idle");
       // cfg мог устареть (правили в настройках, не перезапуская панель) — берём свежий
       const fresh = (await backend.appCfgGet().catch(() => null)) ?? cfg;
       if (fresh) setCfg(fresh);

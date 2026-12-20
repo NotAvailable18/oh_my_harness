@@ -601,3 +601,44 @@ export interface QueuedMsg {
   /** сессия, в которую уйдёт сообщение */
   sessionId: string | null;
 }
+
+// ── Телефон: вкладка «Телефон» в настройках десктопа ──────────────────
+
+/** Статус мобильного моста (команда phone_status). */
+export interface PhoneStatus {
+  running: boolean;
+  /** порт LAN-слушателя (HTTPS, по умолчанию 8787) */
+  lan_port: number;
+  /** отпечаток текущего сертификата (SHA-256, hex) */
+  fingerprint: string;
+  /** IPv4-адреса ПК в LAN: phone_offer выдаёт QR на каждый */
+  addresses: string[];
+  /** число сопряжённых устройств */
+  devices: number;
+}
+
+/** Новый код сопряжения (команда phone_offer; тот же JSON, что и /admin/offer). */
+export interface PhoneOffer {
+  code: string;
+  /** момент истечения кода, мс от UNIX-эпохи */
+  expires_at: number;
+  /** срок жизни кода в секундах (120) */
+  ttl_s: number;
+  fingerprint: string;
+  port: number;
+  addresses: string[];
+  /** moh://-ссылка на каждый LAN-адрес */
+  qr: string[];
+  /** SVG QR-кода; qr_svg[i] соответствует addresses[i] */
+  qr_svg: string[];
+}
+
+/** Сопряжённое устройство из devices.json (команда phone_devices). */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  /** время сопряжения, мс от UNIX-эпохи */
+  created_at: number;
+  /** время последней активности, мс от UNIX-эпохи */
+  last_seen_at: number;
+}

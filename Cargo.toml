@@ -13,7 +13,10 @@ futures-util = "0.3"
 # в debug-профиле, а не невозможность компиляции: cl не может сохранить её в запись
 # отладки (-Z7). Отключенный ниже debuginfo для ring убирает -Z7, поэтому rustls
 # возвращается без CARGO_TARGET_DIR и без переноса target/debug/.moh.
-reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls", "multipart"] }
+# http2-фича включена, чтобы настройка `http2` была настоящей: по умолчанию
+# запросы прибиты к HTTP/1.1 (ClientBuilder::http1_only), h2 доступен только
+# если пользователь включит настройку (и только над TLS — по http:// h2c нет).
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls", "multipart", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "io-std", "net"] }

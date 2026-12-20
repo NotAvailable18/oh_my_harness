@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -170,6 +170,17 @@ export interface Backend {
   floatState(): Promise<boolean>;
   /** состояние окна флоата: панель / свёрнутая полоска / иконка-уведомление */
   floatSetMode(mode: "open" | "collapsed" | "notify"): Promise<void>;
+  // ── телефон: вкладка «Телефон» в настройках ──
+  /** статус мобильного моста: жив ли, порт, отпечаток, адреса, число устройств */
+  phoneStatus(): Promise<PhoneStatus>;
+  /** новый код сопряжения: QR + код + срок жизни (старый гаснет) */
+  phoneOffer(): Promise<PhoneOffer>;
+  /** список сопряжённых устройств */
+  phoneDevices(): Promise<PhoneDevice[]>;
+  /** отозвать устройство: телефон потеряет доступ до повторного сопряжения */
+  phoneRevoke(deviceId: string): Promise<boolean>;
+  /** перевыпустить сертификат: новый отпечаток, все устройства отзываются */
+  phoneRegenerateCert(): Promise<string>;
 }
 
 export function isTauri(): boolean {
@@ -323,6 +334,11 @@ async function tauriBridge(): Promise<Backend> {
     floatClose: () => invoke<void>("float_close"),
     floatState: () => invoke<boolean>("float_state"),
     floatSetMode: (mode) => invoke<void>("float_set_mode", { mode }),
+    phoneStatus: () => invoke<PhoneStatus>("phone_status"),
+    phoneOffer: () => invoke<PhoneOffer>("phone_offer"),
+    phoneDevices: () => invoke<PhoneDevice[]>("phone_devices"),
+    phoneRevoke: (deviceId) => invoke<boolean>("phone_revoke", { deviceId }),
+    phoneRegenerateCert: () => invoke<string>("phone_regenerate_cert"),
   };
 }
 
@@ -458,6 +474,12 @@ let mockCfg: AppCfg = {
   auto_run_tasks: false,
 };
 const mockPlans = new Map<string, PlanStep[]>();
+/** мок-устройства вкладки «Телефон»: два фейковых телефона, revoke фильтрует список */
+const MOCK_PHONE_FP = "62817ffd1234567890abcdef0123456789abcdef0123456789abcdef01";
+let mockPhones: PhoneDevice[] = [
+  { id: "mock-dev-1", name: "CPH2841", created_at: Date.now() - 86_400_000, last_seen_at: Date.now() - 60_000 },
+  { id: "mock-dev-2", name: "Phone B", created_at: Date.now() - 3_600_000, last_seen_at: Date.now() - 3_600_000 },
+];
 const namedBus = new Map<string, Set<(p: any) => void>>();
 function emitNamedMock(name: string, payload: any) {
   namedBus.get(name)?.forEach((cb) => cb(payload));
@@ -1726,6 +1748,40 @@ export function mockBackend(): Backend {
     floatClose: async () => {},
     floatState: async () => false,
     floatSetMode: async () => {},
+    phoneStatus: async () => ({
+      running: true,
+      lan_port: 8787,
+      fingerprint: MOCK_PHONE_FP,
+      addresses: ["192.168.1.34"],
+      devices: mockPhones.length,
+    }),
+    phoneOffer: async () => {
+      const code = String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+      return {
+        code,
+        expires_at: Date.now() + 120_000,
+        ttl_s: 120,
+        fingerprint: MOCK_PHONE_FP,
+        port: 8787,
+        addresses: ["192.168.1.34"],
+        qr: [`moh://pair?v=1&h=192.168.1.34&p=8787&c=${code}&fp=${MOCK_PHONE_FP}`],
+        // мок QR: серая плашка с кодом — настоящей графики в браузере-моке нет
+        qr_svg: [
+          `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#e8e8f0"/><text x="120" y="110" text-anchor="middle" font-family="monospace" font-size="20">мок QR</text><text x="120" y="140" text-anchor="middle" font-family="monospace" font-size="18">${code}</text></svg>`,
+        ],
+      };
+    },
+    phoneDevices: async () => [...mockPhones],
+    phoneRevoke: async (deviceId) => {
+      const i = mockPhones.findIndex((d) => d.id === deviceId);
+      if (i < 0) return false;
+      mockPhones.splice(i, 1);
+      return true;
+    },
+    phoneRegenerateCert: async () => {
+      mockPhones = [];
+      return MOCK_PHONE_FP;
+    },
   };
 }
 

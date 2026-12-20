@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Moh</string>
+    <string name="service_connecting">Подключение к ПК…</string>
+    <string name="service_connecting_to">Подключение к %1$s…</string>
+    <string name="service_online">Подключено к %1$s</string>
+    <string name="service_offline">Нет связи, переподключение через %1$d с</string>
+    <string name="service_idle">Ожидание</string>
+    <string name="service_revoked">Устройство отозвано на ПК</string>
+    <string name="service_pc_fallback">ПК</string>
+    <string name="service_action_disconnect">Отключить</string>
+</resources>

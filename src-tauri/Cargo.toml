@@ -23,12 +23,31 @@ notify-rust = "4.19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 chromiumoxide = "0.9"
 futures-util = "0.3"
 # HTTP/WS-мост для мобильного фронтенда (ui-mobile): команды + события + раздача dist
 axum = { version = "0.7", features = ["ws", "macros", "json"] }
 tower-http = { version = "0.5", features = ["cors", "fs"] }
+# HTTPS для LAN-слушателя: axum-server 0.7 (линия axum 0.7). Фича tls-rustls тянет aws-lc-rs
+# (C-сборка), поэтому берём no-provider и rustls на ring явно.
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# самоподписанный ECDSA P-256 сертификат (ring-бэкенд rcgen)
+rcgen = "0.14"
+time = "0.3"
+# отпечаток сертификата и токенов, сравнение секретов, CSPRNG, base64url токенов
+sha2 = "0.10"
+subtle = "2"
+getrandom = "0.2"
+base64 = "0.22"
+# QR-код для страницы /pair: SVG на сервере
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+# IPv4-адреса интерфейсов ПК (для QR и выбора адреса)
+if-addrs = "0.16"
+# mDNS-анонс `_moh._tcp.local.` для мобильных клиентов (раздел 2.8 плана). Без фич по умолчанию:
+# async-канал и логи крейта не нужны. Тянет if-addrs 0.15 рядом с 0.16 (разные ветки 0.x).
+mdns-sd = { version = "0.23", default-features = false }
 
 # src-tauri — отдельный workspace, поэтому override для ring нужно дублировать:
 # без него cl падает с D8050 на длинном пути (командная строка не влезает в запись
@@ -40,3 +59,7 @@ debug = false
 # отдельный workspace.
 [profile.dev.package."libsqlite3-sys"]
 debug = false
+
+[dev-dependencies]
+# oneshot-тесты роутеров (tower::ServiceExt)
+tower = { version = "0.5", features = ["util"] }

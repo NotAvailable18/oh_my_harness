@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "../lib/api";
+import { invoke, onEvent } from "../lib/api";
 import type { SessionMeta, Workspace } from "../lib/types";
 import type { ChatTarget } from "../App";
 import { Confirm, Sheet } from "./Sheet";
@@ -46,6 +46,13 @@ export default function ChatTab({
 
   useEffect(() => {
     refresh();
+  }, [refresh]);
+
+  // moh://lagged: события потеряны, перечитываем список сессий
+  useEffect(() => {
+    return onEvent((evt) => {
+      if (evt.name === "moh://lagged") refresh();
+    });
   }, [refresh]);
 
   // переход из задачи: открыть конкретную сессию

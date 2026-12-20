@@ -42,6 +42,19 @@ pub struct Config {
     /// llama.cpp-style switch: "on" | "off" | "auto". This is what makes local
     /// llama.cpp servers stream `reasoning_content`.
     pub reasoning_mode: Option<String>,
+    /// Формат ключа `reasoning` на проводе: `auto` (по умолчанию — ключ не
+    /// отправляется вовсе, только стандартный `reasoning_effort`), `string`
+    /// («on»/«off» строкой, старый формат llama.cpp-серверов), `object`
+    /// (OpenRouter `{"enabled": true, "effort": …}`), `none` (ничего).
+    /// Строковый `reasoning` роняет Go-серверы (new-api: «cannot unmarshal
+    /// string into openRouterReasoning»), поэтому по умолчанию его нет.
+    pub reasoning_format: Option<String>,
+    /// HTTP/2 вместо HTTP/1.1. Выключено по умолчанию: запросы прибиты к 1.1.
+    pub http2: bool,
+    /// Пул keep-alive reqwest: сколько секунд держать простое соединение.
+    /// None — дефолт reqwest (90 с); 0 — соединения не переиспользовать
+    /// (каждый запрос на новом TCP-соединении; лечит «залипшие» переиспользованные).
+    pub http_pool_idle_secs: Option<u64>,
     /// Scripted provider (no network): tests and UI screenshots.
     pub fake: bool,
     /// Снимки экрана подклеиваются в контекст через OpenAI `image_url`.
@@ -95,6 +108,9 @@ struct FileConfig {
     enable_thinking: Option<bool>,
     reasoning_effort: Option<String>,
     reasoning: Option<String>,
+    reasoning_format: Option<String>,
+    http2: Option<bool>,
+    http_pool_idle_secs: Option<u64>,
     fake: Option<bool>,
     vision: Option<bool>,
     audio: Option<bool>,
@@ -258,6 +274,9 @@ impl Config {
             enable_thinking: file_cfg.enable_thinking,
             reasoning_effort: file_cfg.reasoning_effort,
             reasoning_mode: file_cfg.reasoning,
+            reasoning_format: file_cfg.reasoning_format,
+            http2: file_cfg.http2.unwrap_or(false),
+            http_pool_idle_secs: file_cfg.http_pool_idle_secs,
             fake: file_cfg.fake.unwrap_or(false)
                 || std::env::var("MOH_FAKE").is_ok_and(|v| v == "1" || v == "true"),
             vision: file_cfg.vision.unwrap_or(false),

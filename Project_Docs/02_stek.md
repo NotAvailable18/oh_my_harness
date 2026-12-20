@@ -44,3 +44,11 @@
 ## Корневой package.json (oh-my-harness)
 
 - @tauri-apps/cli ^2.13.0 (dev), скрипты-прокси в ui/ и ui-mobile/
+
+## Android (android/, дополнение)
+
+- Kotlin 2.5.0, AGP 9.5.3, Gradle 9.9.4, Jetpack Compose (BOM 2026.12.00), Material 3, navigation-compose
+- OkHttp 5.5.1 (HTTP и WebSocket, закрепление TLS), kotlinx-serialization-json 1.13.0, coroutines 1.11.0
+- DataStore 1.3.0 (настройки, зашифрованный токен), CameraX 1.7.0 и ML Kit Barcode (QR)
+- Media3 1.11.1 (озвучка), Coil 3.7.0 (вложения), multiplatform-markdown-renderer-m3 0.46.0 (ответы)
+- minSdk 26, targetSdk 37, compileSdk 37 (minor 2)
