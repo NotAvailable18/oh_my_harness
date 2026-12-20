@@ -609,6 +609,26 @@ pub async fn run_turn(
                     }
                 }
             }
+            // Снимок самопроверки (headless Chrome): лежит в temp-каталоге проекта,
+            // относительный путь read_file не найдёт. На vision-моделях прикладываем
+            // его к следующему раунду — иначе агент «не нашёл сам скрин» и не может
+            // проверить вёрстку глазами.
+            if call.name == "self_test_browser" && cfg.vision && ok {
+                if let Some(path) = selftest_shot_path(&out) {
+                    let p = std::path::Path::new(path);
+                    if p.is_file() {
+                        if let Some(url) = crate::screenshots::png_data_url_resized(p, 2_000_000) {
+                            session.push(json!({
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": format!("Снимок самопроверки {path} (headless Chrome).")},
+                                    {"type": "image_url", "image_url": {"url": url}}
+                                ]
+                            }))?;
+                        }
+                    }
+                }
+            }
         }
 
         // Живой учёт хода: метрики пишутся служебной строкой после каждого раунда,
@@ -739,6 +759,16 @@ async fn skill_command(
     Ok(())
 }
 
+/// Путь к PNG из ответа `self_test_browser` (action=screenshot): первая строка
+/// «скриншот сохранён: <путь>». Формат держит self_test_browser.rs.
+fn selftest_shot_path(out: &str) -> Option<&str> {
+    out.lines()
+        .next()
+        .and_then(|l| l.strip_prefix("скриншот сохранён: "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
 /// Строка ассистента для JSONL: раздумья остаются на диске для реплея.
 fn assistant_message(res: &ChatResult) -> Value {
     let mut msg = json!({ "role": "assistant", "content": res.text });
@@ -779,4 +809,21 @@ fn finish_turn(
 
 fn elapsed_ms(t0: Instant) -> u128 {
     Duration::from_secs_f64(t0.elapsed().as_secs_f64()).as_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selftest_shot_path_parses_first_line_only() {
+        let out = "скриншот сохранён: D:\\app\\.moh\\projects\\p\\temp\\shot.png\nразмер: 42 КБ\nфайл лежит в temp-каталоге проекта (вне workspace)";
+        assert_eq!(
+            selftest_shot_path(out),
+            Some("D:\\app\\.moh\\projects\\p\\temp\\shot.png")
+        );
+        // другие ответы инструмента — не снимок
+        assert_eq!(selftest_shot_path("открыто: http://x"), None);
+        assert_eq!(selftest_shot_path("скриншот сохранён: \nразмер"), None);
+    }
 }

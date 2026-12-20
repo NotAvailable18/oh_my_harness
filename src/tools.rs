@@ -119,9 +119,11 @@ pub fn schemas() -> Value {
             "description": "Изолированный headless Chrome для самопроверки UI: регрессионные тесты, \
     проверка вёрстки и раскладок, скриншоты, сценарии кликов. Браузер пользователя не затрагивается — \
     отдельный процесс, временный профиль, headless-режим. action=open_url (url), click (CSS-селектор), \
-    type_text (selector + text), screenshot (path — сохраняется в temp проекта), get_dom (HTML страницы), \
-    close (закрыть браузер). Поднимается при первом вызове, живёт между вызовами; закрывается action close \
-    или при выходе приложения.",
+    type_text (selector + text), screenshot (path — сохраняется в temp-каталог проекта; в ответе \
+    абсолютный путь: read_file относительным путём temp-файлы не видит, открывай именно его; на \
+    vision-моделях снимок автоматически прикладывается к следующему раунду — можно сразу смотреть и \
+    проверять вёрстку), get_dom (HTML страницы), close (закрыть браузер). Поднимается при первом \
+    вызове, живёт между вызовами; закрывается action close или при выходе приложения.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["open_url", "click", "type_text", "screenshot", "get_dom", "close"]},
                 "url": {"type": "string"},

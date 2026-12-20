@@ -388,8 +388,12 @@ pub async fn run(action: String, args: Value, out_dir: PathBuf) -> Result<String
                 .map_err(|e| format!("screenshot failed: {e}"))?;
             std::fs::write(&path, &shot)
                 .map_err(|e| format!("не удалось записать {}: {e}", path.display()))?;
+            // Формат первой строки важен: agent.rs по нему прикладывает снимок
+            // vision-модели к следующему раунду (selftest_shot_path).
             Ok(format!(
-                "скриншот: {} ({} КБ)",
+                "скриншот сохранён: {}\nразмер: {} КБ\n\
+                 файл лежит в temp-каталоге проекта (вне workspace): read_file с относительным \
+                 путём его не найдёт — открывай по абсолютному пути.",
                 path.display(),
                 shot.len() / 1024
             ))
