@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BgJob } from "../types";
 
-/** Что нужно полоске фоновых задач: список, остановка, вывод. App собирает его
+/** Что нужно фоновым задачам: список, остановка, вывод. App собирает его
  *  из backend — компонент не зависит от Tauri и живёт на моке в тестах. */
 export interface BgApi {
   list(): Promise<BgJob[]>;
@@ -22,61 +22,20 @@ export function fmtElapsed(startedAt: string, now: number): string {
   return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
 }
 
-const STATE_LABEL: Record<string, string> = {
+export const STATE_LABEL: Record<string, string> = {
   running: "исполняется",
   done: "готово",
   failed: "ошибка",
   stopped: "остановлена",
 };
 
-/** Чип одной фоновой задачи: точка статуса + команда + время/состояние.
- *  Клик по чипу — лог ниже; ✕ — остановка (только у исполняющейся). */
-export function BgChip({
-  job,
-  now,
-  open,
-  onToggle,
-  onStop,
-}: {
-  job: BgJob;
-  now: number;
-  open: boolean;
-  onToggle: () => void;
-  onStop: () => void;
-}) {
-  const state =
-    job.status === "running"
-      ? fmtElapsed(job.started_at, now)
-      : `${STATE_LABEL[job.status] ?? job.status}${job.exit_code != null ? ` (${job.exit_code})` : ""}`;
-  return (
-    <span className={`bgchip ${job.status}${open ? " open" : ""}`} title={`${job.command}\nлог: ${job.log_path}`}>
-      <button className="bgchip-main" onClick={onToggle}>
-        <span className="bgdot" aria-hidden="true" />
-        <span className="bgcmd">{job.command}</span>
-        <span className="bgestate">{state}</span>
-      </button>
-      {job.status === "running" && (
-        <button className="bgchip-stop" title="остановить задачу" onClick={onStop}>
-          ✕
-        </button>
-      )}
-    </span>
-  );
-}
-
-/** Полоска фоновых задач в шапке сессии: чипы запускает агент (bg_exec),
- *  здесь — список, живой время, просмотр лога и ручная остановка.
- *  Пустой список не рисуется; опрос — раз в 3 секунды. */
-export default function BgJobs({ bg }: { bg: BgApi | null }) {
+/** Живой опрос списка фоновых задач (раз в 3 секунды). Общий хук: им пользуются
+ *  и кнопка с флоат-списком (только исполняющиеся), и вкладка «Процессы»
+ *  правой панели (только завершившиеся). */
+export function useBgJobs(bg: BgApi | null) {
   const [jobs, setJobs] = useState<BgJob[]>([]);
   const [now, setNow] = useState(() => Date.now());
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [log, setLog] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  /** открытый чип виден тикам опроса без переподписки эффекта */
-  const openRef = useRef<string | null>(null);
-  openRef.current = openId;
-
   useEffect(() => {
     if (!bg) return;
     let alive = true;
@@ -87,12 +46,6 @@ export default function BgJobs({ bg }: { bg: BgApi | null }) {
         setJobs(list);
         setNow(Date.now());
         setErr(null);
-        // открытый лог обновляется тем же тиком
-        const id = openRef.current;
-        if (id) {
-          const text = await bg.output(id, 300);
-          if (alive && openRef.current === id) setLog(text);
-        }
       } catch (e) {
         if (alive) setErr(String(e));
       }
@@ -104,72 +57,109 @@ export default function BgJobs({ bg }: { bg: BgApi | null }) {
       clearInterval(t);
     };
   }, [bg]);
+  /** остановка с Immediate-обновлением: не ждём следующего тика опроса */
+  const stop = (id: string) => {
+    if (!bg) return;
+    void bg
+      .stop(id)
+      .then(() => setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, status: "stopped" as const } : x))))
+      .catch((e) => setErr(String(e)));
+  };
+  return { jobs, now, stop, err };
+}
 
-  // клик по чипу: лог грузим сразу, не дожидаясь следующего тика
+/** Одна кнопка «Фон»: раскрывает флоат-список Исполняющихся задач.
+ *  Если что-то работает — кнопка подсвечена и несёт счётчик.
+ *  Завершившиеся (done/failed/stopped) здесь спрятаны — их показывает
+ *  вкладка «Процессы» правой панели. Пустой список не рисуется;
+ *  опрос — раз в 3 секунды; клик мимо списка закрывает его. */
+export default function BgJobs({ bg }: { bg: BgApi | null }) {
+  const { jobs, now, stop, err } = useBgJobs(bg);
+  const [open, setOpen] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [log, setLog] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  /** открытый чип виден тикам опроса без переподписки эффекта */
+  const openRef = useRef<string | null>(null);
+  openRef.current = openId;
+
+  // лог открытой задачи обновляется тем же ритмом опроса
   useEffect(() => {
     if (!bg || !openId) {
       setLog(null);
       return;
     }
     let alive = true;
-    bg
-      .output(openId, 300)
-      .then((t) => {
-        if (alive) setLog(t);
-      })
-      .catch(() => {});
+    const pull = async () => {
+      const id = openRef.current;
+      if (!id) return;
+      try {
+        const t = await bg.output(id, 300);
+        if (alive && openRef.current === id) setLog(t);
+      } catch {
+        /* лог не обязательно доступен — молчим */
+      }
+    };
+    void pull();
+    const t = setInterval(() => void pull(), 3000);
     return () => {
       alive = false;
+      clearInterval(t);
     };
   }, [bg, openId]);
 
+  // клик мимо кнопки и списка закрывает флоат-список
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
   if (!bg) return null;
   if (jobs.length === 0 && !err) return null;
-  const openJob = jobs.find((j) => j.id === openId) ?? null;
-
-  /** остановка с Immediate-обновлением: не ждём следующего тика опроса */
-  const stopJob = (id: string) => {
-    void bg
-      .stop(id)
-      .then(() => {
-        setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, status: "stopped" as const } : x)));
-      })
-      .catch((e) => setErr(String(e)));
-  };
+  const running = jobs.filter((j) => j.status === "running");
 
   return (
-    <div className="bgbar-wrap">
-      <div className="bgbar">
-        <span className="bgbar-title" title="фоновые задачи, запущенные агентом через bg_exec">
-          <span aria-hidden="true">⏵</span> Фон
+    <div className="bgwrap" ref={wrapRef}>
+      <button
+        className={`bgbtn${running.length > 0 ? " active" : ""}`}
+        title={err ?? "Фоновые задачи: раскрывает список исполняющихся"}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="bgbtn-glyph" aria-hidden="true">
+          ⏵
         </span>
-        {jobs.map((j) => (
-          <BgChip
-            key={j.id}
-            job={j}
-            now={now}
-            open={openId === j.id}
-            onToggle={() => setOpenId(openId === j.id ? null : j.id)}
-            onStop={() => stopJob(j.id)}
-          />
-        ))}
-        {err && (
-          <span className="bgbar-err" title={err}>
-            ⚠
-          </span>
-        )}
-      </div>
-      {openJob && (
-        <div className="bgdrawer">
-          <div className="bgdrawer-head">
-            <b>{openJob.id}</b>
-            <span className="bgdrawer-state">{STATE_LABEL[openJob.status] ?? openJob.status}</span>
-            <span className="bgdrawer-path" title={openJob.log_path}>
-              {openJob.log_path}
-            </span>
-            {openJob.status === "running" && <button onClick={() => stopJob(openJob.id)}>■ останов</button>}
-          </div>
-          <pre className="bglog">{log ?? "загрузка…"}</pre>
+        Фон
+        {running.length > 0 && <span className="bgbtn-count">{running.length}</span>}
+      </button>
+      {open && (
+        <div className="bgpop">
+          <div className="bgpop-head">исполняющиеся задачи</div>
+          {running.length === 0 && (
+            <div className="bgpop-empty">
+              Ничего не исполняется. Завершившиеся — во вкладке «Процессы».
+            </div>
+          )}
+          {running.map((j) => (
+            <div className={`bgpop-row${openId === j.id ? " open" : ""}`} key={j.id}>
+              <button
+                className="bgpop-main"
+                title={`${j.command}\nлог: ${j.log_path}`}
+                onClick={() => setOpenId(openId === j.id ? null : j.id)}
+              >
+                <span className="bgdot" aria-hidden="true" />
+                <span className="bgcmd">{j.command}</span>
+                <span className="bgestate">{fmtElapsed(j.started_at, now)}</span>
+              </button>
+              <button className="bgchip-stop" title="остановить задачу" onClick={() => stop(j.id)}>
+                ✕
+              </button>
+              {openId === j.id && <pre className="bglog">{log ?? "загрузка…"}</pre>}
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -1775,6 +1775,7 @@ export default function App() {
         browserCurrentUrl={backend ? () => backend.browserCurrentUrl() : null}
         browserSlot={backend ? (slot, visible) => backend.browserSlot(slot, visible) : null}
         attPreview={attPreview}
+        bg={bgApi}
         onHide={() => setPanelOpen(false)}
       />
       {/* персонаж — оверлей поверх UI; клики проходят мимо, кроме самой модели */}

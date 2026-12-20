@@ -101,7 +101,7 @@ describe("Inspector: панель вкладками", () => {
   it("полоса вкладок: Файлы, Сессия, Браузер; клик переключает содержимое", () => {
     const { container } = render(<Inspector {...base} />);
     // мокап: первая вкладка — обзор-карточки, активна по умолчанию
-    expect(titles(container)).toEqual(["Обзор", "Файлы", "Сессия", "Браузер"]);
+    expect(titles(container)).toEqual(["Обзор", "Файлы", "Процессы", "Сессия", "Браузер"]);
     expect(container.querySelector(".tab.on")?.textContent).toContain("Обзор");
     expect(container.querySelector(".io-over")).toBeTruthy();
     const filesTab = openFiles(container);
@@ -124,7 +124,7 @@ describe("Inspector: панель вкладками", () => {
     fireEvent.click(r);
     expect(titles(container)).toContain("agent.rs");
     await waitFor(() => expect(container.querySelector(".fileview")?.textContent).toContain("// src/agent.rs"));
-    expect(titles(container)).toEqual(["Обзор", "Файлы", "Сессия", "Браузер", "agent.rs"]);
+    expect(titles(container)).toEqual(["Обзор", "Файлы", "Процессы", "Сессия", "Браузер", "agent.rs"]);
   });
 
   it("повторный клик по тому же файлу показывает уже открытую вкладку, а не дублирует", async () => {
@@ -270,5 +270,50 @@ describe("Inspector: панель вкладками", () => {
     slot2.getBoundingClientRect = rect400;
     await waitFor(() => expect(slots[slots.length - 1].visible).toBe(true));
     expect(slots[slots.length - 1].rect.w).toBe(400);
+  });
+
+  it("вкладка «Процессы»: завершившиеся задачи видны, исполняющаяся спрятана, лог по клику", async () => {
+    const bg = {
+      list: async () => [
+        {
+          id: "bg-9",
+          command: "python -m http.server 8712",
+          status: "stopped",
+          pid: 1,
+          started_at: new Date().toISOString(),
+          finished_at: new Date().toISOString(),
+          exit_code: null,
+          log_path: "D:/logs/bg-9.log",
+        },
+        {
+          id: "bg-8",
+          command: "cargo build --release",
+          status: "running",
+          pid: 2,
+          started_at: new Date().toISOString(),
+          finished_at: null,
+          exit_code: null,
+          log_path: "D:/logs/bg-8.log",
+        },
+      ],
+      stop: async () => true,
+      output: async (id: string) => `лог ${id}: привет из мира bg`,
+    };
+    const { container } = render(<Inspector {...base} bg={bg} />);
+    const procTab = Array.from(container.querySelectorAll(".tab")).find((t) => t.textContent?.includes("Процессы"))!;
+    fireEvent.click(procTab);
+    await waitFor(() => expect(container.textContent).toContain("python -m http.server 8712"));
+    expect(container.textContent).toContain("остановлена");
+    // исполняющаяся задача в «Процессы» не показывается (она в кнопке «Фон»)
+    expect(container.textContent).not.toContain("cargo build --release");
+    // клик по строке раскрывает лог
+    const row = Array.from(container.querySelectorAll(".procrow-main")).find((r) =>
+      r.textContent?.includes("http.server"),
+    )!;
+    fireEvent.click(row);
+    await waitFor(() => expect(container.textContent).toContain("лог bg-9: привет из мира bg"));
+    // повторный клик прячет лог
+    fireEvent.click(row);
+    await waitFor(() => expect(container.textContent).not.toContain("привет из мира bg"));
   });
 });

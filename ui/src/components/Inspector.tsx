@@ -4,6 +4,7 @@ import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
 import { highlight, tooBig } from "../lib/highlight";
+import { STATE_LABEL, useBgJobs, type BgApi } from "./BgJobs";
 
 interface Props {
   stats: TurnStats | null;
@@ -39,10 +40,12 @@ interface Props {
   onHide?: (() => void) | null;
   /** текстовое вложение из чата: открывается вкладка «Вложение» с превью */
   attPreview?: Attachment | null;
+  /** API фоновых задач для вкладки «Процессы» (завершившиеся bg-задачи) */
+  bg?: BgApi | null;
 }
 
 /** вкладка панели: как в DSH — несколько открытых, файл читается своей вкладкой */
-export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file" | "overview" | "att";
+export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file" | "overview" | "att" | "proc";
 
 export interface PanelTab {
   id: number;
@@ -66,6 +69,7 @@ const LABEL: Record<PanelKind, string> = {
   file: "Файл",
   overview: "Обзор",
   att: "Вложение",
+  proc: "Процессы",
 };
 
 /** чем панель может стать: список стартового экрана */
@@ -75,6 +79,7 @@ const START_ROWS: { kind: PanelKind; glyph: string; label: string }[] = [
   { kind: "metrics", glyph: "▤", label: "Метрики" },
   { kind: "tools", glyph: "⚙", label: "Инструменты" },
   { kind: "browser", glyph: "🌐", label: "Браузер" },
+  { kind: "proc", glyph: "⏵", label: "Процессы" },
 ];
 
 let tabSeq = 1;
@@ -93,6 +98,7 @@ function glyphFor(t: PanelTab): string {
   if (t.kind === "metrics") return "▤";
   if (t.kind === "tools") return "⚙";
   if (t.kind === "att") return "📎";
+  if (t.kind === "proc") return "⏵";
   const ext = (t.rel ?? "").split(".").pop() ?? "";
   if (ext === "md") return "📘";
   if (ext === "css") return "🎨";
@@ -100,11 +106,66 @@ function glyphFor(t: PanelTab): string {
   return "📄";
 }
 
+/** Вкладка «Процессы»: завершившиеся фоновые задачи (done/failed/stopped),
+ *  свежие сверху. Исполняющиеся живут в кнопке «Фон» в чате.
+ *  Клик по строке раскрывает лог задачи. */
+function ProcFolder({ bg }: { bg: BgApi | null }) {
+  const { jobs } = useBgJobs(bg);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [log, setLog] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!bg || !openId) {
+      setLog(null);
+      return;
+    }
+    let alive = true;
+    bg
+      .output(openId, 300)
+      .then((t) => {
+        if (alive) setLog(t);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [bg, openId]);
+
+  if (!bg) return <div className="sec"><div className="empty">API фоновых задач недоступен</div></div>;
+  const finished = jobs
+    .filter((j) => j.status !== "running")
+    .sort((a, b) => (b.finished_at ?? "").localeCompare(a.finished_at ?? ""));
+  return (
+    <div className="sec">
+      <h3>Процессы</h3>
+      {finished.length === 0 && <div className="empty">завершившихся задач нет</div>}
+      {finished.map((j) => (
+        <div className={`procrow ${j.status}`} key={j.id}>
+          <button
+            className="procrow-main"
+            title={`${j.command}\nлог: ${j.log_path}`}
+            onClick={() => setOpenId(openId === j.id ? null : j.id)}
+          >
+            <span className={`procdot ${j.status}`} aria-hidden="true" />
+            <span className="bgcmd">{j.command}</span>
+            <span className="bgestate">
+              {STATE_LABEL[j.status] ?? j.status}
+              {j.exit_code != null ? ` (${j.exit_code})` : ""}
+            </span>
+          </button>
+          {openId === j.id && <pre className="bglog">{log ?? "загрузка…"}</pre>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Inspector(p: Props) {
   const [tabs, setTabs] = useState<PanelTab[]>(() => [
     // мокап: правая колонка начинается с обзора-карточек, как на картинке
     { id: nextTabId(), kind: "overview", title: "Обзор" },
     { id: nextTabId(), kind: "files", title: "Файлы" },
+    { id: nextTabId(), kind: "proc", title: "Процессы" },
     { id: nextTabId(), kind: "session", title: "Сессия" },
     { id: nextTabId(), kind: "browser", title: "Браузер" },
   ]);
@@ -708,6 +769,8 @@ export default function Inspector(p: Props) {
             {activeTab.text != null && tooBig(activeTab.text) && <pre className="code">{activeTab.text.slice(0, 4000)}</pre>}
           </div>
         )}
+
+        {activeTab?.kind === "proc" && <ProcFolder bg={p.bg ?? null} />}
 
         {activeTab?.kind === "browser" && (
           <div className="browserpanel">

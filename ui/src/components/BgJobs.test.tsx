@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import BgJobs, { fmtElapsed } from "./BgJobs";
 import type { BgApi } from "./BgJobs";
 import type { BgJob } from "../types";
@@ -41,7 +41,7 @@ const done = job({
   exit_code: 0,
 });
 
-describe("полоска фоновых задач (BgJobs)", () => {
+describe("кнопка «Фон» и флоат-список (BgJobs)", () => {
   it("пустой список не рисует ничего", async () => {
     const { api } = fakeApi([]);
     const { container } = render(<BgJobs bg={api} />);
@@ -55,47 +55,66 @@ describe("полоска фоновых задач (BgJobs)", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("чипы с командами и состояниями", async () => {
+  it("одна кнопка со счётчиком; завершившиеся из флоат-списка спрятаны", async () => {
     const { api } = fakeApi([running, done]);
     const { container } = render(<BgJobs bg={api} />);
-    // ждём загруженный список, а не первый кадр
-    await waitFor(() => {
-      expect(container.textContent).toContain("ping 127.0.0.1 -t");
-    });
-    expect(container.textContent).toContain("cargo build --release");
-    // у исполняющейся вместо слова — живое время «м:сс» (тут 1:05 при started 65s назад)
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    const btn = container.querySelector(".bgbtn")!;
+    // есть исполняющаяся — кнопка подсвечена и несёт счётчик
+    expect(btn.classList.contains("active")).toBe(true);
+    expect(btn.textContent).toContain("1");
+    // пока список закрыт — команд не видно
+    expect(container.textContent).not.toContain("ping 127.0.0.1 -t");
+    expect(container.textContent).not.toContain("cargo build --release");
+    // открываем флоат-список: видна только исполняющаяся
+    fireEvent.click(btn);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeTruthy());
+    expect(container.textContent).toContain("ping 127.0.0.1 -t");
+    // у исполняющейся вместо слова — живое время «м:сс» (1:05 при started 65s назад)
     expect(container.textContent).toMatch(/\d+:\d\d/);
-    expect(container.textContent).toContain("готово (0)");
-    // у исполняющейся есть кнопка стопа, у готовой — нет
-    expect(screen.getAllByTitle("остановить задачу")).toHaveLength(1);
+    // завершившаяся спрятана
+    expect(container.textContent).not.toContain("cargo build --release");
   });
 
-  it("клик по чипу открывает drawer с логом", async () => {
+  it("клик по исполняющейся строке открывает лог; повторный — прячет", async () => {
     const { api } = fakeApi([running]);
     const { container } = render(<BgJobs bg={api} />);
-    await waitFor(() => expect(container.textContent).toContain("ping 127.0.0.1 -t"));
-    fireEvent.click(screen.getByText("ping 127.0.0.1 -t"));
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgbtn")!);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgpop-main")!);
     await waitFor(() => {
       expect(container.textContent).toContain("лог задачи bg-1: привет из мира bg");
     });
-    // повторный клик — drawer закрывается
-    fireEvent.click(screen.getByText("ping 127.0.0.1 -t"));
+    // повторный клик — лог закрывается
+    fireEvent.click(container.querySelector(".bgpop-main")!);
     await waitFor(() => {
       expect(container.textContent).not.toContain("привет из мира bg");
     });
   });
 
-  it("кнопка ✕ останавливает задачу", async () => {
+  it("кнопка ✕ останавливает задачу: она уходит из списка, счётчик гаснет", async () => {
     const { api, stopped } = fakeApi([running]);
     const { container } = render(<BgJobs bg={api} />);
-    await waitFor(() => expect(container.textContent).toContain("ping 127.0.0.1 -t"));
-    fireEvent.click(screen.getByTitle("остановить задачу"));
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgbtn")!);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgchip-stop")!);
     await waitFor(() => {
       expect(stopped).toEqual(["bg-1"]);
-      expect(container.textContent).toContain("остановлена");
+      expect(container.querySelector(".bgbtn")!.classList.contains("active")).toBe(false);
+      expect(container.querySelector(".bgpop")!.textContent).toContain("Ничего не исполняется");
     });
-    // после остановки кнопки стопа больше нет
-    expect(screen.queryAllByTitle("остановить задачу")).toHaveLength(0);
+  });
+
+  it("клик мимо списка закрывает флоат-список", async () => {
+    const { api } = fakeApi([running]);
+    const { container } = render(<BgJobs bg={api} />);
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgbtn")!);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeTruthy());
+    fireEvent.mouseDown(document.body);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeNull());
   });
 });
 

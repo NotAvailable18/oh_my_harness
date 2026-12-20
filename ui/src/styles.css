@@ -7548,6 +7548,175 @@ body,
   word-break: break-word;
 }
 
+/* одна кнопка «Фон» с флоат-списком исполняющихся задач (BgJobs.tsx) */
+.bgwrap {
+  position: relative;
+  border-bottom: 1px solid var(--hair);
+  background: var(--panel-2, transparent);
+}
+
+.bgbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.35rem 0.9rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bgbtn:hover {
+  color: var(--text);
+  border-color: var(--hair-2);
+}
+
+.bgbtn.active {
+  border-color: #7fc97f;
+  color: #7fc97f;
+}
+
+.bgbtn-glyph {
+  opacity: 0.8;
+}
+
+.bgbtn-count {
+  min-width: 1.1em;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  background: #7fc97f;
+  color: #101418;
+  font-weight: 700;
+  text-align: center;
+  animation: bgpulse 1.2s ease-in-out infinite;
+}
+
+.bgpop {
+  position: absolute;
+  z-index: 40;
+  top: 100%;
+  left: 0.9rem;
+  min-width: 340px;
+  max-width: min(560px, 80vw);
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  background: var(--panel-2, #17181c);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  padding: 0.4rem;
+}
+
+.bgpop-head {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  padding: 0.15rem 0.35rem 0.3rem;
+  user-select: none;
+}
+
+.bgpop-empty {
+  color: var(--text-3);
+  font-size: 11px;
+  padding: 0.35rem;
+}
+
+.bgpop-row {
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  margin: 0.25rem 0;
+}
+
+.bgpop-row.open {
+  border-color: var(--accent);
+}
+
+.bgpop-main {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.25rem 0.55rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.bgpop-main:hover {
+  color: var(--text);
+}
+
+.bgpop-row .bgdot {
+  background: #7fc97f;
+  animation: bgpulse 1.2s ease-in-out infinite;
+}
+
+.bgpop-row .bglog {
+  margin: 0.25rem 0.45rem 0.45rem;
+}
+
+/* вкладка «Процессы» правой панели: завершившиеся фоновые задачи */
+.procrow {
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  margin: 0.3rem 0;
+  overflow: hidden;
+}
+
+.procrow-main {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.procrow-main:hover {
+  color: var(--text);
+}
+
+.procdot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.procrow.done .procdot {
+  background: #6aa2e0;
+}
+
+.procrow.failed .procdot {
+  background: #e0655f;
+}
+
+.procrow.stopped .procdot {
+  background: var(--text-3);
+}
+
+.procrow .bglog {
+  margin: 0 0.5rem 0.5rem;
+}
+
 /* ── суб-агенты из чата и сайдбара: дерево под сессией, чипы в шапке, чат суб-агента ── */
 
 /* дерево суб-агентов активной сессии в сайдбаре */
