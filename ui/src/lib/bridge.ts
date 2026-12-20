@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, BgJob, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -149,6 +149,13 @@ export interface Backend {
   subagentsChat(workspaceId: string, id: string, tail?: number | null): Promise<{ id: string; lines: SubagentLine[] }>;
   /** остановить суб-агента: true — был в работе */
   subagentsStop(workspaceId: string, id: string): Promise<boolean>;
+  // ── фоновые задачи (bg_exec агента) ──
+  /** список фоновых задач процесса: id, команда, статус, pid, лог */
+  bgList(): Promise<BgJob[]>;
+  /** вывод фоновой задачи: статус + лог (tailLines — последние N строк) */
+  bgOutput(id: string, tailLines?: number | null): Promise<string>;
+  /** остановить фоновую задачу (дерево процессов): true — была в работе */
+  bgStop(id: string): Promise<boolean>;
   // ── секретарь ──
   secretaryList(limit?: number | null): Promise<SecretaryMessage[]>;
   secretarySend(text: string, attachments?: Attachment[]): Promise<void>;
@@ -329,6 +336,9 @@ async function tauriBridge(): Promise<Backend> {
     subagentsChat: (workspaceId, id, tail) =>
       invoke<{ id: string; lines: SubagentLine[] }>("subagents_chat", { workspaceId, id, tail: tail ?? null }),
     subagentsStop: (workspaceId, id) => invoke<boolean>("subagents_stop", { workspaceId, id }),
+    bgList: () => invoke<BgJob[]>("bg_list"),
+    bgOutput: (id, tailLines) => invoke<string>("bg_output", { id, tailLines: tailLines ?? null }),
+    bgStop: (id) => invoke<boolean>("bg_stop", { id }),
     secretaryList: (limit) => invoke<SecretaryMessage[]>("secretary_messages_list", { limit: limit ?? null }),
     secretarySend: (text, attachments) => invoke<void>("secretary_send", { text, attachments: attachments ?? [] }),
     secretaryStop: () => invoke<boolean>("secretary_stop"),
@@ -537,6 +547,40 @@ const mockSubagentChats = new Map<string, SubagentLine[]>([
   [
     "sub-mock-run",
     [{ kind: "user", text: "[Задача от главной модели]\nПроверь Cargo.toml на устаревшие зависимости." }],
+  ],
+]);
+/** мок-фоновые задачи: один сервер в работе, одна сборка завершена — полоска
+ *  «фоновые задачи» в шапке сессии живёт на них */
+let mockBgJobs: BgJob[] = [
+  {
+    id: "bg-mock-server",
+    command: "npm run dev -- --port 5199",
+    status: "running",
+    pid: 12345,
+    started_at: new Date(Date.now() - 185_000).toISOString(),
+    finished_at: null,
+    exit_code: null,
+    log_path: "<temp>/bg/bg-mock-server.log",
+  },
+  {
+    id: "bg-mock-build",
+    command: "cargo build --release",
+    status: "done",
+    pid: 999,
+    started_at: new Date(Date.now() - 900_000).toISOString(),
+    finished_at: new Date(Date.now() - 720_000).toISOString(),
+    exit_code: 0,
+    log_path: "<temp>/bg/bg-mock-build.log",
+  },
+];
+const mockBgLogs = new Map<string, string>([
+  [
+    "bg-mock-server",
+    "VITE v5.4.0  ready in 412 ms\n➜  Local:   http://localhost:5199/\n➜  press h + enter to show help",
+  ],
+  [
+    "bg-mock-build",
+    "Compiling harness v0.1.0\nCompiling moh-shell v0.1.0\nFinished `release` profile [optimized] target(s) in 3m 01s",
   ],
 ]);
 /** мок-устройства вкладки «Телефон»: два фейковых телефона, revoke фильтрует список */
@@ -1770,6 +1814,26 @@ export function mockBackend(): Backend {
       s.status = "stopped";
       s.finished_at = new Date().toISOString();
       emit({ type: "subagent", event: "stopped", id: s.id, info: { ...s } });
+      return true;
+    },
+    bgList: async () => [...mockBgJobs].sort((a, b) => b.started_at.localeCompare(a.started_at)),
+    bgOutput: async (id, tailLines) => {
+      await sleep(20);
+      const j = mockBgJobs.find((x) => x.id === id);
+      if (!j) throw new Error(`фоновая задача «${id}» не найдена`);
+      let lines = (mockBgLogs.get(id) ?? "").split("\n");
+      const head = `[задача ${j.id}] ${j.status} | pid: ${j.pid ?? "—"} | запущена: ${j.started_at}`;
+      if (tailLines && lines.length > tailLines) {
+        lines = [`(показаны последние ${tailLines} строк из ${lines.length})`, ...lines.slice(lines.length - tailLines)];
+      }
+      return `${head}\n${lines.join("\n")}`;
+    },
+    bgStop: async (id) => {
+      await sleep(20);
+      const j = mockBgJobs.find((x) => x.id === id);
+      if (!j || j.status !== "running") return false;
+      j.status = "stopped";
+      j.finished_at = new Date().toISOString();
       return true;
     },
     secretaryList: async () => [...mockSecretaryMsgs],

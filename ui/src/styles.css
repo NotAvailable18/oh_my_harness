@@ -7258,3 +7258,181 @@ body,
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* полоска фоновых задач (bg_exec): чипы над шапкой сессии + drawer с логом */
+.bgbar-wrap {
+  border-bottom: 1px solid var(--hair);
+  background: var(--panel-2, transparent);
+}
+
+.bgbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.35rem var(--pad, 0.9rem) 0.35rem 0.9rem;
+  font-size: 11px;
+}
+
+.bgbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
+.bgchip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 320px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-2);
+}
+
+.bgchip.open {
+  border-color: var(--accent);
+}
+
+.bgchip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.2rem 0.55rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bgchip-main:hover {
+  color: var(--text);
+}
+
+.bgdot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.bgchip.running .bgdot {
+  background: #7fc97f;
+  animation: bgpulse 1.2s ease-in-out infinite;
+}
+
+.bgchip.done .bgdot {
+  background: #6aa2e0;
+}
+
+.bgchip.failed .bgdot {
+  background: #e0655f;
+}
+
+.bgchip.stopped .bgdot {
+  background: var(--text-3);
+}
+
+@keyframes bgpulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.bgcmd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bgestate {
+  flex: none;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.bgchip-stop {
+  flex: none;
+  border: 0;
+  border-left: 1px solid var(--hair);
+  background: transparent;
+  color: var(--text-3);
+  padding: 0.2rem 0.5rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bgchip-stop:hover {
+  color: #e0655f;
+}
+
+.bgbar-err {
+  color: #e0655f;
+  cursor: help;
+}
+
+.bgdrawer {
+  border-top: 1px dashed var(--hair);
+  padding: 0.5rem 0.9rem 0.7rem;
+}
+
+.bgdrawer-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 11px;
+  color: var(--text-2);
+  margin-bottom: 0.4rem;
+}
+
+.bgdrawer-state {
+  color: var(--text-3);
+}
+
+.bgdrawer-path {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.bgdrawer-head button {
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+
+.bgdrawer-head button:hover {
+  border-color: #e0655f;
+  color: #e0655f;
+}
+
+.bglog {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

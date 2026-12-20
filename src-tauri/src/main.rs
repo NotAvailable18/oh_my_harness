@@ -1581,6 +1581,27 @@ fn subagents_stop(
     subagent_hub(&app, &state, &ws)?.stop(&id).map_err(err)
 }
 
+// ── фоновые задачи: список, вывод, остановка (запускает агент через bg_exec) ──
+
+/// Все фоновые задачи процесса: id, команда, статус, pid, путь к логу.
+/// GUI-полоска в шапке сессии поллит этот список и даёт ручную остановку.
+#[tauri::command]
+fn bg_list() -> Vec<harness::bgjobs::BgJobInfo> {
+    harness::bgjobs::list()
+}
+
+/// Вывод фоновой задачи: статус + лог (tail_lines — последние N строк).
+#[tauri::command]
+fn bg_output(id: String, tail_lines: Option<usize>) -> Result<String, String> {
+    harness::bgjobs::output(&id, tail_lines).map_err(err)
+}
+
+/// Остановить фоновую задачу (убивает дерево процессов). true — была в работе.
+#[tauri::command]
+fn bg_stop(id: String) -> Result<bool, String> {
+    harness::bgjobs::stop(&id).map_err(err)
+}
+
 /// Что известно о проекте для панели «проект открыт, чат не выбран»: README-фрагмент,
 /// стек, карта файлов, команды запуска, скриншоты и `Project_Docs/`.
 #[tauri::command]
@@ -2841,6 +2862,9 @@ fn main() {
             subagents_list,
             subagents_chat,
             subagents_stop,
+            bg_list,
+            bg_output,
+            bg_stop,
             win_minimize,
             win_toggle_maximize,
             win_hide,

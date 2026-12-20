@@ -10,6 +10,7 @@ pub mod agent;
 pub mod appcfg;
 pub mod ask;
 pub mod attachments;
+pub mod bgjobs;
 pub mod cancel;
 pub mod compact;
 pub mod config;

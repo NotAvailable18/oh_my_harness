@@ -37,6 +37,8 @@ compact.rs        — сжатие контекста конспектом; metr
 attachments.rs    — вложения; cancel.rs — отмена хода; mcp.rs — MCP-серверы
 subagents.rs      — система суб-агентов: реестр (registry.json), цикл делегата,
                     чаты, входящие от главной модели, инструменты subagent_*
+bgjobs.rs         — фоновые задачи: реестр в памяти, лог <temp>/bg/<id>.log,
+                    инструменты bg_exec/bg_output/bg_list/bg_stop
 screenshots.rs    — снимки; browser.rs — управление; ask.rs — вопросы пользователю
 loopguard.rs      — защита от петель; fake.rs — мок-модель; render.rs, files.rs
 projectinfo.rs    — документация проекта; fileindex.rs, skills.rs, websearch.rs,

@@ -598,6 +598,20 @@ export interface SubagentLine {
   ok?: boolean;
 }
 
+/** Фоновая задача процесса (bg_exec агента): долгий процесс с логом на диске. */
+export interface BgJob {
+  id: string;
+  /** команда целиком (как её отдала модель) */
+  command: string;
+  /** running | done | failed | stopped */
+  status: string;
+  pid: number | null;
+  started_at: string;
+  finished_at: string | null;
+  exit_code: number | null;
+  log_path: string;
+}
+
 export interface ToolCallView {
   kind: "tool";
   id: number;

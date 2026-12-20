@@ -5,6 +5,7 @@ import { splitSegments } from "../lib/genui";
 import { composerInsert, modelHears } from "../lib/stt";
 import { fmtBytes, fmtMs, fmtRate, fmtTok, oneLine } from "../lib/format";
 import { useChatWidth } from "../lib/chatWide";
+import BgJobs, { type BgApi } from "./BgJobs";
 import { describeCommand } from "../lib/cmd";
 import { slashCandidates, slashTail, type SlashCandidate } from "../lib/skills";
 import { atTail, midLabel, type AtTail } from "../lib/completion";
@@ -96,6 +97,8 @@ interface Props {
   onToggleSubagents?: (on: boolean) => void;
   /** подпись модели суб-агентов: null — «та же, что в чате» */
   subagentModelLabel?: string | null;
+  /** фоновые задачи (bg_exec): полоска в шапке сессии; null — не показывать */
+  bg?: BgApi | null;
 }
 
 /** очередь сообщений композера: ➤ — отправить принудительно, ✕ — убрать из очереди */
@@ -483,6 +486,7 @@ export default function Chat(p: Props) {
         title="потяни, чтобы расширить колонку чата"
         onPointerDown={width.grab}
       />
+      <BgJobs bg={p.bg ?? null} />
       <header className="head">
         {/* мокап: плитка проекта + имя + путь под заголовком */}
         <span className="head-tile" aria-hidden="true">
@@ -1393,6 +1397,8 @@ export function FencedText({ text }: { text: string }) {
 /** Значок инструмента в summary-строке: CSS красит SVG-маску цветом строки.
    Неизвестный инструмент — общий значок, чтобы строка не разъезжалась. */
 export function toolIcon(name: string): string {
+  // фоновый запуск — тот же значок, что у exec: разница лишь в режиме ожидания
+  if (name === "bg_exec") return "exec";
   const known = ["read_file", "write_file", "edit_file", "exec", "list_dir", "screenshot", "ask_user"];
   return known.includes(name) ? name : "other";
 }
@@ -1418,6 +1424,14 @@ function toolTitle(name: string, args: string): { title: string; detail: string;
       };
     case "edit_file":
       return { title: `Правка файла «${str("path")}»`, detail: "", path: str("path") };
+    case "bg_exec":
+      return { title: `Фоновый запуск «${str("command")}»`, detail: "ход не ждёт завершения", path: "" };
+    case "bg_output":
+      return { title: `Лог фоновой задачи ${str("id")}`, detail: "", path: "" };
+    case "bg_list":
+      return { title: "Список фоновых задач", detail: "", path: "" };
+    case "bg_stop":
+      return { title: `Останов фоновой задачи ${str("id")}`, detail: "", path: "" };
     case "list_dir": {
       const p = str("path");
       return { title: p && p !== "." ? `Просмотр папки «${p}»` : "Просмотр папки проекта", detail: "", path: p };

@@ -71,6 +71,9 @@ pub fn build_system_prompt(cfg: &Config) -> String {
              - Answer in the user's language. Be concise; act rather than narrate.\n\
              - Never guess file contents — read_file first, then edit_file with exact old_text.\n\
              - Use exec for builds/tests; its output may be truncated, read the file for more.\n\
+             - Долгоживущие процессы (тестовый сервер, ping, долгая сборка) — `bg_exec`: запуск в фон \
+             без ожидания, ход продолжается. Вывод потом — `bg_output(id)`, список — `bg_list`, \
+             остановка — `bg_stop(id)`. Не держи ход в exec ради таких команд.\n\
              - Visual evidence: use `screenshot` after GUI changes. target='list' shows capturable
             windows (pid, title, size); target='window' grabs one by title/pid; target='screen'
             grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the

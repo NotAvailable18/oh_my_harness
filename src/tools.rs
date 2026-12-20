@@ -46,6 +46,41 @@ pub fn schemas() -> Value {
             }, "required": ["command"]}
         }},
         {"type": "function", "function": {
+            "name": "bg_exec",
+            "description": "Запустить долгоживущий процесс в фоне (тестовый сервер, ping, долгая сборка), \
+     не дожидаясь его завершения: сразу возвращает id задачи, ход продолжается. \
+     stdout/stderr пишутся в лог-файл. \
+     Вывод позже: bg_output(id); список: bg_list; остановка: bg_stop(id). \
+     Те же проверки безопасности, что у exec; shell — как у exec.",
+            "parameters": {"type": "object", "properties": {
+                "command": {"type": "string"},
+                "shell": {"type": "string", "enum": ["powershell", "cmd"]}
+            }, "required": ["command"]}
+        }},
+        {"type": "function", "function": {
+            "name": "bg_output",
+            "description": "Статус и лог фоновой задачи: id, статус (running/done/failed/stopped), pid, код возврата \
+     и содержимое лога (tail_lines — последние N строк, иначе всё с потолком ~20k символов).",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "tail_lines": {"type": "integer"}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "bg_list",
+            "description": "Список фоновых задач этого процесса: id, команда, статус, pid, лог. \
+     После перезапуска приложения список пуст (логи остаются на диске).",
+            "parameters": {"type": "object", "properties": {}}
+        }},
+        {"type": "function", "function": {
+            "name": "bg_stop",
+            "description": "Остановить фоновую задачу: убивает всё дерево процессов (Windows: taskkill /T /F). \
+     Возврат: остановлена или уже не исполняется.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
             "name": "list_dir",
             "description": "List a directory inside the workspace (default: workspace root).",
             "parameters": {"type": "object", "properties": {
@@ -684,6 +719,11 @@ pub async fn execute_in_out_session(
         let text = crate::notes::exec_tool(name, args)?;
         return Ok(ok_out(text));
     }
+    // Фоновые задачи (bg_*): долгоживущие процессы в фоне, лог в temp/bg.
+    if name.starts_with("bg_") {
+        let text = crate::bgjobs::exec_tool(name, args, root, out_dir)?;
+        return Ok(ok_out(text));
+    }
     match name {
         "read_file" => {
             let path = resolve(root, arg_str(args, "path")?)?;
@@ -1155,7 +1195,7 @@ fn have_exe(exe: &str) -> bool {
 /// Windows: PowerShell по умолчанию (современный pwsh, иначе windows PowerShell),
 /// `shell="cmd"` — классический cmd.exe.
 #[cfg(windows)]
-fn pick_shell_windows(pref: Option<&str>) -> (&'static str, Vec<&'static str>) {
+pub(crate) fn pick_shell_windows(pref: Option<&str>) -> (&'static str, Vec<&'static str>) {
     match pref {
         Some("cmd") => ("cmd.exe", vec!["/C"]),
         Some("powershell") => ("powershell", vec!["-NoProfile", "-Command"]),
@@ -1356,7 +1396,7 @@ fn search_walk(
  * Вывод дочерних процессов: UTF-8 как есть, иначе — OEM-кодpage русской Windows
  * (cp866: кириллица и псевдографика), иначе — lossy. Это чинит «кракозябры» в ping/dir.
  */
-fn decode_console(bytes: &[u8]) -> String {
+pub(crate) fn decode_console(bytes: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.to_owned();
     }

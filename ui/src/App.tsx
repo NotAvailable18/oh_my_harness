@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
+import type { BgApi } from "./components/BgJobs";
 import { applyUiPrefs } from "./lib/ui";
 import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, QuestionItem, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
@@ -1348,6 +1349,19 @@ export default function App() {
     return `${pr.name} · ${md.display || md.id}`;
   }
 
+  /** API фоновых задач для полоски в шапке чата: стабилен, собран из backend */
+  const bgApi = useMemo<BgApi | null>(
+    () =>
+      backend
+        ? {
+            list: () => backend.bgList(),
+            stop: (id: string) => backend.bgStop(id),
+            output: (id: string, tailLines?: number) => backend.bgOutput(id, tailLines),
+          }
+        : null,
+    [backend],
+  );
+
   /** открытие настроек: подтягиваем диск — `fetch_models` в ядре сам пишет
       слитые модели в settings.json, App без этого остался бы со старым списком */
   function openSettings() {
@@ -1602,6 +1616,7 @@ export default function App() {
           subagentsOn={sessionId ? (sessions.find((s) => s.id === sessionId)?.subagents ?? false) : draftTeam}
           onToggleSubagents={backend ? (on) => void toggleSessionSubagents(on) : undefined}
           subagentModelLabel={subagentModelLabel()}
+          bg={bgApi}
         />
       )}
       {skillsOpen && backend && (
