@@ -1300,6 +1300,16 @@ select:focus {
   flex-wrap: wrap;
 }
 
+/* ряд кнопок композера: радио и пикер модели стоят рядом слева, микрофон и
+   отправка — справа. Обёртка радио не наследует грид настроек (.lvl). */
+.row2 .effortwrap {
+  display: inline-flex;
+  align-items: center;
+}
+.row2 .pickwrap.model {
+  margin-left: 0;
+}
+
 .row2 .send {
   margin-left: 0.35rem;
 }
@@ -3042,7 +3052,7 @@ input[type="color"] {
 
 /* уровень размышлений: список берётся из таблицы уровней модели.
    композер внизу окна — меню раскрывается вверх, иначе его обрезает */
-.pickwrap.lvl .menu {
+.pickwrap.effortwrap .menu {
   top: auto;
   bottom: calc(100% + 0.4rem);
   left: 0;
@@ -3052,13 +3062,13 @@ input[type="color"] {
   overflow: auto;
 }
 
-.pickwrap.lvl .menu button {
+.pickwrap.effortwrap .menu button {
   display: grid;
   gap: 2px;
   text-align: left;
 }
 
-.pickwrap.lvl .menu .sub {
+.pickwrap.effortwrap .menu .sub {
   color: var(--text-3);
   font: 10px var(--mono);
   white-space: nowrap;

@@ -862,7 +862,7 @@ export default function Chat(p: Props) {
             <button className="cbtn" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
               <SkillIcon />
             </button>
-            <div className="pickwrap lvl">
+            <div className="pickwrap effortwrap">
               <div className="effort-radio" role="radiogroup" aria-label="Раздумья">
                 <button
                   role="radio"
