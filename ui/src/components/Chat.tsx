@@ -990,23 +990,6 @@ export default function Chat(p: Props) {
                 }
               }}
             />
-            {/* отправка внутри поля ввода: справа от текста по центру поля;
-                иконка белая, состояние показывает бэк — inactive (пустой
-                черновик) против active (есть что слать) */}
-            {p.running ? (
-              <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
-                <StopIcon />
-              </button>
-            ) : (
-              <button
-                className="send"
-                onClick={send}
-                disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
-                title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
-              >
-                <SendIcon />
-              </button>
-            )}
           </div>
           <div className="row2">
             <button className="cbtn" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
@@ -1116,6 +1099,23 @@ export default function Chat(p: Props) {
               <MicIcon />
             )}
           </button>
+            {/* отправка физически рядом с микрофоном в ряду кнопок: иконка
+                белая, состояние показывает бэк — inactive (пустой черновик)
+                против active (есть что слать) */}
+            {p.running ? (
+              <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
+                <StopIcon />
+              </button>
+            ) : (
+              <button
+                className="send"
+                onClick={send}
+                disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
+                title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
+              >
+                <SendIcon />
+              </button>
+            )}
           </div>
           <input
             ref={fileInput}
