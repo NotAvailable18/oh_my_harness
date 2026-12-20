@@ -113,6 +113,8 @@ async fn main() -> Result<()> {
     // профили/настройки GUI живут рядом с exe (`<exe>/.moh/gui`), старое место — `<root>/gui`
     let data = config::data_root(std::env::current_exe().ok().as_deref());
     config::migrate_gui(&root, &data);
+    // реестр фоновых задач `<exe>/data/bgjobs.json` — список переживает рестарт REPL
+    harness::bgjobs::init(&config::app_data_dir(std::env::current_exe().ok().as_deref()));
     // реестр проектов для инструмента агента project_list
     harness::workspaces::init(&config::gui_dir(&root, &data));
     let profiles = harness::profiles::load_profiles(&config::gui_dir(&root, &data));

@@ -3,8 +3,9 @@
 //! ход продолжается. stdout/stderr пишутся в файл-лог `<temp>/bg/<id>.log`;
 //! вывод читается позже (`bg_output`), список — `bg_list`, остановка — `bg_stop`
 //! (убивает всё дерево процесса). Реестр — в памяти процесса; логи переживают
-//! рестарт, но после перезапуска приложения список пуст (сами процессы живут
-//! дальше как сироты, если их не остановили).
+//! рестарт, но и реестр продублирован на диск (`<data>/bgjobs.json`, init задаёт
+//! папку данных): после перезапуска или аварийного вылета список восстанавливается —
+//! жившие процессы видны как «сироты» (останавливаются по PID), мёртвые — как готовые.
 //!
 //! Диспетчер инструментов — [`exec_tool`] (вызывается из `tools.rs`); те же
 //! функции отдаёт Tauri-оболочка для GUI-полоски фоновых задач в шапке сессии.
@@ -13,7 +14,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
@@ -47,7 +48,9 @@ pub struct BgJobInfo {
 
 struct Rec {
     info: BgJobInfo,
-    child: Child,
+    /// None — «сирота», восстановленный из реестра после перезапуска: процесс
+    /// не наш потомок, его можно проверить только по PID и убить только по PID.
+    child: Option<Child>,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<String, Rec>>> = OnceLock::new();
@@ -63,6 +66,126 @@ fn seq() -> &'static Mutex<u32> {
 
 fn now_rfc3339() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// Путь файла реестра: `init(data_dir)` при старте ставит `<data>/bgjobs.json`.
+/// Без init сохранение идёт рядом с исполняемым файлом (тесты, встроенное
+/// использование) — реестр не должен теряться ни при каком сценарии.
+static REG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Инициализация при старте: реестр в `<data>/bgjobs.json` + восстановление
+/// задач с диска. Оболочка (GUI и REPL) вызывает один раз при запуске.
+pub fn init(data_dir: &Path) {
+    std::fs::create_dir_all(data_dir).ok();
+    let path = data_dir.join("bgjobs.json");
+    if REG_PATH.set(path.clone()).is_ok() {
+        load_into(&path);
+    }
+}
+
+fn registry_path() -> PathBuf {
+    REG_PATH
+        .get()
+        .cloned()
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.join("bgjobs.json")))
+                .unwrap_or_else(|| PathBuf::from("bgjobs.json"))
+        })
+}
+
+/// Записать реестр на диск: tmp → rename, чтобы вылет в момент записи не оставил
+/// полуфайл. Вызывается под локом JOBS — файл маленький, I/O под локом допустим.
+fn save_registry_locked(map: &HashMap<String, Rec>) {
+    let mut infos: Vec<BgJobInfo> = map.values().map(|r| r.info.clone()).collect();
+    infos.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    let path = registry_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    let Ok(json) = serde_json::to_string_pretty(&infos) else {
+        return;
+    };
+    // суффикс из счётчика: параллельные вызовы не воюют за одно tmp-имя
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{n}.tmp"));
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// Жив ли процесс — для «сирот», восстановленных после перезапуска. На Windows
+/// через tasklist, на unix — `kill -0`. Переиспользование PID после рестарта —
+/// принятый малый риск.
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(out) = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+        else {
+            return false;
+        };
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        text.contains(&pid.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+/// Разрешение статуса записи реестра после перезапуска: running + мёртвый процесс
+/// → done (ушёл, пока нас не было; код возврата неизвестен); running + живой
+/// процесс → остаётся running — сирота: wait() по нему не выйдет, а остановить
+/// можно по PID.
+fn restore_info(info: BgJobInfo) -> BgJobInfo {
+    let mut info = info;
+    if info.status == ST_RUNNING {
+        match info.pid {
+            Some(pid) if !pid_alive(pid) => {
+                info.status = ST_DONE.to_string();
+                info.finished_at = Some(now_rfc3339());
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
+/// Прочитать реестр с диска и слить в память (существующее не перетираем).
+fn load_into(path: &Path) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(infos) = serde_json::from_str::<Vec<BgJobInfo>>(&raw) else {
+        return;
+    };
+    let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+    // новые id не должны столкнуться с восстановленными: сеем счётчик по максимальному суффиксу
+    let mut max_seq = 0u32;
+    for info in infos {
+        if let Some(n) = info.id.rsplit('-').next().and_then(|s| s.parse::<u32>().ok()) {
+            max_seq = max_seq.max(n);
+        }
+        let info = restore_info(info);
+        map.entry(info.id.clone()).or_insert(Rec { info, child: None });
+    }
+    drop(map);
+    let mut s = seq().lock().unwrap_or_else(|e| e.into_inner());
+    *s = (*s).max(max_seq);
 }
 
 /// Запустить команду в фоне: stdout/stderr → `<log_dir>/bg/<id>.log`, ход не ждёт.
@@ -129,28 +252,46 @@ pub fn spawn(root: &Path, log_dir: &Path, command: &str, shell: Option<&str>) ->
         exit_code: None,
         log_path: log.to_string_lossy().into_owned(),
     };
-    jobs()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, Rec { info: info.clone(), child });
+    {
+        let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+        map.insert(id, Rec { info: info.clone(), child: Some(child) });
+        save_registry_locked(&map);
+    }
     Ok(info)
 }
 
 /// Освежить статус карточки: процесс мог завершиться, пока никто не спрашивал.
-fn poll(rec: &mut Rec) {
+/// true — статус изменился (вызывающий дописывает реестр на диск).
+fn poll(rec: &mut Rec) -> bool {
     if rec.info.status != ST_RUNNING {
-        return;
+        return false;
     }
-    match rec.child.try_wait() {
-        Ok(Some(st)) => {
-            rec.info.exit_code = st.code();
-            rec.info.finished_at = Some(now_rfc3339());
-            rec.info.status = if st.success() { ST_DONE } else { ST_FAILED }.to_string();
-        }
-        Ok(None) => {}
-        Err(_) => {
-            rec.info.status = ST_FAILED.to_string();
-            rec.info.finished_at = Some(now_rfc3339());
+    match rec.child.as_mut() {
+        Some(child) => match child.try_wait() {
+            Ok(Some(st)) => {
+                rec.info.exit_code = st.code();
+                rec.info.finished_at = Some(now_rfc3339());
+                rec.info.status = if st.success() { ST_DONE } else { ST_FAILED }.to_string();
+                true
+            }
+            Ok(None) => false,
+            Err(_) => {
+                rec.info.status = ST_FAILED.to_string();
+                rec.info.finished_at = Some(now_rfc3339());
+                true
+            }
+        },
+        // Сирота после перезапуска: хендла нет — проверяем живость по PID.
+        // Мёртвый → done (код возврата неизвестен, процесс ушёл, пока нас не было).
+        None => {
+            let dead = rec.info.pid.map(|p| !pid_alive(p)).unwrap_or(true);
+            if dead {
+                rec.info.status = ST_DONE.to_string();
+                rec.info.finished_at = Some(now_rfc3339());
+                true
+            } else {
+                false
+            }
         }
     }
 }
@@ -158,39 +299,58 @@ fn poll(rec: &mut Rec) {
 /// Карточка задачи (со свежим статусом). None — задачи нет.
 pub fn get(id: &str) -> Option<BgJobInfo> {
     let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-    let rec = map.get_mut(id)?;
-    poll(rec);
-    Some(rec.info.clone())
+    let changed = {
+        let rec = map.get_mut(id)?;
+        poll(rec)
+    };
+    if changed {
+        save_registry_locked(&map);
+    }
+    map.get(id).map(|r| r.info.clone())
 }
 
 /// Все задачи процесса (свежие сверху), со свежими статусами.
 pub fn list() -> Vec<BgJobInfo> {
     let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-    let mut items: Vec<BgJobInfo> = map
-        .values_mut()
-        .map(|rec| {
-            poll(rec);
-            rec.info.clone()
-        })
-        .collect();
+    let mut changed = false;
+    for rec in map.values_mut() {
+        if poll(rec) {
+            changed = true;
+        }
+    }
+    if changed {
+        save_registry_locked(&map);
+    }
+    let mut items: Vec<BgJobInfo> = map.values().map(|r| r.info.clone()).collect();
     items.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     items
 }
 
 /// Остановить задачу: убить всё дерево процесса (иначе тестовый сервер,
-/// запущенный через шелл, переживёт свой шелл). true — была в работе.
+/// запущенный через шелл, переживёт свой шелл). Сироту после перезапуска —
+/// по PID. true — была в работе.
 pub fn stop(id: &str) -> Result<bool> {
     let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(rec) = map.get_mut(id) else {
+    if !map.contains_key(id) {
         return Err(anyhow!("фоновая задача «{id}» не найдена; список — bg_list"));
+    }
+    let changed = {
+        let rec = map.get_mut(id).expect("проверено выше");
+        poll(rec)
     };
-    poll(rec);
-    if rec.info.status != ST_RUNNING {
+    let running = map
+        .get(id)
+        .map(|r| r.info.status == ST_RUNNING)
+        .unwrap_or(false);
+    if !running {
+        if changed {
+            save_registry_locked(&map);
+        }
         return Ok(false);
     }
     #[cfg(windows)]
     {
-        if let Some(pid) = rec.info.pid {
+        if let Some(pid) = map.get(id).and_then(|r| r.info.pid) {
             // taskkill /T — дерево: pwsh → сервер → его дети
             let _ = Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
@@ -198,19 +358,44 @@ pub fn stop(id: &str) -> Result<bool> {
                 .stderr(Stdio::null())
                 .status();
         }
-        // не доверять taskkill: если процесс жив — гасим напрямую
-        if rec.child.try_wait().ok().flatten().is_none() {
-            let _ = rec.child.kill();
-            let _ = rec.child.wait();
+        // не доверять taskkill: если процесс жив — гасим напрямую (у сирот хендла нет)
+        let rec = map.get_mut(id).expect("проверено выше");
+        if let Some(child) = rec.child.as_mut() {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = rec.child.kill();
-        let _ = rec.child.wait();
+        let orphan = {
+            let rec = map.get_mut(id).expect("проверено выше");
+            match rec.child.as_mut() {
+                Some(child) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    false
+                }
+                None => true,
+            }
+        };
+        if orphan {
+            if let Some(pid) = map.get(id).and_then(|r| r.info.pid) {
+                let _ = Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
     }
-    rec.info.status = ST_STOPPED.to_string();
-    rec.info.finished_at = Some(now_rfc3339());
+    {
+        let rec = map.get_mut(id).expect("проверено выше");
+        rec.info.status = ST_STOPPED.to_string();
+        rec.info.finished_at = Some(now_rfc3339());
+    }
+    save_registry_locked(&map);
     Ok(true)
 }
 
@@ -466,6 +651,39 @@ mod tests {
         assert!(e.contains("ERROR"), "неизвестный id — ERROR, не паника: {e}");
         let e2 = exec_tool("bg_чепуха", &json!({}), &dir, &dir).unwrap_err();
         assert!(format!("{e2:#}").contains("неизвестный инструмент"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn registry_survives_restart() {
+        let dir = scratch("registry");
+        // Реестр в папку scratch: init() один раз на процесс тестов, поэтому
+        // путь задаём до первого spawn и проверяем файл напрямую.
+        init(&dir);
+        let reg = dir.join("bgjobs.json");
+        let info = spawn(&dir, &dir, "echo persist-check", None).unwrap();
+        let done = wait_done(&info.id);
+        assert_eq!(done.status, ST_DONE);
+        // файл реестра на диске: задача есть, статус завершён
+        let raw = std::fs::read_to_string(&reg).expect("реестр записан на диск");
+        let parsed: Vec<BgJobInfo> = serde_json::from_str(&raw).unwrap();
+        let card = parsed.iter().find(|i| i.id == info.id).expect("задача в реестре");
+        assert_eq!(card.status, ST_DONE);
+        assert!(card.log_path.ends_with(".log"));
+
+        // «рестарт»: мёртвый PID → done, живой (наш процесс) → остаётся сиротой
+        let mut ghost = card.clone();
+        ghost.id = "bg-ghost-dead".into();
+        ghost.status = ST_RUNNING.to_string();
+        ghost.pid = Some(u32::MAX - 1); // заведомо мёртвый
+        let restored = restore_info(ghost);
+        assert_eq!(restored.status, ST_DONE, "мёртвый процесс → done");
+        let mut alive = card.clone();
+        alive.id = "bg-ghost-alive".into();
+        alive.status = ST_RUNNING.to_string();
+        alive.pid = Some(std::process::id()); // тестовый процесс жив
+        let restored2 = restore_info(alive);
+        assert_eq!(restored2.status, ST_RUNNING, "живой процесс → сирота running");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -2526,6 +2526,8 @@ fn main() {
     // задача 41226: `<exe>/data` — todo.db, notes.json, config.json (всё переносимо)
     let app_data = harness::config::app_data_dir(exe.as_deref());
     harness::appcfg::init(&app_data);
+    // реестр фоновых задач `<exe>/data/bgjobs.json`: переживает перезапуск и вылет
+    harness::bgjobs::init(&app_data);
     harness::notes::init(&app_data);
     if let Err(e) = harness::db::init(&app_data.join("todo.db")) {
         eprintln!("todo.db не открылся: {e:#}");
