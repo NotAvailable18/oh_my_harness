@@ -2,6 +2,15 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { ArchivedWorkspace, SessionMeta, Subagent, Workspace } from "../types";
 import { shortTime } from "../lib/format";
 import brandUrl from "../assets/brand.png";
+import {
+  HomeIcon,
+  ProjectsIcon,
+  SecretaryIcon,
+  SettingsIcon,
+  SubagentsIcon,
+  NotesIcon,
+  TodoIcon,
+} from "./NavIcons";
 
 /** статусы суб-агентов: подпись + тон бейджа (те же, что в панели «Суб-агенты») */
 const SUB_STATUS: Record<string, { label: string; tone: string }> = {
@@ -210,7 +219,7 @@ export default function Sidebar(p: Props) {
           onClick={p.onDash}
         >
           <span className="ico" aria-hidden="true">
-            ⌂
+            <HomeIcon />
           </span>
           <span>Главная</span>
         </div>
@@ -222,7 +231,7 @@ export default function Sidebar(p: Props) {
           onClick={p.onProjects}
         >
           <span className="ico" aria-hidden="true">
-            🗂
+            <ProjectsIcon />
           </span>
           <span>Проекты</span>
         </div>
@@ -233,7 +242,7 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "todo" ? null : "todo")}
         >
           <span className="ico" aria-hidden="true">
-            ☑
+            <TodoIcon />
           </span>
           <span>Задачи</span>
         </div>
@@ -244,7 +253,7 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "notes" ? null : "notes")}
         >
           <span className="ico" aria-hidden="true">
-            ✎
+            <NotesIcon />
           </span>
           <span>Заметки</span>
         </div>
@@ -255,7 +264,7 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "secretary" ? null : "secretary")}
         >
           <span className="ico" aria-hidden="true">
-            ✆
+            <SecretaryIcon />
           </span>
           <span>Ассистент</span>
         </div>
@@ -266,13 +275,13 @@ export default function Sidebar(p: Props) {
           onClick={() => p.onOpenGlobal?.(p.globalView === "subagents" ? null : "subagents")}
         >
           <span className="ico" aria-hidden="true">
-            ⑂
+            <SubagentsIcon />
           </span>
           <span>Суб-агенты</span>
         </div>
         <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSettings}>
           <span className="ico" aria-hidden="true">
-            ⚙
+            <SettingsIcon />
           </span>
           <span>Настройки</span>
         </div>
