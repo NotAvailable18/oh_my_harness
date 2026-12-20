@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
 import Chat from "./Chat";
-import type { Block } from "../types";
+import type { Block, GuiSettings } from "../types";
 
 describe("вывод инструмента в карточке", () => {
   it("короткий вывод показан целиком без кнопки", () => {
@@ -299,5 +299,66 @@ describe("командная работа (суб-агенты) у композ�
     render(<Chat {...base} subagentsOn={false} />);
     expect(screen.queryByRole("checkbox", { name: /командная работа/i })).toBeNull();
     expect(screen.queryByText(/суб-агенты:/i)).toBeNull();
+  });
+
+  it("радио раздумий: молния выключает, мозг возвращает уровень, второй клик открывает панель", () => {
+    const calls: (string | null)[] = [];
+    const mk = (selected: string | null) => ({
+      ...base,
+      settings: {
+        providers: [
+          {
+            id: "p",
+            name: "P",
+            base_url: "http://x",
+            api_key: null,
+            api_key_env: null,
+            models: [
+              {
+                id: "m",
+                display: null,
+                context: null,
+                max_output: null,
+                images: false,
+                audio: false,
+                reasoning_enabled: true,
+                reasoning_levels: [
+                  { level: "low", api_value: "low" },
+                  { level: "medium", api_value: "medium" },
+                  { level: "high", api_value: "high" },
+                ],
+                reasoning_selected: selected,
+                missing: false,
+              },
+            ],
+            selected_model: "m",
+          },
+        ],
+        active_provider: "p",
+        selected_model: "m",
+        reasoning_mode: null,
+      } as unknown as GuiSettings,
+      onReasoningLevel: (l: string | null) => calls.push(l),
+    });
+    const { rerender } = render(<Chat {...mk("high")} />);
+    // мозг активен, буква уровня H видна сразу
+    expect(screen.getByRole("radio", { name: "Раздумья" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("H")).toBeTruthy();
+    // молния — выключить
+    fireEvent.click(screen.getByRole("radio", { name: "Без раздумий" }));
+    expect(calls).toEqual(["off"]);
+    rerender(<Chat {...mk("off")} />);
+    expect(screen.getByRole("radio", { name: "Без раздумий" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Раздумья" }).getAttribute("aria-checked")).toBe("false");
+    // клик по мозгу с выключенного возвращает прошлый уровень
+    fireEvent.click(screen.getByRole("radio", { name: "Раздумья" }));
+    expect(calls).toEqual(["off", "high"]);
+    // повторный клик по активному мозгу — панель выбора уровня
+    rerender(<Chat {...mk(null)} />);
+    expect(screen.getByRole("radio", { name: "Раздумья" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("D")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Раздумья" }));
+    expect(screen.getByText("авто")).toBeTruthy();
+    expect(screen.getByText("medium")).toBeTruthy();
   });
 });

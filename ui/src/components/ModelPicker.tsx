@@ -102,7 +102,8 @@ export default function ModelPicker(p: Props) {
   return (
     <div className="pickwrap model">
       <button className="pill" title="Модель: поиск по всем провайдерам" onClick={() => setOpen((v) => !v)}>
-        {label} ⌄
+        {label}
+        <span className="caret" aria-hidden="true" />
       </button>
       {open && (
         <div className="menu mnu">

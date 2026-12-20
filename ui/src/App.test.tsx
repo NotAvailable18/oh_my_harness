@@ -361,19 +361,25 @@ describe("App mount", () => {
     fireEvent.click(screen.getByText("начать чат"));
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBeGreaterThan(0), { timeout: 4000 });
 
-    const pill = screen.getByTitle(/Уровень размышлений этой модели/);
-    fireEvent.click(pill);
-    // список уровней — из таблицы модели, плюс нормальный пункт «выключить»
+    // радио раздумий: молния — выкл, мозг — вкл; повторный клик по активному
+    // мозгу открывает панель уровней; буква на мозге — уровень
+    const brain = screen.getByRole("radio", { name: "Раздумья" });
+    const bolt = screen.getByRole("radio", { name: "Без раздумий" });
+    expect(brain.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(brain);
+    // список уровней — из таблицы модели
     await waitFor(() => expect(screen.getAllByText("в API: medium").length).toBeGreaterThan(0), { timeout: 4000 });
-    expect(screen.getAllByText("выключить размышления").length).toBeGreaterThan(0);
     expect(screen.queryAllByText("в API: off")).toHaveLength(0);
 
     fireEvent.click(screen.getAllByText("low")[0]);
-    await waitFor(() => expect(screen.getAllByText(/⚡ low/).length).toBeGreaterThan(0), { timeout: 4000 });
+    await waitFor(() => expect(screen.getAllByText("L").length).toBeGreaterThan(0), { timeout: 4000 });
 
-    fireEvent.click(screen.getByTitle(/Уровень размышлений этой модели/));
-    fireEvent.click(screen.getAllByText("выключить размышления")[0]);
-    await waitFor(() => expect(screen.getAllByText(/⚡ выкл/).length).toBeGreaterThan(0), { timeout: 4000 });
+    // выключение — молния; с выключенного мозг возвращает прошлый уровень
+    fireEvent.click(bolt);
+    await waitFor(() => expect(bolt.getAttribute("aria-checked")).toBe("true"), { timeout: 4000 });
+    fireEvent.click(brain);
+    await waitFor(() => expect(brain.getAttribute("aria-checked")).toBe("true"), { timeout: 4000 });
+    expect(screen.getAllByText("L").length).toBeGreaterThan(0);
   }, 30000);
 
   it("панель открывается по кнопке, а после хода под композером появляется строка метрик", async () => {

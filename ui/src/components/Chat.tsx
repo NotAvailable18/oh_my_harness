@@ -454,19 +454,14 @@ export default function Chat(p: Props) {
   const sel = model?.reasoning_selected ?? null;
   const enabled = model?.reasoning_enabled !== false;
   const fallback = p.settings?.reasoning_mode ?? null;
-  const lvlText = !model
-    ? "модель не выбрана"
-    : !enabled
-      ? "нет у модели"
-      : sel === "off"
-        ? "выкл"
-        : sel
-          ? sel
-          : fallback === "off"
-            ? "выкл"
-            : fallback === "on"
-              ? "высокий"
-              : "авто";
+  // Радио «без раздумий / раздумья»: молния = off, мозг = включено (любой уровень
+  // или авто). Повторный клик по мозгу открывает панель выбора уровня. Буква на
+  // мозге — первая буква выбранного уровня (авто — «D»), чтобы уровень видно сразу.
+  const boltOn = enabled && (sel === "off" || (sel === null && fallback === "off"));
+  const brainOn = enabled && !boltOn;
+  const prevLevel = useRef<string | null>(sel && sel !== "off" ? sel : null);
+  if (brainOn && sel) prevLevel.current = sel;
+  const brainLetter = !sel ? "D" : (sel[0] ?? "").toUpperCase();
   const lvlNote = !model
     ? "выбери модель в пикере рядом"
     : !enabled
@@ -860,80 +855,96 @@ export default function Chat(p: Props) {
             />
           </div>
           <div className="row2">
-            <button className="icon" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
+            <button className="cbtn" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
               📎
             </button>
-            <button className="icon" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
+            <button className="cbtn" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
               📚
             </button>
             <div className="pickwrap lvl">
-              <button
-                className={`pill ${sel === "off" ? "off" : ""}`}
-                title={`Уровень размышлений этой модели: ${lvlNote}. Список — из настроек модели (Настройки → Провайдеры)`}
-                onClick={() => setLvlPick((v) => !v)}
-              >
-                ⚡ {lvlText} ⌄
-              </button>
-              {lvlPick && (
+              <div className="effort-radio" role="radiogroup" aria-label="Раздумья">
+                <button
+                  role="radio"
+                  aria-checked={boltOn}
+                  aria-label="Без раздумий"
+                  className={`effort-btn bolt ${boltOn ? "on" : ""}`}
+                  title={
+                    enabled
+                      ? "Без раздумий — модель отвечает сразу"
+                      : "Раздумья этой модели выключены целиком"
+                  }
+                  disabled={!enabled}
+                  onClick={() => p.onReasoningLevel("off")}
+                >
+                  ⚡
+                </button>
+                <button
+                  role="radio"
+                  aria-checked={brainOn}
+                  aria-label="Раздумья"
+                  className={`effort-btn brain ${brainOn ? "on" : ""}`}
+                  title={
+                    !enabled
+                      ? "Включить размышления у этой модели"
+                      : brainOn
+                        ? "Раздумья включены — нажми ещё раз, чтобы выбрать уровень"
+                        : "Включить раздумения"
+                  }
+                  onClick={() => {
+                    if (!enabled) {
+                      p.onReasoningEnabled(true);
+                      return;
+                    }
+                    if (!brainOn) {
+                      // с выключенного: вернуть прошлый уровень, иначе первый, иначе авто
+                      p.onReasoningLevel(prevLevel.current ?? levels[0]?.level ?? null);
+                      return;
+                    }
+                    setLvlPick((v) => !v);
+                  }}
+                >
+                  <span className="brain-glyph" aria-hidden="true">
+                    🧠
+                  </span>
+                  {brainOn && <span className="brain-letter">{brainLetter}</span>}
+                </button>
+              </div>
+              {lvlPick && enabled && (
                 <div className="menu">
-                  {enabled ? (
-                    <>
-                      <button
-                        className={sel === null ? "on" : ""}
-                        onClick={() => {
-                          p.onReasoningLevel(null);
-                          setLvlPick(false);
-                        }}
-                      >
-                        <b>авто</b>
-                        <span className="sub">{lvlNote}</span>
-                      </button>
-                      {levels.length === 0 && (
-                        <div className="menu-note">
-                          у модели нет уровней — добавь их в «Провайдеры» → эта модель
-                        </div>
-                      )}
-                      {levels.map((l) => (
-                        <button
-                          key={l.level}
-                          className={sel === l.level ? "on" : ""}
-                          onClick={() => {
-                            p.onReasoningLevel(l.level);
-                            setLvlPick(false);
-                          }}
-                        >
-                          <b>{l.level}</b>
-                          <span className="sub">в API: {l.api_value || l.level}</span>
-                        </button>
-                      ))}
-                      <button
-                        className={sel === "off" ? "on" : ""}
-                        onClick={() => {
-                          p.onReasoningLevel("off");
-                          setLvlPick(false);
-                        }}
-                      >
-                        <b>выключить размышления</b>
-                        <span className="sub">модель отвечает без размышлений</span>
-                      </button>
-                    </>
-                  ) : (
+                  <button
+                    className={sel === null ? "on" : ""}
+                    onClick={() => {
+                      p.onReasoningLevel(null);
+                      setLvlPick(false);
+                    }}
+                  >
+                    <b>авто</b>
+                    <span className="sub">{lvlNote}</span>
+                  </button>
+                  {levels.length === 0 && (
+                    <div className="menu-note">
+                      у модели нет уровней — добавь их в «Провайдеры» → эта модель
+                    </div>
+                  )}
+                  {levels.map((l) => (
                     <button
+                      key={l.level}
+                      className={sel === l.level ? "on" : ""}
                       onClick={() => {
-                        p.onReasoningEnabled(true);
+                        p.onReasoningLevel(l.level);
                         setLvlPick(false);
                       }}
                     >
-                      <b>включить размышления у этой модели</b>
-                      <span className="sub">список уровней — в настройках провайдера</span>
+                      <b>{l.level}</b>
+                      <span className="sub">в API: {l.api_value || l.level}</span>
                     </button>
-                  )}
+                  ))}
                 </div>
               )}
             </div>
             <ModelPicker settings={p.settings} onPick={p.onPickModel} />
             <button
-              className={`icon mic ${recMs !== null ? "rec" : ""}`}
+              className={`cbtn mic ${recMs !== null ? "rec" : ""}`}
               title={
                 recMs !== null
                   ? "остановить запись"
@@ -960,8 +971,6 @@ export default function Chat(p: Props) {
               </button>
             )}
           </div>
-          {/* мокап: подсказка про Enter внутри карточки композера */}
-          <div className="composer-hint">Enter — отправить · Shift+Enter — новая строка</div>
           <input
             ref={fileInput}
             type="file"
