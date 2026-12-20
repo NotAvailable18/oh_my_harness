@@ -40,6 +40,9 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         enable_thinking: None,
         reasoning_effort: None,
         reasoning_mode: None,
+        reasoning_format: None,
+        http2: false,
+        http_pool_idle_secs: None,
         fake: true,
         vision: false,
         audio: false,
@@ -53,6 +56,7 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         ask,
         responder: Responder::Event,
         skills: None,
+        subagents: None,
     }
 }
 

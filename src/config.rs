@@ -88,6 +88,10 @@ pub struct Config {
     /// `None` — скилы выключены (тесты). Архитектурное решение: список скилов не
     /// попадает в системный промпт — модель видит их только через list_skills/load_skill.
     pub skills: Option<std::sync::Arc<std::sync::RwLock<crate::skills::SkillRegistry>>>,
+    /// Реестр суб-агентов этого хода: `None` — система выключена (REPL-тесты,
+    /// вложенные циклы). Оболочка подставляет хаб проекта, модель получает
+    /// инструменты spawn_subagent/subagent_* и отслеживает делегатов из цикла.
+    pub subagents: Option<std::sync::Arc<crate::subagents::SubagentHub>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -292,6 +296,7 @@ impl Config {
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
             skills: None,
+            subagents: None,
         })
     }
 }

@@ -622,6 +622,7 @@ impl GuiSettings {
             responder: crate::ask::Responder::Event,
             // реестр скилов подставляет оболочка (session_ctx/run_text)
             skills: None,
+            subagents: None,
         }
     }
 }

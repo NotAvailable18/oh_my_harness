@@ -263,6 +263,18 @@ pub async fn run_turn(
             );
         }
     }
+    // Суб-агенты: схемы добавляются только когда у хода есть хаб — модель не
+    // видит инструментов, которые этот ход выполнить не может.
+    if cfg.subagents.is_some() {
+        if let Some(arr) = tool_schemas.as_array_mut() {
+            arr.extend(
+                tools::subagent_schemas()
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+    }
     let loaded_names = crate::session::skills_loaded(&session.messages);
     stats.skills_loaded = reg_snap
         .as_ref()
@@ -431,6 +443,16 @@ pub async fn run_turn(
                             }
                         }
                     }
+                }
+            } else if crate::subagents::TOOL_NAMES.contains(&call.name.as_str()) {
+                // Суб-агенты: диспетч в реестре хаба (spawn/status/chat/send/wait/stop).
+                // Как у скилов — проверка профиля их не касается: видимость даёт хаб.
+                match &cfg.subagents {
+                    None => tools::ToolOutcome {
+                        text: "ERROR: система суб-агентов недоступна в этом ходу".into(),
+                        truncated: false,
+                    },
+                    Some(hub) => hub.call_tool(cfg, &call.name, &args).await,
                 }
             } else if !crate::tools::is_allowed(&cfg.allowed_tools, &call.name) {
                 tools::ToolOutcome {

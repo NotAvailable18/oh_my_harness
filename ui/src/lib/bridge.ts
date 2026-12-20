@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -139,6 +139,13 @@ export interface Backend {
   notesDelete(id: string): Promise<boolean>;
   // ── план сессии ──
   planGet(sessionId: string): Promise<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>;
+  // ── суб-агенты ──
+  /** карточки суб-агентов проекта: статус, раунды, токены, итог/ошибка */
+  subagentsList(workspaceId: string): Promise<Subagent[]>;
+  /** чат суб-агента структурированными строками (tail — последние N) */
+  subagentsChat(workspaceId: string, id: string, tail?: number | null): Promise<{ id: string; lines: SubagentLine[] }>;
+  /** остановить суб-агента: true — был в работе */
+  subagentsStop(workspaceId: string, id: string): Promise<boolean>;
   // ── секретарь ──
   secretaryList(limit?: number | null): Promise<SecretaryMessage[]>;
   secretarySend(text: string, attachments?: Attachment[]): Promise<void>;
@@ -313,6 +320,10 @@ async function tauriBridge(): Promise<Backend> {
       invoke<Note | null>("notes_update", { id, title: patch.title ?? null, content: patch.content ?? null, tags: patch.tags ?? null }),
     notesDelete: (id) => invoke<boolean>("notes_delete", { id }),
     planGet: (sessionId) => invoke<{ plan: { id: number; title: string; steps: PlanStep[] } | null }>("plan_get_cmd", { sessionId }),
+    subagentsList: (workspaceId) => invoke<Subagent[]>("subagents_list", { workspaceId }),
+    subagentsChat: (workspaceId, id, tail) =>
+      invoke<{ id: string; lines: SubagentLine[] }>("subagents_chat", { workspaceId, id, tail: tail ?? null }),
+    subagentsStop: (workspaceId, id) => invoke<boolean>("subagents_stop", { workspaceId, id }),
     secretaryList: (limit) => invoke<SecretaryMessage[]>("secretary_messages_list", { limit: limit ?? null }),
     secretarySend: (text, attachments) => invoke<void>("secretary_send", { text, attachments: attachments ?? [] }),
     secretaryStop: () => invoke<boolean>("secretary_stop"),
@@ -474,6 +485,54 @@ let mockCfg: AppCfg = {
   auto_run_tasks: false,
 };
 const mockPlans = new Map<string, PlanStep[]>();
+/** мок-суб-агенты: один готовый, один в работе — панель «Саб-агенты» живёт на них */
+let mockSubagents: Subagent[] = [
+  {
+    id: "sub-mock-done",
+    name: "Собрать сведения о проекте",
+    task: "Прочитай README.md и запиши краткое сводку в файл.",
+    status: "done",
+    chat_file: "sub-mock-done.jsonl",
+    created_at: new Date(Date.now() - 600_000).toISOString(),
+    finished_at: new Date(Date.now() - 540_000).toISOString(),
+    result: "Сводка записана в summary.md: проект — Rust-ядро с агентным циклом и GUI на Tauri.",
+    error: null,
+    rounds: 2,
+    prompt_tokens: 512,
+    completion_tokens: 128,
+    messages: 4,
+  },
+  {
+    id: "sub-mock-run",
+    name: "Проверить зависимости",
+    task: "Проверь Cargo.toml на устаревшие зависимости и доложи.",
+    status: "running",
+    chat_file: "sub-mock-run.jsonl",
+    created_at: new Date(Date.now() - 60_000).toISOString(),
+    finished_at: null,
+    result: null,
+    error: null,
+    rounds: 1,
+    prompt_tokens: 256,
+    completion_tokens: 64,
+    messages: 2,
+  },
+];
+const mockSubagentChats = new Map<string, SubagentLine[]>([
+  [
+    "sub-mock-done",
+    [
+      { kind: "user", text: "[Задача от главной модели]\nПрочитай README.md и запиши сводку." },
+      { kind: "toolcall", name: "read_file", ok: true, text: "инструмент read_file ✓" },
+      { kind: "tool", text: "содержимое README.md…" },
+      { kind: "assistant", text: "Задача выполнена: сводка записана в summary.md." },
+    ],
+  ],
+  [
+    "sub-mock-run",
+    [{ kind: "user", text: "[Задача от главной модели]\nПроверь Cargo.toml на устаревшие зависимости." }],
+  ],
+]);
 /** мок-устройства вкладки «Телефон»: два фейковых телефона, revoke фильтрует список */
 const MOCK_PHONE_FP = "62817ffd1234567890abcdef0123456789abcdef0123456789abcdef01";
 let mockPhones: PhoneDevice[] = [
@@ -1681,6 +1740,25 @@ export function mockBackend(): Backend {
     planGet: async (sessionId) => {
       const steps = mockPlans.get(sessionId);
       return steps ? { plan: { id: 1, title: "План задачи", steps } } : { plan: null };
+    },
+    subagentsList: async () => {
+      await sleep(20);
+      return [...mockSubagents].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+    subagentsChat: async (_workspaceId, id, tail) => {
+      await sleep(20);
+      const lines = mockSubagentChats.get(id) ?? [];
+      if (tail && lines.length > tail) return { id, lines: lines.slice(lines.length - tail) };
+      return { id, lines: [...lines] };
+    },
+    subagentsStop: async (_workspaceId, id) => {
+      await sleep(20);
+      const s = mockSubagents.find((x) => x.id === id);
+      if (!s || s.status !== "running") return false;
+      s.status = "stopped";
+      s.finished_at = new Date().toISOString();
+      emit({ type: "subagent", event: "stopped", id: s.id, info: { ...s } });
+      return true;
     },
     secretaryList: async () => [...mockSecretaryMsgs],
     secretarySend: async (text, attachments) => {

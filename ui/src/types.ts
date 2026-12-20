@@ -546,7 +546,42 @@ export type MohEvent =
   | { type: "turn_end"; stats: TurnStats; sid?: string }
   /** папки скилов изменились на диске: реестр пересканирован, UI можно обновить */
   | { type: "skills_changed"; sid?: string }
+  /** событие реестра суб-агентов: spawn/status/chat/send/wait/stop из цикла главной модели */
+  | {
+      type: "subagent";
+      event: "spawned" | "updated" | "done" | "failed" | "stopped";
+      id: string;
+      info: Subagent;
+      ws?: string;
+      sid?: string;
+    }
   | { type: "done"; error: string | null; sid?: string };
+
+/** Карточка суб-агента (реестр `subagents/registry.json` проекта). */
+export interface Subagent {
+  id: string;
+  name: string;
+  task: string;
+  /** running | done | failed | stopped */
+  status: string;
+  chat_file: string;
+  created_at: string;
+  finished_at: string | null;
+  result: string | null;
+  error: string | null;
+  rounds: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  messages: number;
+}
+
+/** Строка чата суб-агента для панели: kind — реплика/инструмент/заголовок среза. */
+export interface SubagentLine {
+  kind: "user" | "assistant" | "tool" | "toolcall" | "head";
+  text: string;
+  name?: string;
+  ok?: boolean;
+}
 
 export interface ToolCallView {
   kind: "tool";

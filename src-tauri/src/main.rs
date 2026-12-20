@@ -60,6 +60,9 @@ struct AppState {
     /// индекс файлов активного workspace для `@`-автодополнения: пересобирается
     /// при смене workspace (внутри `files_search`) и по изменению файловой системы (watcher)
     file_index: std::sync::RwLock<FileIndexState>,
+    /// реестры суб-агентов по проектам (workspace_id → хаб): чаты и registry.json
+    /// живут в `<data>/projects/<проект>/subagents`, хаб переживает рестарт
+    subagents: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<harness::subagents::SubagentHub>>>,
 }
 
 /// Текущий файловый индекс: id workspace + сам индекс (None — ещё не строился).
@@ -171,6 +174,36 @@ fn project_slug(state: &AppState, workspace_id: Option<&str>) -> Result<Option<S
                 .map(String::from))
         }
     }
+}
+
+/// Хаб суб-агентов проекта (создаётся при первом обращении). События реестра
+/// уходят в GUI как `moh://event` типа `subagent` — панель «Саб-агенты»
+/// обновляется без опроса.
+fn subagent_hub(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    ws: &Workspace,
+) -> Result<std::sync::Arc<harness::subagents::SubagentHub>, String> {
+    let mut map = state.subagents.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hub) = map.get(&ws.id) {
+        return Ok(hub.clone());
+    }
+    let dirs = project(state, ws);
+    let hub = std::sync::Arc::new(harness::subagents::SubagentHub::new(
+        dirs.root.join("subagents"),
+    ));
+    let app2 = app.clone();
+    let ws_name = ws.name.clone();
+    hub.set_emitter(std::sync::Arc::new(move |payload: Value| {
+        let mut p = payload;
+        p["type"] = json!("subagent");
+        p["ws"] = json!(ws_name);
+        api::bus_send("moh://event", p.clone());
+        use tauri::Emitter;
+        app2.emit("moh://event", p).ok();
+    }));
+    map.insert(ws.id.clone(), hub.clone());
+    Ok(hub)
 }
 
 fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -1298,6 +1331,9 @@ async fn run_text(
         .map(String::from);
     refresh_skills(&state, slug.as_deref());
     cfg.skills = Some(state.skills.clone());
+    // суб-агенты: хаб проекта — модель получает spawn_subagent/subagent_* и
+    // может делегировать работу с отслеживанием итогов из своего же цикла
+    cfg.subagents = Some(subagent_hub(&app, &state, &ws)?);
 
     // sid в каждом событии: GUI различает ходы разных сессий (задачи в фоне и чат)
     // acc — накопленный ответ: тело уведомления «ответ готов»
@@ -1444,6 +1480,46 @@ async fn run_turn(
         None,
     )
     .await
+}
+
+// ── суб-агенты: реестр проекта, чаты, остановка ──
+
+/// Карточки суб-агентов проекта: статус, раунды, токены, итог/ошибка.
+#[tauri::command]
+fn subagents_list(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<Vec<harness::subagents::SubagentInfo>, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    Ok(subagent_hub(&app, &state, &ws)?.list())
+}
+
+/// Чат суб-агента структурированными строками (для отрисовки в панели).
+#[tauri::command]
+fn subagents_chat(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    id: String,
+    tail: Option<usize>,
+) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    subagent_hub(&app, &state, &ws)?
+        .chat_json(&id, tail)
+        .map_err(err)
+}
+
+/// Остановить суб-агента: true — был в работе и остановлен.
+#[tauri::command]
+fn subagents_stop(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    id: String,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    subagent_hub(&app, &state, &ws)?.stop(&id).map_err(err)
 }
 
 /// Что известно о проекте для панели «проект открыт, чат не выбран»: README-фрагмент,
@@ -2396,6 +2472,7 @@ fn main() {
                 workspace_id: None,
                 index: None,
             }),
+            subagents: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
         // закрытие окна = спрятать в трей, приложение остаётся живым
         .on_window_event(|window, event| match event {
@@ -2701,6 +2778,9 @@ fn main() {
             build_project_docs,
             fetch_models,
             run_turn,
+            subagents_list,
+            subagents_chat,
+            subagents_stop,
             win_minimize,
             win_toggle_maximize,
             win_hide,

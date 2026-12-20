@@ -34,6 +34,7 @@ pub mod session;
 pub mod shell_bridge;
 pub mod skills;
 pub mod stt;
+pub mod subagents;
 pub mod tools;
 pub mod tts;
 pub mod websearch;

@@ -39,6 +39,9 @@ fn cfg(dir: &PathBuf, rounds: usize) -> Config {
         enable_thinking: None,
         reasoning_effort: None,
         reasoning_mode: None,
+        reasoning_format: None,
+        http2: false,
+        http_pool_idle_secs: None,
         fake: true,
         vision: false,
         audio: false,
@@ -52,6 +55,7 @@ fn cfg(dir: &PathBuf, rounds: usize) -> Config {
         ask: harness::ask::AskRegistry::new(),
         responder: harness::ask::Responder::Event,
         skills: None,
+        subagents: None,
     }
 }
 

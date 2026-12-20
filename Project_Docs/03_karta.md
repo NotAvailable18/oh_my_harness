@@ -35,6 +35,8 @@ stt.rs / mic.rs   — голосовой ввод, VAD-авто-стоп; tts.rs
 events.rs         — события ядра в GUI (moh://event)
 compact.rs        — сжатие контекста конспектом; metrics.rs — метрики ходов
 attachments.rs    — вложения; cancel.rs — отмена хода; mcp.rs — MCP-серверы
+subagents.rs      — система суб-агентов: реестр (registry.json), цикл делегата,
+                    чаты, входящие от главной модели, инструменты subagent_*
 screenshots.rs    — снимки; browser.rs — управление; ask.rs — вопросы пользователю
 loopguard.rs      — защита от петель; fake.rs — мок-модель; render.rs, files.rs
 projectinfo.rs    — документация проекта; fileindex.rs, skills.rs, websearch.rs,
@@ -73,7 +75,8 @@ vite.config.ts  — dev :5174, прокси /api и /ws в :8787
 
 ```
 ask_user.rs, compaction.rs, exec_powershell.rs, exec_ram.rs, fake_turn.rs,
-loop_guard.rs, round_cap.rs, shot_resize_live.rs, stt.rs, todo_autorun.rs
+loop_guard.rs, round_cap.rs, shot_resize_live.rs, stt.rs, todo_autorun.rs,
+subagents.rs
 ```
 
 ## Мост и Android (дополнение)

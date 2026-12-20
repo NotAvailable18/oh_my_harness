@@ -37,10 +37,24 @@ pub fn build_system_prompt(cfg: &Config) -> String {
 
     let allowed = tools::allowed_names(&cfg.allowed_tools);
     let note = crate::mcp::prompt_note(&cfg.mcp_servers);
-    let tools_line = if note.is_empty() {
-        format!("Allowed tools: {}.", allowed.join(", "))
+    // Суб-агенты: модель должна знать про делегирование, пока у хода есть хаб
+    let sub_note = if cfg.subagents.is_some() {
+        "\nSub-agents: `spawn_subagent(task)` делегирует самодостаточную задачу \
+         фоновому агенту (он не видит историю чата — формулируй задачу полностью). \
+         `subagent_status`/`subagent_wait` — отслеживание итогов, `subagent_chat` — \
+         просмотр его чата, `subagent_send` — сообщение исполняющемуся суб-агенту, \
+         `subagent_stop` — остановка. Делегируй независимые куски работы, а не мелочи."
+            .to_string()
     } else {
-        format!("Allowed tools: {}.\n{note}", allowed.join(", "))
+        String::new()
+    };
+    let tools_line = if note.is_empty() {
+        format!("Allowed tools: {}.{sub_note}", allowed.join(", "))
+    } else {
+        format!(
+            "Allowed tools: {}.\n{note}{sub_note}",
+            allowed.join(", ")
+        )
     };
 
     let body = match cfg.profile_prompt.as_deref() {
@@ -133,6 +147,7 @@ mod tests {
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
             skills: None,
+            subagents: None,
         }
     }
 
@@ -168,5 +183,19 @@ mod tests {
         // профиль со своим промптом rules не получает — это его осознанный выбор
         let c = build_system_prompt(&cfg(Some("Молчи."), vec![]));
         assert!(!c.contains("```moh-ui"));
+    }
+
+    #[test]
+    fn subagent_tools_mentioned_only_with_a_hub() {
+        let mut c = cfg(None, vec![]);
+        assert!(!build_system_prompt(&c).contains("spawn_subagent"));
+        let dir = std::env::temp_dir().join(format!("moh-prompt-sub-{}", std::process::id()));
+        c.subagents = Some(std::sync::Arc::new(
+            crate::subagents::SubagentHub::new(dir.clone()),
+        ));
+        let p = build_system_prompt(&c);
+        assert!(p.contains("spawn_subagent"), "модель знает про делегирование");
+        assert!(p.contains("subagent_chat"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

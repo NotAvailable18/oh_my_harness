@@ -571,6 +571,7 @@ mod tests {
             ask: crate::ask::AskRegistry::new(),
             responder: crate::ask::Responder::Event,
             skills: None,
+            subagents: None,
         }
     }
 

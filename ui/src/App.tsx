@@ -18,6 +18,7 @@ import Settings, { type SettingsTab } from "./components/Settings";
 import TodoPanel from "./components/TodoPanel";
 import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
+import SubAgentsPanel from "./components/SubAgents";
 import SkillsPanel from "./components/SkillsPanel";
 import Toasts from "./components/Toasts";
 import PetOverlay from "./components/PetOverlay";
@@ -206,7 +207,7 @@ export default function App() {
   /** сессия, которую подтверждают на удаление */
   const [confirmDel, setConfirmDel] = useState<SessionMeta | null>(null);
   // ── задача 41226: глобальные вкладки и план-события ──
-  const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | null>(null);
+  const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | "subagents" | null>(null);
   /** мокап «Главная»: дашборд показывается поверх остальных вкладок */
   const [dash, setDash] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -885,6 +886,11 @@ export default function App() {
         void refreshSkills();
         break;
       }
+      case "subagent": {
+        // реестр суб-агентов: панель «Саб-агенты» подписана на события сама;
+        // здесь событие просто не теряется в разборе типов
+        break;
+      }
       case "done": {
         setRunning(false);
         // ход закончился: ошибка — на 2 с, иначе персонаж возвращается в покой (сжатие не трогаем)
@@ -1452,6 +1458,8 @@ export default function App() {
           onOpenSession={openTaskSession}
           onOpenSettings={() => openSettingsAt("secretary")}
         />
+      ) : globalView === "subagents" && backend ? (
+        <SubAgentsPanel backend={backend} workspaces={workspaces} defaultWsId={wsId} />
       ) : !wsId ? (
         /* мокап «Проекты»: без выбранного проекта в центре — сетка проектов */
         <ProjectsGrid

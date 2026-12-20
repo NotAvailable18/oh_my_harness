@@ -68,6 +68,70 @@ pub async fn chat_fake(
         };
     }
 
+    // Скрипт суб-агента (системный промпт из subagents.rs): раунд 0 — вызов
+    // инструмента (проверяем, что цикл суб-агента действительно исполняет),
+    // раунд 1 — итог; если главная модель успела отправить сообщение, итог его
+    // упоминает (проверка общения между ними).
+    if system.contains("САБ-АГЕНТ") {
+        let round = rounds_done(history);
+        if round == 0 {
+            drip(on_delta, LlmDelta::Reasoning, &["Задача ясна. ", "Выполняю ", "инструмент."])
+                .await;
+            return ChatResult {
+                text: String::new(),
+                reasoning: "Задача ясна. Выполняю инструмент.".into(),
+                tool_calls: vec![ToolCall {
+                    id: "fake-sub-call-1".into(),
+                    name: "write_file".into(),
+                    arguments: "{\"path\":\"subagent-done.txt\",\"content\":\"выполнено суб-агентом\"}"
+                        .into(),
+                }],
+                finish: "tool_calls".to_string(),
+                usage: Usage {
+                    prompt_tokens: 200,
+                    completion_tokens: 30,
+                    reasoning_tokens: 12,
+                    cached_tokens: 0,
+                },
+                metrics: RoundMetrics::default(),
+            };
+        }
+        let heard = history.iter().any(|m| {
+            m.get("role").and_then(Value::as_str) == Some("user")
+                && m.get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c.contains("[Сообщение от главной модели]"))
+        });
+        let answer = if heard {
+            "Саб-агент отчитался: сообщение принято, файл записан, задача выполнена."
+        } else {
+            "Саб-агент отчитался: файл записан, задача выполнена."
+        };
+        drip(on_delta, LlmDelta::Content, &answer.split_inclusive(' ').collect::<Vec<_>>()).await;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        return ChatResult {
+            text: answer.to_string(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: "stop".to_string(),
+            usage: Usage {
+                prompt_tokens: 300,
+                completion_tokens: answer_tokens(answer),
+                reasoning_tokens: 0,
+                cached_tokens: 0,
+            },
+            metrics: RoundMetrics {
+                provider: Some(ProviderTimings {
+                    prompt_ms: 60.0,
+                    predicted_ms: elapsed_ms,
+                    prompt_per_second: 40.0,
+                    predicted_per_second: 45.0,
+                }),
+                ..Default::default()
+            },
+        };
+    }
+
     let mut text = String::new();
     let reasoning;
     let mut calls = Vec::new();

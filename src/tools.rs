@@ -460,6 +460,65 @@ pub fn skill_schemas() -> Value {
     ])
 }
 
+/// Схемы инструментов суб-агентов. Как у скилов — регистрируются динамически,
+/// только когда у хода есть хаб (`cfg.subagents.is_some()`); в `all_names()`
+/// их нет, проверка `is_allowed` не касается — диспетч в agent.rs.
+pub fn subagent_schemas() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "spawn_subagent",
+            "description": "Запустить суб-агента в фоне: отдельный агентный цикл со своей сессией и набором инструментов \
+    (без ask_user и без вложенных суб-агентов). Делегируй независимые куски работы; задачу формулируй самодостаточно — \
+    суб-агент не видит историю чата. Возвращает id; отслеживание — subagent_status/subagent_wait, чат — subagent_chat.",
+            "parameters": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "Самодостаточная задача: что сделать, где искать, что вернуть в итоге"},
+                "name": {"type": "string", "description": "Короткое имя (до 60 символов); по умолчанию — начало задачи"}
+            }, "required": ["task"]}
+        }},
+        {"type": "function", "function": {
+            "name": "subagent_status",
+            "description": "Статус суб-агентов: без id — все (статус, раунды, токены, итог/ошибка); с id — один подробно. \
+    Это главный способ отслеживания: что живо, что готово, что упало.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "id суб-агента (из spawn_subagent); пусто — все"}
+            }}
+        }},
+        {"type": "function", "function": {
+            "name": "subagent_chat",
+            "description": "Просмотр чата суб-агента: его реплики, вызовы инструментов и результаты. tail — последние N строк.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "tail": {"type": "integer", "description": "показать только последние N строк"}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "subagent_send",
+            "description": "Отправить сообщение исполняющемуся суб-агенту (общение между главной моделью и суб-агентом): \
+    уточнение, корректировку или дополнительную задачу. Он примет его перед следующим раундом.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "message": {"type": "string"}
+            }, "required": ["id", "message"]}
+        }},
+        {"type": "function", "function": {
+            "name": "subagent_wait",
+            "description": "Дождаться итога суб-агента: статус done/failed/stopped с результатом или TIMEOUT с прогрессом. \
+    timeout_s — потолок ожидания (по умолчанию ждёт до конца хода).",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "timeout_s": {"type": "integer", "description": "сколько секунд ждать максимум"}
+            }, "required": ["id"]}
+        }},
+        {"type": "function", "function": {
+            "name": "subagent_stop",
+            "description": "Остановить суб-агента: цикл прекратится на ближайшем шаге, статус станет stopped.",
+            "parameters": {"type": "object", "properties": {
+                "id": {"type": "string"}
+            }, "required": ["id"]}
+        }}
+    ])
+}
+
 fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in p.components() {

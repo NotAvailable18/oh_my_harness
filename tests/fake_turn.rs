@@ -41,6 +41,9 @@ async fn fake_turn_streams_everything() {
         enable_thinking: None,
         reasoning_effort: None,
         reasoning_mode: None,
+        reasoning_format: None,
+        http2: false,
+        http_pool_idle_secs: None,
         fake: true,
         vision: false,
         audio: false,
@@ -54,6 +57,7 @@ async fn fake_turn_streams_everything() {
         ask: harness::ask::AskRegistry::new(),
         responder: harness::ask::Responder::Event,
         skills: None,
+        subagents: None,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

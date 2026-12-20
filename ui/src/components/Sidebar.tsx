@@ -56,9 +56,9 @@ interface Props {
   stt?: string;
   /** наведение на точку: движок, фактический provider и модель */
   sttTitle?: string;
-  /** глобальная вкладка (задача 41226): todo/notes/secretary или null */
-  globalView?: "todo" | "notes" | "secretary" | null;
-  onOpenGlobal?: (v: "todo" | "notes" | "secretary" | null) => void;
+  /** глобальная вкладка (задача 41226): todo/notes/secretary/subagents или null */
+  globalView?: "todo" | "notes" | "secretary" | "subagents" | null;
+  onOpenGlobal?: (v: "todo" | "notes" | "secretary" | "subagents" | null) => void;
   /** мокап: пункт навигации «Главная» (дашборд) */
   dash?: boolean;
   onDash?: () => void;
@@ -148,6 +148,17 @@ export default function Sidebar(p: Props) {
             ✆
           </span>
           <span>Ассистент</span>
+        </div>
+        <div
+          className={`nav-row ${p.globalView === "subagents" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "subagents" ? null : "subagents")}
+        >
+          <span className="ico" aria-hidden="true">
+            ⑂
+          </span>
+          <span>Суб-агенты</span>
         </div>
         <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSettings}>
           <span className="ico" aria-hidden="true">

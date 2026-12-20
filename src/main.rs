@@ -129,6 +129,11 @@ async fn main() -> Result<()> {
     cfg.skills = Some(std::sync::Arc::new(std::sync::RwLock::new(
         harness::skills::SkillRegistry::scan(&data, None),
     )));
+    // Суб-агенты: хаб рядом с данными (`<exe>/.moh/subagents`) — чаты и реестр
+    // переживают рестарт REPL; статус виден инструментом subagent_status.
+    cfg.subagents = Some(std::sync::Arc::new(harness::subagents::SubagentHub::new(
+        data.join("subagents"),
+    )));
 
     println!(
         "{} · model {} · {}",
