@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
 import Sidebar, { rowModel, rowTitle } from "./Sidebar";
-import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
+import type { ArchivedWorkspace, SessionMeta, Subagent, Workspace } from "../types";
 
 const ws: Workspace = {
   id: "w1",
@@ -166,5 +166,133 @@ describe("заголовок списка проектов", () => {
     expect(
       [...container.querySelectorAll(".nav-row")].some((r) => r.textContent?.includes("Создать сессию"))
     ).toBe(false);
+  });
+});
+
+describe("дерево суб-агентов активной сессии", () => {
+  const base: Subagent = {
+    id: "x",
+    name: "—",
+    task: "—",
+    status: "done",
+    chat_file: "x.jsonl",
+    created_at: new Date(Date.now() - 60_000).toISOString(),
+    finished_at: new Date(Date.now() - 30_000).toISOString(),
+    result: null,
+    error: null,
+    rounds: 1,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    messages: 0,
+    parent_session: null,
+  };
+  const subRun: Subagent = {
+    ...base,
+    id: "sub-run",
+    name: "Проверить зависимости",
+    task: "проверь Cargo.toml",
+    status: "running",
+    finished_at: null,
+    parent_session: "s1",
+  };
+  const subDone: Subagent = {
+    ...base,
+    id: "sub-done",
+    name: "Собрать сведения о проекте",
+    task: "прочитай README",
+    status: "done",
+    created_at: new Date(Date.now() - 600_000).toISOString(),
+    finished_at: new Date(Date.now() - 540_000).toISOString(),
+    parent_session: null,
+  };
+  const subOld: Subagent = {
+    ...base,
+    id: "sub-old",
+    name: "Старый детектив",
+    status: "failed",
+    error: "упал",
+    parent_session: "s1",
+  };
+  const subOther: Subagent = {
+    ...base,
+    id: "sub-other",
+    name: "Чужой суб-агент",
+    status: "running",
+    finished_at: null,
+    parent_session: "s2",
+  };
+
+  it("живой суб-агент виден сразу: индикатор, имя, кнопка остановки; клик открывает чат", () => {
+    const opened: string[] = [];
+    const stopped: string[] = [];
+    const { container } = render(
+      <Sidebar
+        {...props({
+          activeSessionId: "s1",
+          subagents: [subRun],
+          onOpenSubagent: (id: string) => opened.push(id),
+          onStopSubagent: (id: string) => stopped.push(id),
+        })}
+      />,
+    );
+    const row = container.querySelector(".subtree .subrow.live")!;
+    expect(row.textContent).toContain("Проверить зависимости");
+    expect(row.querySelector(".subdot.live")).not.toBeNull();
+    // клик по строке — открыть чат суб-агента
+    fireEvent.click(row);
+    expect(opened).toEqual(["sub-run"]);
+    // кнопка остановки не открывает чат, а останавливает
+    fireEvent.click(row.querySelector(".subrow-stop")!);
+    expect(stopped).toEqual(["sub-run"]);
+    expect(opened).toEqual(["sub-run"]);
+  });
+
+  it("архив свёрнут по умолчанию и показывает количество; после разворачивания — статус, время и родитель", () => {
+    const opened: string[] = [];
+    const { container } = render(
+      <Sidebar
+        {...props({
+          activeSessionId: "s1",
+          subagents: [subRun, subDone, subOld],
+          onOpenSubagent: (id: string) => opened.push(id),
+        })}
+      />,
+    );
+    const arch = container.querySelector(".subarch")!;
+    expect(arch.textContent).toContain("Архив субагентов");
+    expect(arch.querySelector(".subarch-count")?.textContent).toBe("2");
+    // свёрнут: строк архива нет
+    expect(container.querySelectorAll(".subrow.arch")).toHaveLength(0);
+
+    fireEvent.click(arch);
+    const rows = [...container.querySelectorAll(".subrow.arch")];
+    expect(rows).toHaveLength(2);
+    const oldRow = rows.find((r) => r.textContent?.includes("Старый детектив"))!;
+    expect(oldRow.querySelector(".sub-badge")?.textContent).toBe("ошибка");
+    expect(oldRow.querySelector(".subrow-time")?.textContent).not.toBe("");
+    // родительская сессия видна, когда известна
+    expect(oldRow.querySelector(".subrow-parent")?.textContent).toBe("род.: s1");
+    // клик по строке архива тоже открывает чат
+    fireEvent.click(oldRow);
+    expect(opened).toEqual(["sub-old"]);
+  });
+
+  it("суб-агент другой сессии не лезет в дерево, чужой parent не мешает архиву", () => {
+    const { container } = render(
+      <Sidebar {...props({ activeSessionId: "s1", subagents: [subOther, subDone] })} />,
+    );
+    // running с родителем s2 — не в дереве активной сессии
+    const live = container.querySelectorAll(".subtree .subrow.live");
+    expect(live).toHaveLength(0);
+    // в архиве только запись без родителя (s2 — известная сессия, running, чужая)
+    const arch = container.querySelector(".subarch")!;
+    expect(arch.querySelector(".subarch-count")?.textContent).toBe("1");
+  });
+
+  it("без суб-агентов дерево не рисуется", () => {
+    const { container } = render(
+      <Sidebar {...props({ activeSessionId: "s1", subagents: [] })} />,
+    );
+    expect(container.querySelector(".subtree")).toBeNull();
   });
 });

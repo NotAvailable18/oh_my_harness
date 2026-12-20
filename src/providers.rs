@@ -196,6 +196,10 @@ pub struct GuiSettings {
     /// Профиль по умолчанию для новых чатов (для уже начатой сессии он заморожен).
     #[serde(default = "default_profile_id")]
     pub profile_id: String,
+    /// Язык ответов: None/«user» — на языке обращения пользователя;
+    /// «program» — на языке программы (русском). Идёт в системный промпт.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn default_profile_id() -> String {
@@ -286,6 +290,7 @@ impl Default for GuiSettings {
             genui: GenUiSettings::default(),
             ui: UiPrefs::default(),
             profile_id: crate::profiles::DEFAULT_PROFILE.to_string(),
+            language: None,
         }
     }
 }
@@ -619,7 +624,8 @@ impl GuiSettings {
             // реестр скилов подставляет оболочка (session_ctx/run_text)
             skills: None,
             subagents: None,
-extra_tools: None,
+            extra_tools: None,
+            language: self.language.clone(),
         }
     }
 }

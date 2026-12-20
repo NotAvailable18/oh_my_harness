@@ -150,6 +150,19 @@ pub fn schemas() -> Value {
             }, "required": ["path"]}
         }},
         {"type": "function", "function": {
+            "name": "attach_file",
+            "description": "Прикрепить файл с диска к чату: он появится вложением под твоим ответом \
+     (GUI показывает его пользователю). Поддерживаются картинка и аудио (base64, ≤4 МБ) и текст \
+     (≤200 КБ); прочие типы и более крупные файлы отвергаются с понятной ошибкой. \
+     path — абсолютный или относительно workspace (разрешены также temp/ и media/ проекта). \
+     caption — короткая подпись к вложению. Текст остаётся инлайном в выводе; медиа сохраняются \
+     в media/ и прикладываются к сессии.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "caption": {"type": "string"}
+            }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
             "name": "self_test_browser",
             "description": "Изолированный headless Chrome для самопроверки UI: регрессионные тесты, \
     проверка вёрстки и раскладок, скриншоты, сценарии кликов. Браузер пользователя не затрагивается — \
@@ -1093,6 +1106,54 @@ pub async fn execute_in_out_session(
                 stt.root()
             )))
         }
+        "attach_file" => {
+            let raw = arg_str(args, "path")?;
+            // пути разрешены из workspace, temp и media — как у transcribe
+            let path = resolve_allowed(root, out_dir, media_dir, raw)?;
+            let att = crate::attachments::read_file(&path)?;
+            let Some(att) = att else {
+                return Ok(ToolOutcome {
+                    text: format!(
+                        "ERROR: файл не прикреплён (тип не поддерживается или крупнее лимита): {}",
+                        raw
+                    ),
+                    truncated: false,
+                });
+            };
+            let mut text = format!(
+                "Файл прикреплён: {} ({}) — путь: {}",
+                att.name,
+                att.kind,
+                att.path.as_deref().unwrap_or(raw)
+            );
+            if let Some(c) = args
+                .get("caption")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                text.push_str(&format!("\nПодпись: {}", c));
+            }
+            if att.kind == "text" {
+                // текст остаётся инлайном в выводе — модель видит содержимое сразу
+                text.push_str(&format!(
+                    "\n\nСодержимое:\n{}",
+                    att.text.clone().unwrap_or_default()
+                ));
+                let (t, tr) = trunc_out_flagged(text, 20_000);
+                return Ok(ToolOutcome {
+                    text: t,
+                    truncated: tr,
+                });
+            }
+            // картинка/аудио: сохраняем в media/ — агент.rs превратит относительный
+            // путь в служебную мета-строку (GUI рисует вложение под ответом)
+            let saved = crate::attachments::save_media(media_dir, &[att]);
+            if let Some((rel, _)) = saved.first() {
+                text.push_str(&format!("\nСохранено: {}", rel));
+            }
+            Ok(ok_out(text))
+        }
         "self_test_browser" => {
             let action = arg_str(args, "action")?.to_string();
             let out = crate::shell_bridge::self_test(action, args.clone(), out_dir.to_path_buf())
@@ -1604,6 +1665,48 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["read_file", "exec"]);
         assert_eq!(allowed_names(&["nope".to_string()]), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn attach_file_reads_text_inline_and_saves_media() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attachfile");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "hello").unwrap();
+        std::fs::write(dir.join("pic.png"), [1u8, 2, 3]).unwrap();
+        std::fs::write(dir.join("bin.exe"), [0u8]).unwrap();
+        let stt = crate::stt::SttSettings::default();
+        let web = crate::websearch::WebSettings::default();
+        async fn run(
+            dir: &Path,
+            stt: &crate::stt::SttSettings,
+            web: &crate::websearch::WebSettings,
+            args: &Value,
+        ) -> String {
+            execute_in_out_session(dir, dir, dir, "temp", "attach_file", args, stt, web, None)
+                .await
+                .unwrap()
+                .text
+        }
+        // текст: инлайн в выводе, медиа не сохраняем
+        let out = run(&dir, &stt, &web, &json!({"path": "notes.txt"})).await;
+        assert!(out.starts_with("Файл прикреплён: notes.txt (text)"), "{out}");
+        assert!(out.contains("hello"), "содержимое инлайн");
+        assert!(!dir.join("media").join("notes.txt").exists());
+        // картинка: сохраняется в media/, относительный путь в выводе
+        let out = run(&dir, &stt, &web, &json!({"path": "pic.png", "caption": "скрин"})).await;
+        assert!(out.starts_with("Файл прикреплён: pic.png (image)"), "{out}");
+        assert!(out.contains("Подпись: скрин"), "{out}");
+        let rel = out
+            .lines()
+            .find_map(|l| l.strip_prefix("Сохранено: ").map(str::trim))
+            .expect("путь сохранённого медиа в выводе");
+        assert!(rel.starts_with("media/"), "{rel}");
+        assert!(dir.join(rel).exists(), "{rel}");
+        // неподдерживаемый тип: понятная ошибка
+        let err = run(&dir, &stt, &web, &json!({"path": "bin.exe"})).await;
+        assert!(err.starts_with("ERROR:"), "{err}");
+        assert!(err.contains("bin.exe"), "{err}");
     }
 
     #[cfg(windows)]

@@ -136,6 +136,26 @@ export function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/** `@<путь>`-токен в конце строки: `{ path, start }`, где `start` — позиция `@`.
+ *  Триггер тот же, что у atTail (начало строки или символ после пробела/`(`);
+ *  путь без пробелов и `@`, может быть абсолютным (`C:\…`, `/…`, `\\…`). */
+export function parseAtToken(value: string): { path: string; start: number } | null {
+  const m = /(^|[\s(])@([^\s@]+)$/.exec(value);
+  if (!m) return null;
+  return { path: m[2], start: value.length - m[2].length - 1 };
+}
+
+/** `@`-токен → путь для backend.readAttachment: абсолютный остаётся как есть,
+ *  относительный приклеивается к корню workspace — иначе ядро прочитает его
+ *  относительно CWD процесса, а не проекта. */
+export function attachPath(token: string, wsPath: string | null): string {
+  if (!wsPath) return token;
+  if (/^[a-zA-Z]:[\\/]/.test(token) || token.startsWith("\\\\") || token.startsWith("/")) {
+    return token;
+  }
+  return `${wsPath.replace(/[\\/]+$/, "")}/${token.replace(/^[\\/]+/, "")}`;
+}
+
 /** WAV PCM16 mono с мягким тоном: mock-запись и демо-скриншоты. */
 export function silentWav(seconds = 0.5, sampleRate = 8000): string {
   const n = Math.max(1, Math.round(seconds * sampleRate));

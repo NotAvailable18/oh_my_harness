@@ -1,7 +1,111 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { ArchivedWorkspace, SessionMeta, Workspace } from "../types";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import type { ArchivedWorkspace, SessionMeta, Subagent, Workspace } from "../types";
 import { shortTime } from "../lib/format";
 import brandUrl from "../assets/brand.png";
+
+/** статусы суб-агентов: подпись + тон бейджа (те же, что в панели «Суб-агенты») */
+const SUB_STATUS: Record<string, { label: string; tone: string }> = {
+  running: { label: "выполняется", tone: "run" },
+  done: { label: "готово", tone: "ok" },
+  failed: { label: "ошибка", tone: "err" },
+  stopped: { label: "остановлен", tone: "stop" },
+};
+
+/** Дерево суб-агентов активной сессии: исполняющиеся (running) видны сразу
+ *  строкой с «живым» индикатором и кнопкой остановки; завершённые и записи
+ *  без известного родителя — в сворачиваемом «Архиве субагентов».
+ *  Клик по строке открывает чат суб-агента. */
+function SubagentTree({
+  subagents,
+  sessions,
+  activeSessionId,
+  onOpen,
+  onStop,
+}: {
+  subagents: Subagent[];
+  sessions: SessionMeta[];
+  activeSessionId: string | null;
+  onOpen?: (id: string) => void;
+  onStop?: (id: string) => void;
+}) {
+  const [archOpen, setArchOpen] = useState(false);
+  const live = subagents.filter((s) => s.parent_session === activeSessionId && s.status === "running");
+  const known = new Set(sessions.map((s) => s.id));
+  // архив: завершённые дети этой сессии + все записи без известного родителя
+  const archived = subagents.filter((s) => {
+    if (s.parent_session == null || !known.has(s.parent_session)) return true;
+    return s.parent_session === activeSessionId && s.status !== "running";
+  });
+  if (!live.length && !archived.length) return null;
+  return (
+    <div className="subtree">
+      {live.map((s) => (
+        <div
+          key={s.id}
+          className="subrow live"
+          role="button"
+          tabIndex={0}
+          title={`${s.name}\n${s.task}`}
+          onClick={() => onOpen?.(s.id)}
+          onKeyDown={(e) => e.key === "Enter" && onOpen?.(s.id)}
+        >
+          <i className="subdot live" title="выполняется" aria-hidden="true" />
+          <span className="subrow-name">{s.name}</span>
+          {onStop && (
+            <button
+              className="subrow-stop"
+              title="остановить суб-агента"
+              onClick={(e) => {
+                e.stopPropagation();
+                onStop(s.id);
+              }}
+            >
+              ■
+            </button>
+          )}
+        </div>
+      ))}
+      {archived.length > 0 && (
+        <>
+          <div
+            className="subarch"
+            role="button"
+            tabIndex={0}
+            title="свёрнут по умолчанию: завершённые и старые суб-агенты"
+            onClick={() => setArchOpen((v) => !v)}
+            onKeyDown={(e) => e.key === "Enter" && setArchOpen((v) => !v)}
+          >
+            <span className="subarch-chev" aria-hidden="true">
+              {archOpen ? "▾" : "▸"}
+            </span>
+            <span>Архив субагентов</span>
+            <span className="subarch-count">{archived.length}</span>
+          </div>
+          {archOpen &&
+            archived.map((s) => {
+              const st = SUB_STATUS[s.status] ?? { label: s.status, tone: "stop" };
+              return (
+                <div
+                  key={s.id}
+                  className="subrow arch"
+                  role="button"
+                  tabIndex={0}
+                  title={`${s.name}\n${s.task}`}
+                  onClick={() => onOpen?.(s.id)}
+                  onKeyDown={(e) => e.key === "Enter" && onOpen?.(s.id)}
+                >
+                  <span className={`sub-badge ${st.tone}`}>{st.label}</span>
+                  <span className="subrow-name">{s.name}</span>
+                  <span className="subrow-time">{shortTime(s.finished_at ?? s.created_at)}</span>
+                  {s.parent_session && <span className="subrow-parent">род.: {s.parent_session}</span>}
+                </div>
+              );
+            })}
+        </>
+      )}
+    </div>
+  );
+}
 
 /** путь переносится по разделителям, а не посреди имени */
 function PathText({ path }: { path: string }) {
@@ -64,6 +168,12 @@ interface Props {
   onDash?: () => void;
   /** мокап: пункт «Проекты» — сетка проектов */
   onProjects?: () => void;
+  /** суб-агенты активного проекта: дерево под активной сессией и архив */
+  subagents?: Subagent[];
+  /** открыть чат суб-агента (клик по строке дерева или архива) */
+  onOpenSubagent?: (id: string) => void;
+  /** остановить исполняющегося суб-агента (кнопка ■ в строке) */
+  onStopSubagent?: (id: string) => void;
 }
 
 export default function Sidebar(p: Props) {
@@ -243,12 +353,12 @@ export default function Sidebar(p: Props) {
         {activeWs && p.sessions.length === 0 && <div className="empty">в проекте пока нет сессий</div>}
         {activeWs &&
           p.sessions.map((s) => (
-            <button
-              key={s.id}
-              className={`card${s.id === p.activeSessionId ? " active" : ""}`}
-              onClick={() => p.onSelectSession(s.id)}
-              title={s.id === p.activeSessionId ? "клик — выйти из чата к панели проекта" : undefined}
-            >
+            <Fragment key={s.id}>
+              <button
+                className={`card${s.id === p.activeSessionId ? " active" : ""}`}
+                onClick={() => p.onSelectSession(s.id)}
+                title={s.id === p.activeSessionId ? "клик — выйти из чата к панели проекта" : undefined}
+              >
               <span className="glyph">◫</span>
               <span className="body">
                 <span className="t">
@@ -300,7 +410,18 @@ export default function Sidebar(p: Props) {
                   </span>
                 )}
               </span>
-            </button>
+              </button>
+              {/* дерево суб-агентов — прямо под активной сессией */}
+              {s.id === p.activeSessionId && (
+                <SubagentTree
+                  subagents={p.subagents ?? []}
+                  sessions={p.sessions}
+                  activeSessionId={p.activeSessionId}
+                  onOpen={p.onOpenSubagent}
+                  onStop={p.onStopSubagent}
+                />
+              )}
+            </Fragment>
           ))}
 
         {activeWs && p.sessionArchives.length > 0 && (

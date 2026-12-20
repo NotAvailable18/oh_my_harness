@@ -320,6 +320,21 @@ export default function Settings(p: Props) {
           {tab === "tokens" && (
             <>
               <div className="field">
+                <label>Язык ответов</label>
+                <select
+                  value={draft.language ?? "user"}
+                  onChange={(e) => patch((s) => (s.language = e.target.value === "user" ? null : e.target.value))}
+                  title="на каком языке ассистент отвечает: языке обращения или языке программы"
+                >
+                  <option value="user">языка, на котором к ассистенту обращаются</option>
+                  <option value="program">языка программы (русский)</option>
+                </select>
+              </div>
+              <p className="set-sub">
+                Настройка уходит в системный промпт одним правилом: «отвечай на языке
+                обращения» либо «отвечай на языке программы».
+              </p>
+              <div className="field">
                 <label>Бюджет контекста</label>
                 <input
                   type="number"

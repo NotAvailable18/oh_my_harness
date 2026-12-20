@@ -37,6 +37,14 @@ pub fn build_system_prompt(cfg: &Config) -> String {
 
     let allowed = tools::allowed_names(&cfg.allowed_tools);
     let note = crate::mcp::prompt_note(&cfg.mcp_servers);
+    // Язык ответов — настройка «Язык ответов» (GuiSettings.language):
+    // «program» — язык программы (русский), иначе — язык обращения пользователя.
+    let lang_rule = match cfg.language.as_deref() {
+        Some("program") => {
+            "- Отвечай на языке программы: русском. Be concise; act rather than narrate.\n"
+        }
+        _ => "- Answer in the user's language. Be concise; act rather than narrate.\n",
+    };
     // Суб-агенты: модель должна знать про делегирование, пока у хода есть хаб
     let sub_note = if cfg.subagents.is_some() {
         "\nSub-agents: `spawn_subagent(task)` делегирует самодостаточную задачу \
@@ -60,6 +68,7 @@ pub fn build_system_prompt(cfg: &Config) -> String {
     let body = match cfg.profile_prompt.as_deref() {
         Some(custom) => format!(
             "Профиль «{profile}». Системный промпт профиля:\n{custom}\n\n\
+             {lang_rule}\
              Задача проекта (harness.md):\n{task}",
             profile = cfg.profile_id,
             custom = custom.trim(),
@@ -68,7 +77,7 @@ pub fn build_system_prompt(cfg: &Config) -> String {
         None => format!(
             "Task context (harness.md):\n{task}\n\n\
              Rules:\n\
-             - Answer in the user's language. Be concise; act rather than narrate.\n\
+             {lang_rule}\
              - Never guess file contents — read_file first, then edit_file with exact old_text.\n\
              - Use exec for builds/tests; its output may be truncated, read the file for more.\n\
              - Долгоживущие процессы (тестовый сервер, ping, долгая сборка) — `bg_exec`: запуск в фон \
@@ -151,7 +160,8 @@ mod tests {
             responder: crate::ask::Responder::Event,
             skills: None,
             subagents: None,
-extra_tools: None,
+            extra_tools: None,
+            language: None,
         }
     }
 
@@ -201,5 +211,30 @@ extra_tools: None,
         assert!(p.contains("spawn_subagent"), "модель знает про делегирование");
         assert!(p.contains("subagent_chat"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn language_setting_switches_the_answer_language_rule() {
+        let mut c = cfg(None, vec![]);
+        assert!(
+            build_system_prompt(&c).contains("Answer in the user's language"),
+            "по умолчанию — язык обращения"
+        );
+        c.language = Some("program".to_string());
+        assert!(
+            build_system_prompt(&c).contains("Отвечай на языке программы"),
+            "«program» — язык программы"
+        );
+        // правило действует и при собственном промпте профиля
+        let mut p = cfg(Some("Молчи."), vec![]);
+        assert!(
+            build_system_prompt(&p).contains("Answer in the user's language"),
+            "профиль по умолчанию не ломает правило"
+        );
+        p.language = Some("program".to_string());
+        assert!(
+            build_system_prompt(&p).contains("Отвечай на языке программы"),
+            "«program» работает и в ветке профиля"
+        );
     }
 }

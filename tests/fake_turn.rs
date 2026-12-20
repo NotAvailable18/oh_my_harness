@@ -59,6 +59,7 @@ async fn fake_turn_streams_everything() {
         skills: None,
         subagents: None,
 extra_tools: None,
+language: None,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

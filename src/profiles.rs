@@ -67,6 +67,7 @@ pub fn default_profiles() -> Vec<Profile> {
                 "list_dir",
                 "screenshot",
                 "transcribe",
+                "attach_file",
                 "self_test_browser",
                 "preview_html",
             ],

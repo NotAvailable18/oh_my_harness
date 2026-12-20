@@ -26,6 +26,10 @@ pub struct Attachment {
     /// содержимое текстового файла
     #[serde(default)]
     pub text: Option<String>,
+    /// абсолютный путь файла на диске (для «открыть в проводнике»; у старых
+    /// записей и файловых вложений из проводника — None)
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 impl Attachment {
@@ -141,6 +145,92 @@ pub fn user_content(
     (json!(parts), skipped)
 }
 
+/// Файл → вложение из диска: картинки и аудио base64'ом (≤4 МБ), текст —
+/// содержимое (≤200 КБ). `None` — тип не поддерживается или файл крупнее лимита.
+/// Путь может быть абсолютным или относительным (CWD процесса).
+pub fn read_file(path: &std::path::Path) -> anyhow::Result<Option<Attachment>> {
+    use base64::Engine;
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let abs = std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.display().to_string());
+    let kind = if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
+    ) {
+        "image"
+    } else if matches!(
+        ext.as_str(),
+        "wav" | "mp3" | "webm" | "ogg" | "m4a" | "aac" | "flac" | "opus"
+    ) {
+        "audio"
+    } else if matches!(
+        ext.as_str(),
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "json" | "jsonl" | "md" | "txt" | "toml"
+            | "yaml" | "yml" | "lock" | "css" | "html" | "xml" | "py" | "go" | "sh"
+            | "ps1" | "bat" | "csv" | "log" | "ini"
+    ) {
+        "text"
+    } else {
+        return Ok(None);
+    };
+    if kind == "text" {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let cut: String = if text.len() > 200 * 1024 {
+            text.chars().take(200 * 1024).collect()
+        } else {
+            text
+        };
+        return Ok(Some(Attachment {
+            kind: "text".into(),
+            name,
+            mime: "text/plain".into(),
+            size: bytes.len(),
+            data: None,
+            text: Some(cut),
+            path: Some(abs),
+        }));
+    }
+    if meta.len() > 4 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path)?;
+    let mime = match kind {
+        "audio" => format!("audio/{}", if ext.is_empty() { "wav" } else { &ext }),
+        _ => format!(
+            "image/{}",
+            if ext.is_empty() {
+                "png"
+            } else if ext == "jpg" {
+                "jpeg"
+            } else {
+                &ext
+            }
+        ),
+    };
+    Ok(Some(Attachment {
+        kind: kind.into(),
+        name,
+        mime,
+        size: bytes.len(),
+        data: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+        text: None,
+        path: Some(abs),
+    }))
+}
+
 /// Имя файла в датослайде: только буквы/цифры/дефисы, без пути.
 fn slug(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -226,6 +316,7 @@ mod tests {
             size: 1024,
             data: data.map(str::to_string),
             text: text.map(str::to_string),
+            path: None,
         }
     }
 

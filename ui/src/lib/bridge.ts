@@ -149,6 +149,15 @@ export interface Backend {
   subagentsChat(workspaceId: string, id: string, tail?: number | null): Promise<{ id: string; lines: SubagentLine[] }>;
   /** остановить суб-агента: true — был в работе */
   subagentsStop(workspaceId: string, id: string): Promise<boolean>;
+  /** чат суб-агента как обычный: карточка + блоки таймлайна (GUI открывает его чатом) */
+  subagentsOpen(workspaceId: string, id: string): Promise<{ info: Subagent; blocks: TimelineBlock[] }>;
+  /** сообщение суб-агенту из GUI: исполняющемуся — в очередь, завершившемуся —
+   *  возобновить работу. true — цикл возобновлён */
+  subagentsSend(workspaceId: string, id: string, text: string): Promise<boolean>;
+  /** файл по пути → вложение чата (null — тип не поддерживается или крупнее лимита) */
+  readAttachment(path: string): Promise<Attachment | null>;
+  /** показать файл выделенным в проводнике ОС: false — файла нет */
+  revealInExplorer(path: string): Promise<boolean>;
   // ── фоновые задачи (bg_exec агента) ──
   /** список фоновых задач процесса: id, команда, статус, pid, лог */
   bgList(): Promise<BgJob[]>;
@@ -336,6 +345,11 @@ async function tauriBridge(): Promise<Backend> {
     subagentsChat: (workspaceId, id, tail) =>
       invoke<{ id: string; lines: SubagentLine[] }>("subagents_chat", { workspaceId, id, tail: tail ?? null }),
     subagentsStop: (workspaceId, id) => invoke<boolean>("subagents_stop", { workspaceId, id }),
+    subagentsOpen: (workspaceId, id) =>
+      invoke<{ info: Subagent; blocks: TimelineBlock[] }>("subagents_open", { workspaceId, id }),
+    subagentsSend: (workspaceId, id, text) => invoke<boolean>("subagents_send", { workspaceId, id, text }),
+    readAttachment: (path) => invoke<Attachment | null>("read_attachment", { path }),
+    revealInExplorer: (path) => invoke<boolean>("reveal_in_explorer", { path }),
     bgList: () => invoke<BgJob[]>("bg_list"),
     bgOutput: (id, tailLines) => invoke<string>("bg_output", { id, tailLines: tailLines ?? null }),
     bgStop: (id) => invoke<boolean>("bg_stop", { id }),
@@ -517,6 +531,7 @@ let mockSubagents: Subagent[] = [
     prompt_tokens: 512,
     completion_tokens: 128,
     messages: 4,
+    parent_session: null,
   },
   {
     id: "sub-mock-run",
@@ -532,6 +547,7 @@ let mockSubagents: Subagent[] = [
     prompt_tokens: 256,
     completion_tokens: 64,
     messages: 2,
+    parent_session: "s-1001",
   },
 ];
 const mockSubagentChats = new Map<string, SubagentLine[]>([
@@ -926,6 +942,7 @@ export function mockBackend(): Backend {
     },
     ui: { veil: 0.24, panel: 0.28, bg: "#2a2a2e" },
     profile_id: "codex",
+    language: null,
   };
 
   const emit = (e: MohEvent) => listeners.forEach((cb) => cb(e));
@@ -1817,6 +1834,32 @@ export function mockBackend(): Backend {
       emit({ type: "subagent", event: "stopped", id: s.id, info: { ...s } });
       return true;
     },
+    subagentsOpen: async (_workspaceId, id) => {
+      await sleep(20);
+      const info = mockSubagents.find((x) => x.id === id);
+      if (!info) throw new Error(`суб-агент «${id}» не найден`);
+      const blocks: TimelineBlock[] = (mockSubagentChats.get(id) ?? []).map((l) => {
+        if (l.kind === "user") return { kind: "user", text: l.text };
+        if (l.kind === "assistant") return { kind: "answer", text: l.text };
+        return { kind: "notice", text: l.text };
+      });
+      return { info: { ...info }, blocks };
+    },
+    subagentsSend: async (_workspaceId, id, text) => {
+      await sleep(20);
+      const s = mockSubagents.find((x) => x.id === id);
+      if (!s) throw new Error(`суб-агент «${id}» не найден`);
+      const lines = mockSubagentChats.get(id) ?? [];
+      lines.push({ kind: "user", text: `[Сообщение от пользователя] ${text}` });
+      mockSubagentChats.set(id, lines);
+      if (s.status === "running") return false;
+      s.status = "running";
+      s.finished_at = null;
+      emit({ type: "subagent", event: "updated", id: s.id, info: { ...s } });
+      return true;
+    },
+    readAttachment: async () => null,
+    revealInExplorer: async () => true,
     bgList: async () => [...mockBgJobs].sort((a, b) => b.started_at.localeCompare(a.started_at)),
     bgOutput: async (id, tailLines) => {
       await sleep(20);

@@ -651,4 +651,53 @@ describe("App mount", () => {
     expect(card.textContent).toContain("второй");
     expect(card.textContent).toContain("карточку");
   }, 40000);
+
+  it("суб-агенты: дерево под активной сессией, архив и чат суб-агента из сайдбара", async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByText("oh_my_harness").length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+    const proj = screen.getAllByText("oh_my_harness")[0].closest("button");
+    if (!proj) throw new Error("карточка проекта не найдена");
+    fireEvent.click(proj);
+    await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0), {
+      timeout: 4000,
+    });
+
+    // открываем сессию s-1001: у неё в моке есть исполняющийся суб-агент
+    const row = screen.getAllByText("Собрать GUI по UI_Plan")[0].closest("button");
+    if (!row) throw new Error("строка сессии не найдена");
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+
+    // под активной сессией — живой суб-агент с индикатором и кнопкой остановки
+    await waitFor(() => expect(screen.getAllByText("Проверить зависимости").length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    const live = document.querySelector(".subtree .subrow.live");
+    expect(live).not.toBeNull();
+    expect(live?.querySelector(".subdot.live")).not.toBeNull();
+    expect(live?.querySelector(".subrow-stop")).not.toBeNull();
+    // в чате — полоска чипов этой сессии
+    expect(document.querySelector(".subbar")?.textContent).toContain("Проверить зависимости");
+    // архив: запись без родителя (свёрнут по умолчанию, показываем количество)
+    expect(screen.getAllByText("Архив субагентов").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".subrow.arch")).toHaveLength(0);
+
+    // клик по суб-агенту открывает его чат вместо чата
+    fireEvent.click(live!);
+    await waitFor(() => expect(screen.getAllByText(/Проверь Cargo/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+    expect(screen.getByPlaceholderText(/сообщение суб-агенту/)).toBeTruthy();
+    expect(screen.queryAllByText(/покажи структуру проекта/)).toHaveLength(0);
+
+    // «← назад» возвращает обычный чат
+    fireEvent.click(screen.getByText("← назад"));
+    await waitFor(() => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0), {
+      timeout: 6000,
+    });
+  }, 40000);
 });

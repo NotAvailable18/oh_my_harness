@@ -722,6 +722,38 @@ fn read_image(
     Ok(None)
 }
 
+/// Файл по пути → вложение чата (картинка/аудио base64 ≤4 МБ, текст ≤200 КБ).
+/// `None` — тип не поддерживается или файл крупнее лимита (`@путь` в композере).
+#[tauri::command]
+fn read_attachment(path: String) -> Result<Option<harness::attachments::Attachment>, String> {
+    harness::attachments::read_file(std::path::Path::new(&path)).map_err(err)
+}
+
+/// Показать файл выделенным в проводнике ОС. false — файла нет.
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<bool, String> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .args(["/select,", &path])
+            .spawn()
+            .map_err(err)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let dir = p.parent().unwrap_or(p);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(err)?;
+    }
+    Ok(true)
+}
+
 #[tauri::command]
 fn create_session(
     state: State<AppState>,
@@ -1579,6 +1611,37 @@ fn subagents_stop(
 ) -> Result<bool, String> {
     let ws = find_ws(&state, &workspace_id)?;
     subagent_hub(&app, &state, &ws)?.stop(&id).map_err(err)
+}
+
+/// Чат суб-агента как обычный: карточка + блоки таймлайна (GUI открывает его чатом).
+#[tauri::command]
+fn subagents_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    id: String,
+) -> Result<Value, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    let hub = subagent_hub(&app, &state, &ws)?;
+    let dirs = project(&state, &ws);
+    hub.open(&id, &dirs.root).map_err(err)
+}
+
+/// Сообщение суб-агенту из GUI: исполняющемуся — в очередь, завершившемуся —
+/// возобновить работу с этим сообщением. true — цикл возобновлён.
+#[tauri::command]
+async fn subagents_send(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    id: String,
+    text: String,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    subagent_hub(&app, &state, &ws)?
+        .send_or_resume(&id, &text)
+        .await
+        .map_err(err)
 }
 
 // ── фоновые задачи: список, вывод, остановка (запускает агент через bg_exec) ──
@@ -2694,6 +2757,16 @@ fn main() {
             harness::shell_bridge::set_self_test(|action, args, out_dir| {
                 Box::pin(async move { self_test_browser::run(action, args, out_dir).await })
             });
+            // Прогрев и закрытие headless chrome: суб-агент поднимает браузер
+            // заранее при спавне и гасит его при завершении — он не висит в фоне.
+            harness::shell_bridge::set_self_test_warm(|out_dir| {
+                Box::pin(async move {
+                    let _ = self_test_browser::run("warmup".into(), serde_json::json!({}), out_dir).await;
+                })
+            });
+            harness::shell_bridge::set_self_test_close(|_out_dir| {
+                Box::pin(async move { self_test_browser::shutdown(); })
+            });
 
             // Задача без проекта: при запуске бэк создаёт проект в папке по
             // умолчанию (настройки → «Папка проектов по умолчанию», иначе
@@ -2864,6 +2937,10 @@ fn main() {
             subagents_list,
             subagents_chat,
             subagents_stop,
+            subagents_open,
+            subagents_send,
+            read_attachment,
+            reveal_in_explorer,
             bg_list,
             bg_output,
             bg_stop,

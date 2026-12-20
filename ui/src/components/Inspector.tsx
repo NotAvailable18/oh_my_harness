@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, Task, TurnStats, Workspace } from "../types";
+import type { Attachment, Block, FileEntry, FileText, GuiSettings, Profile, SessionMeta, SlotRect, Task, TurnStats, Workspace } from "../types";
 import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
@@ -37,10 +37,12 @@ interface Props {
   browserSlot?: ((slot: SlotRect, visible: boolean) => Promise<void>) | null;
   /** скрыть панель (кнопка в правом верхнем углу) */
   onHide?: (() => void) | null;
+  /** текстовое вложение из чата: открывается вкладка «Вложение» с превью */
+  attPreview?: Attachment | null;
 }
 
 /** вкладка панели: как в DSH — несколько открытых, файл читается своей вкладкой */
-export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file" | "overview";
+export type PanelKind = "start" | "session" | "metrics" | "tools" | "files" | "browser" | "file" | "overview" | "att";
 
 export interface PanelTab {
   id: number;
@@ -63,6 +65,7 @@ const LABEL: Record<PanelKind, string> = {
   browser: "Браузер",
   file: "Файл",
   overview: "Обзор",
+  att: "Вложение",
 };
 
 /** чем панель может стать: список стартового экрана */
@@ -89,6 +92,7 @@ function glyphFor(t: PanelTab): string {
   if (t.kind === "session") return "◔";
   if (t.kind === "metrics") return "▤";
   if (t.kind === "tools") return "⚙";
+  if (t.kind === "att") return "📎";
   const ext = (t.rel ?? "").split(".").pop() ?? "";
   if (ext === "md") return "📘";
   if (ext === "css") return "🎨";
@@ -157,6 +161,42 @@ export default function Inspector(p: Props) {
       window.clearTimeout(t);
     };
   }, [activeTab?.kind, p.browserSlot, p.open]);
+
+  // Превью вложения из чата: своя вкладка «Вложение», переиспользует вид файла.
+  // Повторный клик по тому же вложению — просто показываем вкладку.
+  useEffect(() => {
+    const a = p.attPreview;
+    if (!a) return;
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "att");
+      if (existing) {
+        setActive(existing.id);
+        return prev.map((t) =>
+          t.id === existing.id
+            ? {
+                ...t,
+                title: a.name,
+                rel: a.name,
+                text: a.text ?? null,
+                truncated: false,
+                note: a.text ? null : "содержимого нет — файл не читается",
+              }
+            : t,
+        );
+      }
+      const tab: PanelTab = {
+        id: nextTabId(),
+        kind: "att",
+        title: a.name,
+        rel: a.name,
+        text: a.text ?? null,
+        truncated: false,
+        note: a.text ? null : "содержимого нет — файл не читается",
+      };
+      setActive(tab.id);
+      return [...prev, tab];
+    });
+  }, [p.attPreview]);
 
   function patch(id: number, changes: Partial<PanelTab>) {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
@@ -654,7 +694,7 @@ export default function Inspector(p: Props) {
           </>
         )}
 
-        {activeTab?.kind === "file" && (
+        {(activeTab?.kind === "file" || activeTab?.kind === "att") && (
           <div className="sec fileview">
             <h3>
               {activeTab.rel}

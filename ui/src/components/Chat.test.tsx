@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
 import Chat from "./Chat";
-import type { Block, GuiSettings } from "../types";
+import type { Attachment, Block, GuiSettings } from "../types";
 
 describe("вывод инструмента в карточке", () => {
   it("короткий вывод показан целиком без кнопки", () => {
@@ -360,5 +360,219 @@ describe("командная работа (суб-агенты) у композ�
     fireEvent.click(screen.getByRole("radio", { name: "Раздумья" }));
     expect(screen.getByText("авто")).toBeTruthy();
     expect(screen.getByText("medium")).toBeTruthy();
+  });
+});
+
+describe("полоска суб-агентов в шапке чата (subagentBar)", () => {
+  /** минимальный набор пропсов Чата: лента пуста, колбэки игнорируем */
+  const base = {
+    blocks: [] as Block[],
+    running: false,
+    settings: null,
+    error: null,
+    workspaceName: "Проект",
+    workspacePath: null,
+    workspaceIcon: null,
+    sessionTitle: null,
+    panelOpen: false,
+    workspaces: [],
+    activeWorkspaceId: null,
+    profiles: [],
+    profileId: null,
+    profileLocked: false,
+    onSend: () => {},
+    queue: [],
+    onEnqueue: () => {},
+    onQueueRemove: () => {},
+    onQueueForce: () => {},
+    onAbort: () => {},
+    onOpenSettings: () => {},
+    onTogglePanel: () => {},
+    onReasoningMode: () => {},
+    onReasoningLevel: () => {},
+    onReasoningEnabled: () => {},
+    onToggleShowReasoning: () => {},
+    onPickWorkspace: () => {},
+    onPickProfile: () => {},
+    onPickModel: () => {},
+    mic: null,
+    readImage: null,
+    metrics: null,
+    report: null,
+    onReport: () => {},
+    onCompact: () => {},
+  };
+
+  it("чипы рисуются только когда у сессии есть суб-агенты", () => {
+    const { container, rerender } = render(<Chat {...base} subagentBar={null} />);
+    expect(container.querySelector(".subbar")).toBeNull();
+    rerender(
+      <Chat
+        {...base}
+        subagentBar={{ items: [], onOpen: () => {}, onStop: () => {} }}
+      />,
+    );
+    expect(container.querySelector(".subbar")).toBeNull();
+    rerender(
+      <Chat
+        {...base}
+        subagentBar={{
+          items: [{ id: "a", name: "Проверить зависимости", status: "running" }],
+          onOpen: () => {},
+          onStop: () => {},
+        }}
+      />,
+    );
+    expect(container.querySelector(".subbar")?.textContent).toContain("Проверить зависимости");
+  });
+
+  it("клик по чипу открывает чат суб-агента, ✕ у исполняющегося останавливает", () => {
+    const opened: string[] = [];
+    const stopped: string[] = [];
+    const { container } = render(
+      <Chat
+        {...base}
+        subagentBar={{
+          items: [
+            { id: "a", name: "Живой", status: "running" },
+            { id: "b", name: "Готовый", status: "done" },
+          ],
+          onOpen: (id) => opened.push(id),
+          onStop: (id) => stopped.push(id),
+        }}
+      />,
+    );
+    const chips = [...container.querySelectorAll(".subchip")];
+    expect(chips).toHaveLength(2);
+    fireEvent.click(chips[0].querySelector(".subchip-main")!);
+    fireEvent.click(chips[1].querySelector(".subchip-main")!);
+    expect(opened).toEqual(["a", "b"]);
+    // стоп-кнопка есть только у исполняющегося
+    expect(chips[0].querySelector(".subchip-stop")).not.toBeNull();
+    expect(chips[1].querySelector(".subchip-stop")).toBeNull();
+    fireEvent.click(chips[0].querySelector(".subchip-stop")!);
+    expect(stopped).toEqual(["a"]);
+  });
+});
+
+describe("вложения: @путь в композере и ПКМ-меню", () => {
+  /** минимальный набор пропсов Чата: лента пуста, колбэки игнорируем */
+  const base = {
+    blocks: [] as Block[],
+    running: false,
+    settings: null,
+    error: null,
+    workspaceName: "Проект",
+    workspacePath: null,
+    workspaceIcon: null,
+    sessionTitle: null,
+    panelOpen: false,
+    workspaces: [],
+    activeWorkspaceId: null,
+    profiles: [],
+    profileId: null,
+    profileLocked: false,
+    onSend: () => {},
+    queue: [],
+    onEnqueue: () => {},
+    onQueueRemove: () => {},
+    onQueueForce: () => {},
+    onAbort: () => {},
+    onOpenSettings: () => {},
+    onTogglePanel: () => {},
+    onReasoningMode: () => {},
+    onReasoningLevel: () => {},
+    onReasoningEnabled: () => {},
+    onToggleShowReasoning: () => {},
+    onPickWorkspace: () => {},
+    onPickProfile: () => {},
+    onPickModel: () => {},
+    mic: null,
+    readImage: null,
+    metrics: null,
+    report: null,
+    onReport: () => {},
+    onCompact: () => {},
+  };
+
+  it("@путь: Enter прикрепляет файл, токен убирается, текст открывается в панель", async () => {
+    const previews: string[] = [];
+    render(
+      <Chat
+        {...base}
+        readAttachment={async (path) => ({
+          kind: "text",
+          name: "notes.txt",
+          mime: "text/plain",
+          size: 5,
+          text: "привет",
+          path,
+        })}
+        onPreviewText={(a) => previews.push(a.name)}
+      />,
+    );
+    const ta = screen.getByPlaceholderText(/написать/i) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "посмотри @notes.txt" } });
+    fireEvent.keyDown(ta, { key: "Enter" });
+    // чип вложения появился
+    await screen.findByText("notes.txt");
+    // @-токен убран из черновика
+    expect(ta.value).toBe("посмотри");
+    // текстовое вложение автоматически открылось в панели
+    expect(previews).toEqual(["notes.txt"]);
+  });
+
+  it("@путь без подходящего файла: понятная подсказка, черновик очищен", async () => {
+    render(<Chat {...base} readAttachment={async () => null} />);
+    const ta = screen.getByPlaceholderText(/написать/i) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "@bin.exe" } });
+    fireEvent.keyDown(ta, { key: "Enter" });
+    await screen.findByText(/не прикреплён/);
+    expect(ta.value).toBe("");
+  });
+
+  it("ПКМ по вложению таймлайна: «Открыть в проводнике» зовёт onReveal", () => {
+    const revealed: string[] = [];
+    const att: Attachment = {
+      kind: "audio",
+      name: "v.wav",
+      mime: "audio/wav",
+      size: 4,
+      data: "AAA",
+      path: "C:\\v.wav",
+    };
+    const { container } = render(
+      <Chat
+        {...base}
+        blocks={[{ kind: "user", id: 1, text: "голосовое", meta: { attachments: [att] } }]}
+        onReveal={(p) => revealed.push(p)}
+      />,
+    );
+    fireEvent.contextMenu(container.querySelector(".att-media") as Element);
+    fireEvent.click(screen.getByText("Открыть в проводнике"));
+    expect(revealed).toEqual(["C:\\v.wav"]);
+  });
+
+  it("ПКМ по чипу композера: «Удалить» убирает вложение", async () => {
+    render(
+      <Chat
+        {...base}
+        readAttachment={async (p) => ({
+          kind: "text",
+          name: p,
+          mime: "text/plain",
+          size: 1,
+          text: "x",
+          path: p,
+        })}
+      />,
+    );
+    const ta = screen.getByPlaceholderText(/написать/i) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "@a.txt" } });
+    fireEvent.keyDown(ta, { key: "Enter" });
+    const chip = (await screen.findByText("a.txt")).closest(".att") as Element;
+    fireEvent.contextMenu(chip);
+    fireEvent.click(screen.getByText("Удалить"));
+    await waitFor(() => expect(screen.queryByText("a.txt")).toBeNull());
   });
 });

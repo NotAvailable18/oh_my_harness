@@ -58,6 +58,7 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         skills: None,
         subagents: None,
 extra_tools: None,
+language: None,
     }
 }
 

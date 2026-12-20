@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptedBy, activeModel, fromBlob, fromFile, kindOf } from "./attachments";
+import { acceptedBy, activeModel, attachPath, fromBlob, fromFile, kindOf, parseAtToken } from "./attachments";
 import type { Attachment, GuiSettings, ModelInfo } from "../types";
 
 const settings = {
@@ -119,5 +119,28 @@ describe("attachments: что принимает модель", () => {
     expect(acceptedBy(unknown, [img]).ok).toBe(false);
     expect(acceptedBy(unknown, [img]).why).toContain("не выставлен");
     expect(acceptedBy(null, [img]).why).toContain("не найдена");
+  });
+});
+
+describe("attachments: @путь в композере", () => {
+  it("parseAtToken находит токен в конце строки и позицию @", () => {
+    expect(parseAtToken("посмотри @src/lib.rs")).toEqual({ path: "src/lib.rs", start: 9 });
+    // путь может быть абсолютным
+    expect(parseAtToken("@C:\\путь\\файл.txt")).toEqual({ path: "C:\\путь\\файл.txt", start: 0 });
+    // пробел закрывает токен: после пробела @-токена нет
+    expect(parseAtToken("@a b")).toBeNull();
+    expect(parseAtToken("@a b @c")).toEqual({ path: "c", start: 5 });
+    // внутри слов и e-mail не срабатывает (тот же триггер, что у atTail)
+    expect(parseAtToken("user@example.com")).toBeNull();
+    expect(parseAtToken("")).toBeNull();
+  });
+
+  it("attachPath приклеивает корень workspace только к относительным путям", () => {
+    expect(attachPath("src/a.rs", "D:\\proj")).toBe("D:\\proj/src/a.rs");
+    expect(attachPath("D:\\other\\a.rs", "D:\\proj")).toBe("D:\\other\\a.rs");
+    expect(attachPath("/home/a.rs", "D:\\proj")).toBe("/home/a.rs");
+    expect(attachPath("\\\\srv\\a.rs", "D:\\proj")).toBe("\\\\srv\\a.rs");
+    // без корня workspace путь остаётся как есть (ядро разберёт по CWD)
+    expect(attachPath("src/a.rs", null)).toBe("src/a.rs");
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
 import type { BgApi } from "./components/BgJobs";
 import { applyUiPrefs } from "./lib/ui";
-import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, QuestionItem, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Task, TurnStats, Workspace } from "./types";
+import type { AppCfg, ArchivedWorkspace, Attachment, Block, ContextReport, FileEntry, GuiSettings, MohEvent, PlanStep, PlanSummary, Profile, ProjectInfo, QueuedMsg, QuestionItem, SessionMeta, SessionMetrics, SkillEntry, SttStatus, Subagent, Task, TurnStats, Workspace } from "./types";
 import { sttDot, sttTitle } from "./lib/stt";
 import { answerRate, answerTokens, fmtTok } from "./lib/format";
 import { contextBudget, contextSource } from "./lib/context";
@@ -20,6 +20,7 @@ import TodoPanel from "./components/TodoPanel";
 import NotesPanel from "./components/NotesPanel";
 import SecretaryPanel from "./components/SecretaryPanel";
 import SubAgentsPanel from "./components/SubAgents";
+import SubAgentChat from "./components/SubAgentChat";
 import SkillsPanel from "./components/SkillsPanel";
 import Toasts from "./components/Toasts";
 import PetOverlay from "./components/PetOverlay";
@@ -152,6 +153,10 @@ export default function App() {
   const [wsId, setWsId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  /** суб-агенты активного проекта: дерево в сайдбаре, полоска в чате, чат суб-агента */
+  const [subagents, setSubagents] = useState<Subagent[]>([]);
+  /** открытый чат суб-агента: id заменяет чат; null — обычный чат */
+  const [subChatId, setSubChatId] = useState<string | null>(null);
   /** черновик: кнопка «создать сессию» ничего не создаёт — сессия появится только при первом сообщении */
   const [draft, setDraft] = useState(false);
   /** командная работа в черновике: при первом сообщении флаг уедет в новую сессию */
@@ -189,6 +194,8 @@ export default function App() {
   // мокап: правая колонка-инспектор открыта по умолчанию
   /** правая панель при запуске закрыта: открывается кнопкой в шапке чата */
   const [panelOpen, setPanelOpen] = useState(false);
+  /** превью текстового вложения: Inspector открывает свою вкладку «Вложение» */
+  const [attPreview, setAttPreview] = useState<Attachment | null>(null);
   /** ширины колонок, тянутся мышью и запоминаются в localStorage */
   const [sidebarW, setSidebarW] = useState(() => savedWidth("moh.sidebar", SID.dflt, SID.min, SID.max));
   const [inspW, setInspW] = useState(() => savedWidth("moh.inspector", INSP.dflt, INSP.min, INSP.max));
@@ -252,6 +259,9 @@ export default function App() {
   /** подписка на события живёт один рендер — проект и сборку читаем через refs */
   const wsIdRef = useRef<string | null>(null);
   wsIdRef.current = wsId;
+  /** имя активного проекта: события суб-агентов несут `ws` — сверяем здесь */
+  const wsNameRef = useRef<string | null>(null);
+  wsNameRef.current = workspaces.find((w) => w.id === wsId)?.name ?? null;
   // открытая сессия для обработчика событий: он подписан один раз и иначе замкнёт
   // устаревший sessionId — события хода льлись бы в чужой/пустой таймлайн
   const openSidRef = useRef<string | null>(null);
@@ -362,6 +372,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, wsId]);
 
+  // суб-агенты активного проекта: грузим при выборе проекта (дерево сайдбара,
+  // полоска чата); без проекта список пустеет
+  useEffect(() => {
+    if (!backend || !wsId) {
+      setSubagents([]);
+      return;
+    }
+    refreshSubagents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend, wsId]);
+
+  // живой список суб-агентов: пока кто-то исполняется, опрос ~2.5 с
+  // (событие реестра могло прийти раньше подписки или потеряться)
+  const anyRunningSub = subagents.some((s) => s.status === "running");
+  useEffect(() => {
+    if (!backend || !wsId || !anyRunningSub) return;
+    const t = window.setInterval(() => refreshSubagents(), 2500);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend, wsId, anyRunningSub]);
+
   /** перечислить заново: кнопка ⟳ в дереве файлов */
   function refreshFiles(w: string | null) {
     if (!backend || !w) {
@@ -369,6 +400,23 @@ export default function App() {
       return;
     }
     backend.projectFiles(w).then(setFiles).catch(() => setFiles(null));
+  }
+
+  /** суб-агенты активного проекта: список для дерева сайдбара и полоски чата.
+   *  req — токен выбора проекта: устаревший ответ не перетирает список нового */
+  function refreshSubagents(req = wsReqRef.current, w?: string | null) {
+    const b = backendRef.current;
+    const target = w ?? wsIdRef.current;
+    if (!b || !target) {
+      setSubagents([]);
+      return;
+    }
+    b.subagentsList(target)
+      .then((list) => {
+        if (req !== wsReqRef.current) return;
+        setSubagents(list);
+      })
+      .catch(() => {});
   }
 
   useEffect(() => {
@@ -410,6 +458,8 @@ export default function App() {
     setWsId(null);
     setSessions([]);
     setSessionId(null);
+    setSubChatId(null);
+    setSubagents([]);
     setDraft(false);
     setBlocks([]);
     setStats(null);
@@ -514,6 +564,8 @@ export default function App() {
     const req = ++wsReqRef.current;
     setWsId(id);
     setSessionId(null);
+    setSubChatId(null);
+    setSubagents([]);
     setDraft(false);
     loadedRef.current = null;
     setBlocks([]);
@@ -539,6 +591,7 @@ export default function App() {
   function exitSession() {
     setGlobalView(null);
     setSessionId(null);
+    setSubChatId(null);
     setDraft(false);
     loadedRef.current = null;
     setBlocks([]);
@@ -564,6 +617,7 @@ export default function App() {
     }
     setGlobalView(null);
     setWsId(ws.id);
+    setSubChatId(null);
     setDraft(false);
     // историю грузим сами (как в selectSession): эффект загрузки ниже в StrictMode
     // дважды дёргался и первый прогон отменялся — чат оставался пустым
@@ -629,6 +683,7 @@ export default function App() {
     // живые события продолжат (guard в applyEvent льёт их только в открытую сессию)
     loadedRef.current = id;
     setSessionId(id);
+    setSubChatId(null);
     setDraft(false);
     setBlocks([]);
     setStats(null);
@@ -905,8 +960,11 @@ export default function App() {
         break;
       }
       case "subagent": {
-        // реестр суб-агентов: панель «Саб-агенты» подписана на события сама;
-        // здесь событие просто не теряется в разборе типов
+        // реестр суб-агентов: обновляем список активного проекта (событие несёт
+        // имя workspace — сверяем с именем активного, чужие не трогаем)
+        const curName = wsNameRef.current;
+        if (e.ws && curName && e.ws !== curName) break;
+        refreshSubagents();
         break;
       }
       case "done": {
@@ -930,6 +988,22 @@ export default function App() {
         break;
       }
     }
+  }
+
+  /** открыть чат суб-агента: вместо чата (сессия остаётся открытой под ним,
+   *  кнопка «← назад» в чате суб-агента возвращает обратно) */
+  function openSubAgent(id: string) {
+    setDash(false);
+    setSubChatId(id);
+  }
+
+  /** остановка суб-агента из сайдбара, полоски чата или его чата */
+  function stopSubagent(id: string) {
+    if (!backend || !wsId) return;
+    void backend
+      .subagentsStop(wsId, id)
+      .then(() => refreshSubagents())
+      .catch(() => {});
   }
 
   /** ход задачи (status=doing + session_id) идёт в этой сессии: чат обязан
@@ -1196,6 +1270,7 @@ export default function App() {
     if (!wsId) return;
     setDraft(true);
     setSessionId(null);
+    setSubChatId(null);
     loadedRef.current = null;
     setBlocks([]);
     setStats(null);
@@ -1433,6 +1508,9 @@ export default function App() {
         activeId={wsId}
         sessions={sessions}
         activeSessionId={sessionId}
+        subagents={subagents}
+        onOpenSubagent={openSubAgent}
+        onStopSubagent={stopSubagent}
         liveSessionId={running ? runSidRef.current : null}
         globalModel={globalModel}
         onSelect={(id) => {
@@ -1555,6 +1633,14 @@ export default function App() {
           backend={backend}
           activity={activity}
         />
+      ) : subChatId && backend && wsId ? (
+        /* чат суб-агента как обычный: вместо чата, сессия остаётся открытой под ним */
+        <SubAgentChat
+          backend={backend}
+          workspaceId={wsId}
+          id={subChatId}
+          onBack={() => setSubChatId(null)}
+        />
       ) : (
         <Chat
           plan={sessionId ? planMap[sessionId] ?? null : null}
@@ -1632,6 +1718,23 @@ export default function App() {
           onToggleSubagents={backend ? (on) => void toggleSessionSubagents(on) : undefined}
           subagentModelLabel={subagentModelLabel()}
           bg={bgApi}
+          subagentBar={
+            sessionId
+              ? {
+                  items: subagents
+                    .filter((s) => s.parent_session === sessionId)
+                    .map((s) => ({ id: s.id, name: s.name, status: s.status })),
+                  onOpen: openSubAgent,
+                  onStop: stopSubagent,
+                }
+              : null
+          }
+          readAttachment={backend ? (path: string) => backend.readAttachment(path) : undefined}
+          onPreviewText={(a) => {
+            setAttPreview(a);
+            setPanelOpen(true);
+          }}
+          onReveal={backend ? (path: string) => void backend.revealInExplorer(path) : undefined}
         />
       )}
       {skillsOpen && backend && (
@@ -1671,6 +1774,7 @@ export default function App() {
         browserReload={backend ? () => backend.browserReload() : null}
         browserCurrentUrl={backend ? () => backend.browserCurrentUrl() : null}
         browserSlot={backend ? (slot, visible) => backend.browserSlot(slot, visible) : null}
+        attPreview={attPreview}
         onHide={() => setPanelOpen(false)}
       />
       {/* персонаж — оверлей поверх UI; клики проходят мимо, кроме самой модели */}

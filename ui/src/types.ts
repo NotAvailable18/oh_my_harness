@@ -427,6 +427,9 @@ export interface GuiSettings {
   ui: UiPrefs;
   /** профиль по умолчанию для новых чатов */
   profile_id: string;
+  /** язык ответов модели: null/«user» — на языке, на котором к ассистенту
+   *  обращаются; «program» — на языке программы (русском). Идёт в системный промпт. */
+  language?: string | null;
 }
 
 export interface TurnStats {
@@ -590,6 +593,9 @@ export interface Subagent {
   prompt_tokens: number;
   completion_tokens: number;
   messages: number;
+  /** id сессии главной модели, запустившей суб-агента (дерево в сайдбаре);
+   *  у старых записей реестра — null */
+  parent_session: string | null;
 }
 
 /** Строка чата суб-агента для панели: kind — реплика/инструмент/заголовок среза. */
@@ -656,6 +662,9 @@ export interface Attachment {
   data?: string | null;
   /** содержимое текстового файла */
   text?: string | null;
+  /** абсолютный путь на диске (`@путь` в композере, «открыть в проводнике»);
+   *  у файловых вложений из проводника — undefined */
+  path?: string | null;
 }
 
 /** сообщение в очереди композера: ввод во время хода не теряется,

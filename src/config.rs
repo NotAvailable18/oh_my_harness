@@ -97,6 +97,10 @@ pub struct Config {
     /// (вспомогательные вызовы: компакция, ассистент). Цикл агента подставляет
     /// сюда расширенный набор — иначе динамические инструменты модели не видны.
     pub extra_tools: Option<serde_json::Value>,
+    /// Response language for the model: None/"user" — answer in the language
+    /// the user writes in; "program" — the program's language (Russian).
+    /// Reaches the model through the system prompt (prompt.rs).
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -126,6 +130,7 @@ struct FileConfig {
     stt: Option<crate::stt::SttSettings>,
     web: Option<crate::websearch::WebSettings>,
     profile: Option<String>,
+    language: Option<String>,
 }
 
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
@@ -303,6 +308,7 @@ impl Config {
             skills: None,
             subagents: None,
             extra_tools: None,
+            language: file_cfg.language.clone(),
         })
     }
 }

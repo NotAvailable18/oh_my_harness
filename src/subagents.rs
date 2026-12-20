@@ -73,6 +73,10 @@ pub struct SubagentInfo {
     pub completion_tokens: usize,
     /// сколько строк уже в чате (для «есть что смотреть»)
     pub messages: usize,
+    /// id сессии главной модели, которая запустила суб-агента (дерево в сайдбаре;
+    /// у старых записей реестра нет — None)
+    #[serde(default)]
+    pub parent_session: Option<String>,
 }
 
 /// Опциональный эмиттер событий GUI (хаб не знает про Tauri): payload вида
@@ -127,6 +131,9 @@ struct Entry {
     notify: Arc<tokio::sync::Notify>,
     /// сообщения от главной модели, ещё не принятые циклом суб-агента
     inbox: Mutex<Vec<String>>,
+    /// конфиг суб-агента: сохранён при спавне, чтобы GUI мог возобновить
+    /// завершившегося суб-агента сообщением (resume)
+    cfg: Mutex<Option<Config>>,
 }
 
 /// Реестр суб-агентов одного проекта. Живёт в `<data>/projects/<проект>/subagents`:
@@ -241,6 +248,7 @@ impl SubagentHub {
                         stop: crate::cancel::stop_ref(),
                         notify: Arc::new(tokio::sync::Notify::new()),
                         inbox: Mutex::new(Vec::new()),
+                        cfg: Mutex::new(None),
                     }),
                 );
             }
@@ -365,12 +373,18 @@ impl SubagentHub {
             prompt_tokens: 0,
             completion_tokens: 0,
             messages: 0,
+            // сессия главной модели, запустившая суб-агента: дерево в сайдбаре
+            parent_session: parent
+                .session_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned()),
         };
         let entry = Arc::new(Entry {
             info: Mutex::new(info.clone()),
             stop: cfg.stop.clone(),
             notify: Arc::new(tokio::sync::Notify::new()),
             inbox: Mutex::new(Vec::new()),
+            cfg: Mutex::new(Some(cfg.clone())),
         });
         {
             let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -379,9 +393,19 @@ impl SubagentHub {
         self.persist();
         self.emit("spawned", &info);
 
+        // Прогрев self-test: headless chrome поднимается заранее, пока суб-агент
+        // ещё не начал раунды, — первый вызов self_test_browser не ждёт запуска
+        // (раньше каждый суб-агент тратил время на «браузер не запущен»).
+        if tools::is_allowed(&cfg.allowed_tools, "self_test_browser") {
+            let out = cfg.temp_dir.clone();
+            tokio::spawn(async move {
+                crate::shell_bridge::self_test_warm(out).await;
+            });
+        }
+
         let hub = self.clone();
         tokio::spawn(async move {
-            hub_run(hub, entry, cfg, task).await;
+            hub_run(hub, entry, cfg, Some(task)).await;
         });
         Ok(info)
     }
@@ -432,6 +456,73 @@ impl SubagentHub {
             .unwrap_or_else(|e| e.into_inner())
             .push(text.to_string());
         Ok(())
+    }
+
+    /// Сообщение GUI суб-агенту: исполняющемуся — в очередь (inbox), завершившемуся
+    /// — возобновить цикл с этим сообщением (resume). Возврат: true — цикл
+    /// возобновлён, false — сообщение легло в очередь работающего.
+    pub async fn send_or_resume(self: &Arc<Self>, id: &str, text: &str) -> Result<bool> {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return Err(anyhow!("пустое сообщение"));
+        }
+        let entry = self.entry(id)?;
+        let running = {
+            let info = entry.info.lock().unwrap_or_else(|e| e.into_inner());
+            info.status == ST_RUNNING
+        };
+        if running {
+            self.send(id, &text)?;
+            return Ok(false);
+        }
+        let cfg = entry
+            .cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| anyhow!("суб-агент «{id}»: конфиг потерян — возобновление невозможно"))?;
+        let mut cfg = cfg;
+        // старый «стоп» не переносится: возобновлённый цикл стартует чистым
+        entry.stop.reset();
+        cfg.stop = entry.stop.clone();
+        {
+            let mut i = entry.info.lock().unwrap_or_else(|e| e.into_inner());
+            i.status = ST_RUNNING.to_string();
+            i.finished_at = None;
+            i.error = None;
+        }
+        // сообщение пользователя ложится в чат суб-агента и становится входом
+        let path = {
+            let info = entry.info.lock().unwrap_or_else(|e| e.into_inner());
+            self.dir.join(&info.chat_file)
+        };
+        let mut session = Session::load(path)?;
+        session.push(json!({
+            "role": "user",
+            "content": format!("[Сообщение от пользователя] {text}")
+        }))?;
+        drop(session);
+        self.persist();
+        let live = entry.info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        self.emit("updated", &live);
+        let hub = self.clone();
+        tokio::spawn(async move {
+            hub_run(hub, entry, cfg, None).await;
+        });
+        Ok(true)
+    }
+
+    /// Чат суб-агента как обычный таймлайн GUI: карточка + блоки (то же, что
+    /// loadSession у сессии главной модели). `data_dir` — корень данных проекта.
+    pub fn open(&self, id: &str, data_dir: &Path) -> Result<Value> {
+        let entry = self.entry(id)?;
+        let info = entry.info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let path = self.dir.join(&info.chat_file);
+        let session = Session::load(path)?;
+        Ok(json!({
+            "info": info,
+            "blocks": crate::session::timeline_blocks(&session.messages, data_dir),
+        }))
     }
 
     /// Чат суб-агента текстом (для модели): user/assistant/tool по строкам.
@@ -637,7 +728,9 @@ impl SubagentHub {
 
 /// Цикл суб-агента: упрощённый вариант agent::run_turn — без скилов, сжатия и
 /// вопросов пользователю; зато с очередью входящих от главной модели.
-async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, task: String) {
+/// `initial` — задача при первом запуске; при возобновлении (resume) — None,
+/// а входом служит сообщение пользователя, уже записанное в чат.
+async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial: Option<String>) {
     let mut session = match Session::load(cfg.session_path.clone()) {
         Ok(s) => s,
         Err(e) => {
@@ -646,10 +739,20 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, task: St
         }
     };
     // задача — первое сообщение: суб-агент «проснулся» с ней
-    let _ = session.push(json!({
-        "role": "user",
-        "content": format!("[Задача от главной модели]\n{task}")
-    }));
+    let task = match initial {
+        Some(t) => {
+            let _ = session.push(json!({
+                "role": "user",
+                "content": format!("[Задача от главной модели]\n{t}")
+            }));
+            t
+        }
+        None => entry
+            .info
+            .lock()
+            .map(|i| i.task.clone())
+            .unwrap_or_default(),
+    };
 
     let system = subagent_system(&cfg, &task);
     let cap = cfg.max_tool_rounds.max(1);
@@ -845,7 +948,15 @@ fn finish(
     };
     hub.emit(event, &info);
     entry.notify.notify_waiters();
-    let _ = cfg;
+    // Завершивший суб-агент не оставляет headless chrome висеть: если он имел
+    // инструмент self_test_browser — гасим браузер. Следующий вызов поднимет
+    // его сам (run() стартует при первом использовании).
+    if tools::is_allowed(&cfg.allowed_tools, "self_test_browser") {
+        let out = cfg.temp_dir.clone();
+        tokio::spawn(async move {
+            crate::shell_bridge::self_test_close(out).await;
+        });
+    }
 }
 
 fn update_info(entry: &Arc<Entry>, f: impl FnOnce(&mut SubagentInfo)) {

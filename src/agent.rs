@@ -347,6 +347,10 @@ pub async fn run_turn(
         }
     }
 
+    // Медиа, прикреплённое агентом через attach_file в этом ходу: в конце хода
+    // запишется служебной мета-строкой — GUI рисует вложение под ответом.
+    let mut agent_media: Vec<(String, String)> = Vec::new();
+
     for round in 1..=cap {
         if cfg.stop.stopped() {
             sink(StreamEvent::Notice("ход остановлен по запросу (до раунда)"));
@@ -377,11 +381,13 @@ pub async fn run_turn(
 
         if res.finish == "cancelled" {
             sink(StreamEvent::Notice("ход остановлен по запросу"));
+            push_agent_media(session, &agent_media)?;
             finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
 
         if res.tool_calls.is_empty() {
+            push_agent_media(session, &agent_media)?;
             finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
@@ -522,6 +528,12 @@ pub async fn run_turn(
             };
             let out = outcome.text;
             let ok = !out.starts_with("ERROR:");
+            // прикреплённое агентом медиа запоминаем: в конце хода — мета-строка сессии
+            if call.name == "attach_file" && ok {
+                if let Some(pair) = attach_media_out(&out) {
+                    agent_media.push(pair);
+                }
+            }
             let ms = elapsed_ms(call_started);
             stats.tools_ms += ms;
             stats.tool_calls += 1;
@@ -692,6 +704,9 @@ pub async fn run_turn(
         ));
     }
     session.push(assistant_message(&res))?;
+    // медиа, прикреплённое агентом через attach_file: служебная строка после ответа —
+    // GUI привяжет её к этому answer-блоку и нарисует вложение под ответом
+    push_agent_media(session, &agent_media)?;
 
     finish_turn(session, &mut stats, turn_started, sink)?;
     Ok(())
@@ -775,6 +790,35 @@ fn selftest_shot_path(out: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+/// Из вывода `attach_file`: (относительный путь медиа, исходное имя файла).
+/// Формат держит tools.rs: «Файл прикреплён: <имя> (<вид>) — путь: …\nСохранено: media/…».
+/// Без сохранённого медиа (текст или ошибка) — None.
+fn attach_media_out(out: &str) -> Option<(String, String)> {
+    let rel = out.lines().find_map(|l| l.strip_prefix("Сохранено: ").map(str::trim))?;
+    let first = out.lines().next()?.strip_prefix("Файл прикреплён: ")?;
+    let (name, _) = first.rsplit_once(" (")?;
+    if rel.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some((rel.to_string(), name.to_string()))
+}
+
+/// Служебная `meta`-строка для медиа, прикреплённого агентом через attach_file:
+/// в запрос не попадает (нет `role`), GUI привязывает её к последнему ответу
+/// (session.rs::timeline_blocks) — вложение рисуется под ответом агента.
+fn push_agent_media(session: &mut Session, media: &[(String, String)]) -> Result<()> {
+    if media.is_empty() {
+        return Ok(());
+    }
+    session.push(json!({
+        "type": "meta",
+        "media": media
+            .iter()
+            .map(|(p, n)| json!({ "path": p, "name": n }))
+            .collect::<Vec<_>>()
+    }))
+}
+
 /// Строка ассистента для JSONL: раздумья остаются на диске для реплея.
 fn assistant_message(res: &ChatResult) -> Value {
     let mut msg = json!({ "role": "assistant", "content": res.text });
@@ -831,5 +875,20 @@ mod tests {
         // другие ответы инструмента — не снимок
         assert_eq!(selftest_shot_path("открыто: http://x"), None);
         assert_eq!(selftest_shot_path("скриншот сохранён: \nразмер"), None);
+    }
+
+    #[test]
+    fn attach_media_out_parses_saved_media() {
+        let out = "Файл прикреплён: shot.png (image) — путь: C:\\p\\shot.png\nСохранено: media/20260101-000000.000_shot.png";
+        assert_eq!(
+            attach_media_out(out),
+            Some((
+                "media/20260101-000000.000_shot.png".to_string(),
+                "shot.png".to_string()
+            ))
+        );
+        // текст и ошибка — медиа нет
+        assert_eq!(attach_media_out("Файл прикреплён: a.rs (text) — путь: C:\\a.rs"), None);
+        assert_eq!(attach_media_out("ERROR: файл не прикреплён"), None);
     }
 }

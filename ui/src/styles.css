@@ -7547,3 +7547,309 @@ body,
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ── суб-агенты из чата и сайдбара: дерево под сессией, чипы в шапке, чат суб-агента ── */
+
+/* дерево суб-агентов активной сессии в сайдбаре */
+.subtree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 16px;
+  border-left: 2px solid var(--hair-2);
+  padding-left: 8px;
+}
+
+.subrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-2, #9aa);
+}
+
+.subrow:hover {
+  background: rgba(216, 205, 255, 0.08);
+  color: var(--text-1, #dde);
+}
+
+.subrow .subrow-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* «живой» индикатор исполняющегося суб-агента */
+.subdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--hair-2);
+}
+
+.subdot.live {
+  background: #7fc97f;
+  box-shadow: 0 0 6px rgba(127, 201, 127, 0.8);
+  animation: subdot-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes subdot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.subrow-stop {
+  flex: none;
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: transparent;
+  color: #e0655f;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.subrow-stop:hover {
+  border-color: #e0655f;
+}
+
+/* сворачиваемый «Архив субагентов» (по умолчанию свёрнут, показываем количество) */
+.subarch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-3, #889);
+  user-select: none;
+}
+
+.subarch:hover {
+  background: rgba(216, 205, 255, 0.06);
+}
+
+.subarch-count {
+  margin-left: auto;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.subrow-time,
+.subrow-parent {
+  font-size: 10px;
+  color: var(--text-3, #889);
+  white-space: nowrap;
+}
+
+/* полоска суб-агентов в шапке чата (рядом с полосой фоновых задач) */
+.subbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.3rem 0.9rem;
+  border-bottom: 1px solid var(--hair);
+  font-size: 11px;
+}
+
+.subbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--text-3, #889);
+  white-space: nowrap;
+}
+
+.subchip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  overflow: hidden;
+  max-width: 220px;
+}
+
+.subchip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: none;
+  background: transparent;
+  color: var(--text-2, #9aa);
+  font-size: 11px;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.subchip-main:hover {
+  color: var(--text-1, #dde);
+}
+
+.subchip .subchip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subchip.running .subdot {
+  background: #e8c15a;
+  animation: subdot-pulse 1.6s ease-in-out infinite;
+}
+
+.subchip.done .subdot {
+  background: #7fc97f;
+}
+
+.subchip.failed .subdot {
+  background: #e0655f;
+}
+
+.subchip.stopped .subdot {
+  background: var(--hair-2);
+}
+
+.subchip-stop {
+  border: none;
+  border-left: 1px solid var(--hair-2);
+  background: transparent;
+  color: #e0655f;
+  font-size: 10px;
+  padding: 0.15rem 0.4rem;
+  cursor: pointer;
+}
+
+/* чат суб-агента как обычный */
+.suba-head-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.suba-feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+}
+
+.suba-user {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.suba-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.suba-edit {
+  flex: none;
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3, #889);
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.suba-edit:hover {
+  color: var(--text-1, #dde);
+}
+
+.suba-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+}
+
+.suba-note {
+  font-size: 11px;
+  color: #7fc97f;
+  padding: 0.2rem 0.9rem 0;
+}
+
+.suba-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem 0.8rem;
+  border-top: 1px solid var(--hair);
+}
+
+.suba-input {
+  flex: 1;
+  min-height: 38px;
+  max-height: 120px;
+  resize: vertical;
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--text-1, #dde);
+  padding: 0.5rem 0.6rem;
+  font: inherit;
+  font-size: 13px;
+}
+
+/* ── Вложения: ПКМ-меню и клик по текстовому вложению ── */
+.attmenu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 190px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: rgba(30, 30, 42, 0.97);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.attmenu button,
+.attmenu a {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.attmenu button:hover,
+.attmenu a:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.att-media.file.clickable,
+.att.clickable {
+  cursor: pointer;
+}

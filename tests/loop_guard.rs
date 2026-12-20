@@ -59,6 +59,7 @@ fn cfg(dir: &PathBuf, rounds: usize, repeats: usize) -> Config {
         skills: None,
         subagents: None,
 extra_tools: None,
+language: None,
     }
 }
 

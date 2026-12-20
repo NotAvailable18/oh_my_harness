@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Attachment, Block, ContextReport, FileHit, GenUISettings, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
 import { GenuiCard } from "./Genui";
 import { splitSegments } from "../lib/genui";
@@ -10,7 +10,7 @@ import { describeCommand } from "../lib/cmd";
 import { slashCandidates, slashTail, type SlashCandidate } from "../lib/skills";
 import { atTail, midLabel, type AtTail } from "../lib/completion";
 import { CompletionPopup } from "./CompletionPopup";
-import { acceptedBy, activeModel, fromFile, silentWav, stamp } from "../lib/attachments";
+import { acceptedBy, activeModel, attachPath, fromFile, silentWav, stamp } from "../lib/attachments";
 import { contextSource } from "../lib/context";
 import { diffCounts, diffLines, trimDiff } from "../lib/diff";
 import type { MicApi } from "../lib/bridge";
@@ -108,6 +108,21 @@ interface Props {
   subagentModelLabel?: string | null;
   /** фоновые задачи (bg_exec): полоска в шапке сессии; null — не показывать */
   bg?: BgApi | null;
+  /** чипы суб-агентов текущей сессии: onOpen открывает чат суб-агента,
+   *  onStop останавливает исполняющегося; пусто/null — полоска не рисуется */
+  subagentBar?: {
+    items: { id: string; name: string; status: string }[];
+    onOpen: (id: string) => void;
+    onStop: (id: string) => void;
+  } | null;
+  /** `@путь` → прочитать файл с диска как вложение (backend.readAttachment);
+   *  нет — выбор файла из @-попапа не прикрепляется */
+  readAttachment?: (path: string) => Promise<Attachment | null>;
+  /** текстовое вложение → превью в правой панели (Inspector): клик по вложению
+   *  в таймлайне и в чипах композера, автооткрытие при прикреплении через `@` */
+  onPreviewText?: (a: Attachment) => void;
+  /** «Открыть в проводнике»: файл с path на диске (backend.revealInExplorer) */
+  onReveal?: (path: string) => void;
 }
 
 /** очередь сообщений композера: ➤ — отправить принудительно, ✕ — убрать из очереди */
@@ -176,16 +191,53 @@ export default function Chat(p: Props) {
   /** кеш последних запросов (до 50, LRU): повторный тот же токен не дёргает бэкенд */
   const fileCache = useRef<Map<string, FileHit[]>>(new Map());
 
-  /** вставка выбранного файла: `@токен` → `@путь ` (хвостовой пробел) */
+  /** убрать `@токен` из черновика: `start` — позиция `@`, `token` — текст после `@`.
+   *  Соседние пробелы схлопываются, чтобы не осталось двойных пробелов. */
+  function dropAtToken(start: number, token: string) {
+    const before = draft.slice(0, start).replace(/\s+$/, "");
+    const after = draft.slice(start + token.length + 1).replace(/^\s+/, "");
+    setDraft(before && after ? `${before} ${after}` : before || after);
+  }
+
+  /** `@путь` → вложение: ядро читает файл с диска (backend.readAttachment),
+   *  чип встаёт в список вложений; не подошёл тип/размер — понятная подсказка.
+   *  Текстовое вложение сразу открывается превью в правой панели. */
+  async function attachFromPath(path: string) {
+    if (!p.readAttachment) return;
+    let att: Attachment | null = null;
+    try {
+      att = await p.readAttachment(path);
+    } catch {
+      att = null;
+    }
+    if (!att) {
+      setNote(`«${path}» не прикреплён: тип не поддерживается или крупнее лимита (картинки/аудио 4 МБ, текст 200 КБ)`);
+      return;
+    }
+    setAttachments((x) => [...x, att]);
+    if (att.kind === "text") p.onPreviewText?.(att);
+  }
+
+  /** Enter/Tab при открытом @-попапе с пустым списком: прикреплён набранный
+   *  полностью `@путь` (токен убирается из черновика) */
+  function attachTypedPath() {
+    if (!fileTok?.token) return;
+    const tok = fileTok;
+    setFileTok(null);
+    setFileHits([]);
+    dropAtToken(tok.start, tok.token);
+    void attachFromPath(attachPath(tok.token, p.workspacePath));
+  }
+
+  /** выбор файла из @-попапа: `@токен` становится вложением, а не путём в тексте */
   const applyFile = (hit: FileHit) => {
     const t = fileTok;
     setFileTok(null);
     setFileHits([]);
     setFileIdx(0);
     if (!t) return;
-    const before = draft.slice(0, t.start);
-    const after = draft.slice(t.start + t.token.length + 1);
-    setDraft(`${before}@${hit.path} ${after}`);
+    dropAtToken(t.start, t.token);
+    void attachFromPath(attachPath(hit.path, p.workspacePath));
   };
 
   useEffect(() => {
@@ -231,6 +283,19 @@ export default function Chat(p: Props) {
     setFileHits([]);
     fileCache.current.clear();
   }, [p.activeWorkspaceId]);
+
+  // ── ПКМ-меню вложения: absolutely-positioned список, закрывается кликом мимо ──
+  /** `composer` — индекс вложения в композере (там есть «Удалить»); null — вложение таймлайна */
+  const [attMenu, setAttMenu] = useState<{ x: number; y: number; a: Attachment; composer: number | null } | null>(null);
+  useEffect(() => {
+    if (!attMenu) return;
+    const close = () => setAttMenu(null);
+    const t = setTimeout(() => document.addEventListener("click", close), 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("click", close);
+    };
+  }, [attMenu]);
   const [picker, setPicker] = useState(false);
   const [profilePicker, setProfilePicker] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(() => demoImages());
@@ -491,6 +556,30 @@ export default function Chat(p: Props) {
         onPointerDown={width.grab}
       />
       <BgJobs bg={p.bg ?? null} />
+      {p.subagentBar && p.subagentBar.items.length > 0 && (
+        <div className="subbar">
+          <span className="subbar-title" title="суб-агенты этой сессии">
+            <span aria-hidden="true">⑂</span> Субагенты
+          </span>
+          {p.subagentBar.items.map((it) => (
+            <span key={it.id} className={`subchip ${it.status}`} title={`${it.name} — открыть чат`}>
+              <button className="subchip-main" onClick={() => p.subagentBar?.onOpen(it.id)}>
+                <span className={`subdot ${it.status}`} aria-hidden="true" />
+                <span className="subchip-name">{it.name}</span>
+              </button>
+              {it.status === "running" && (
+                <button
+                  className="subchip-stop"
+                  title="остановить суб-агента"
+                  onClick={() => p.subagentBar?.onStop(it.id)}
+                >
+                  ✕
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
       <header className="head">
         {/* мокап: плитка проекта + имя + путь под заголовком */}
         <span className="head-tile" aria-hidden="true">
@@ -615,6 +704,9 @@ export default function Chat(p: Props) {
                   readImage={p.readImage}
                   wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
                   onAnswer={p.onAnswer}
+                  onPreviewText={p.onPreviewText}
+                  onReveal={p.onReveal}
+                  onAttMenu={(a, e) => setAttMenu({ x: e.clientX, y: e.clientY, a, composer: null })}
                   genui={p.settings?.genui ?? null}
                   onGenuiAction={
                     p.settings?.genui?.actions
@@ -659,7 +751,16 @@ export default function Chat(p: Props) {
           {attachments.length > 0 && (
             <div className="att-row">
               {attachments.map((a, i) => (
-                <span key={`${a.name}#${i}`} className={`att ${a.kind}`} title={`${a.name} · ${a.mime}`}>
+                <span
+                  key={`${a.name}#${i}`}
+                  className={`att ${a.kind}${a.kind === "text" && p.onPreviewText ? " clickable" : ""}`}
+                  title={`${a.name} · ${a.mime}`}
+                  onClick={a.kind === "text" && p.onPreviewText ? () => p.onPreviewText?.(a) : undefined}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setAttMenu({ x: e.clientX, y: e.clientY, a, composer: i });
+                  }}
+                >
                   <i>{a.kind === "audio" ? "🎙" : a.kind === "image" ? "🖼" : "📎"}</i>
                   <b>{a.name}</b>
                   <span>{fmtBytes(a.size)}</span>
@@ -818,13 +919,16 @@ export default function Chat(p: Props) {
                       return;
                     }
                   }
-                  // попап открыт, но список пуст: Enter/Tab всё равно не отправляют
+                  // попап открыт, но список пуст: Enter/Tab прикрепляют полностью
+                  // набранный `@путь` (не отправляют сообщение)
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
+                    attachTypedPath();
                     return;
                   }
                   if (e.key === "Tab") {
                     e.preventDefault();
+                    attachTypedPath();
                     return;
                   }
                 }
@@ -999,6 +1103,49 @@ export default function Chat(p: Props) {
         </div>
         <StatBar m={p.metrics} report={p.report} settings={p.settings} onReport={p.onReport} onCompact={p.onCompact} />
       </footer>
+      {attMenu && (
+        <div
+          className="attmenu"
+          style={{ left: attMenu.x, top: attMenu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {attMenu.a.path ? (
+            <button
+              onClick={() => {
+                p.onReveal?.(attMenu.a.path as string);
+                setAttMenu(null);
+              }}
+            >
+              Открыть в проводнике
+            </button>
+          ) : null}
+          {attMenu.a.data ? (
+            <a href={dataUrl(attMenu.a)} download={attMenu.a.name} onClick={() => setAttMenu(null)}>
+              Скачать
+            </a>
+          ) : null}
+          {attMenu.a.kind === "text" && p.onPreviewText ? (
+            <button
+              onClick={() => {
+                p.onPreviewText?.(attMenu.a);
+                setAttMenu(null);
+              }}
+            >
+              Превью
+            </button>
+          ) : null}
+          {attMenu.composer !== null ? (
+            <button
+              onClick={() => {
+                setAttachments((x) => x.filter((_, j) => j !== attMenu.composer));
+                setAttMenu(null);
+              }}
+            >
+              Удалить
+            </button>
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }
@@ -1148,6 +1295,9 @@ export function BlockView({
   readImage,
   wsPath,
   onAnswer,
+  onPreviewText,
+  onReveal,
+  onAttMenu,
   genui,
   onGenuiAction,
 }: {
@@ -1158,6 +1308,12 @@ export function BlockView({
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
   onAnswer?: (id: string, answers: Record<string, string>) => void;
+  /** текстовое вложение → превью в правой панели (клик по вложению) */
+  onPreviewText?: (a: Attachment) => void;
+  /** «Открыть в проводнике» из ПКМ-меню вложения (пункт только если есть path) */
+  onReveal?: (path: string) => void;
+  /** ПКМ по вложению таймлайна: открыть контекстное меню (рисуется в Chat) */
+  onAttMenu?: (a: Attachment, e: ReactMouseEvent) => void;
   /** настройки «Карточки» (GenUI): null — дефолты */
   genui?: GenUISettings | null;
   /** отправка действия карточки агенту; null — действия выключены */
@@ -1210,7 +1366,12 @@ export function BlockView({
         {atts.length > 0 && (
           <div className="msg-media">
             {atts.map((a, i) => (
-              <AttView key={`${a.name}#${i}`} a={a} />
+              <AttView
+                key={`${a.name}#${i}`}
+                a={a}
+                onPreviewText={onPreviewText}
+                onMenu={onAttMenu}
+              />
             ))}
           </div>
         )}
@@ -1284,7 +1445,26 @@ export function BlockView({
       </details>
     );
   }
-  return <RichAnswer text={block.text ?? ""} genui={genui ?? null} onAction={onGenuiAction ?? null} readImage={readImage} />;
+  // Вложения под ответом: агент прикрепил файл через attach_file — мета-строка
+  // привязана к answer-блоку (session.rs timeline_blocks); рисуем тем же AttView.
+  const atts = (block.meta?.attachments as Attachment[] | undefined) ?? [];
+  return (
+    <>
+      <RichAnswer text={block.text ?? ""} genui={genui ?? null} onAction={onGenuiAction ?? null} readImage={readImage} />
+      {atts.length > 0 && (
+        <div className="msg-media">
+          {atts.map((a, i) => (
+            <AttView
+              key={`${a.name}#${i}`}
+              a={a}
+              onPreviewText={onPreviewText}
+              onMenu={onAttMenu}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 /** Ответ модели: текст и fence-карточки GenUI чередуются в потоке.
@@ -1468,6 +1648,8 @@ function toolTitle(name: string, args: string): { title: string; detail: string;
     }
     case "screenshot":
       return { title: "Снимок экрана", detail: "", path: "" };
+    case "attach_file":
+      return { title: `Прикрепить файл «${str("path")}»`, detail: "", path: str("path") };
     case "ask_user":
       return { title: "Вопрос пользователю", detail: clip(oneLine(str("question")), 120), path: "" };
     default:
@@ -1823,12 +2005,22 @@ function dataUrl(a: Attachment): string {
   return `data:${mime};base64,${a.data ?? ""}`;
 }
 
-/** Вложение в таймлайне: картинка с предпросмотром, голос с воспроизведением, текст файлом. */
-function AttView({ a }: { a: Attachment }) {
+/** Вложение в таймлайне: картинка с предпросмотром, голос с воспроизведением, текст файлом.
+ *  ПКМ — контекстное меню (проводник/скачать); клик по текстовому — превью в панели. */
+function AttView({
+  a,
+  onPreviewText,
+  onMenu,
+}: {
+  a: Attachment;
+  onPreviewText?: (a: Attachment) => void;
+  onMenu?: (a: Attachment, e: ReactMouseEvent) => void;
+}) {
+  const menu = onMenu ? { onContextMenu: (e: ReactMouseEvent) => onMenu(a, e) } : {};
   if (a.kind === "image" && a.data) {
     const url = dataUrl(a);
     return (
-      <span className="att-media image">
+      <span className="att-media image" {...menu}>
         <a href={url} target="_blank" rel="noreferrer" title="открыть в новой вкладке">
           <img src={url} alt={a.name} />
         </a>
@@ -1841,7 +2033,7 @@ function AttView({ a }: { a: Attachment }) {
   if (a.kind === "audio" && a.data) {
     const url = dataUrl(a);
     return (
-      <span className="att-media audio">
+      <span className="att-media audio" {...menu}>
         <audio controls src={url} />
         <a className="dl" href={url} download={a.name} title="сохранить запись">
           ⤓ {fmtBytes(a.size)}
@@ -1849,8 +2041,14 @@ function AttView({ a }: { a: Attachment }) {
       </span>
     );
   }
+  const clickable = a.kind === "text" && onPreviewText;
   return (
-    <span className="att-media file" title={`${a.name} · ${a.mime}`}>
+    <span
+      className={`att-media file${clickable ? " clickable" : ""}`}
+      title={`${a.name} · ${a.mime}${clickable ? " · клик — превью в панели" : ""}`}
+      {...menu}
+      onClick={clickable ? () => onPreviewText?.(a) : undefined}
+    >
       <b>📄 {a.name}</b>
       <span>{fmtBytes(a.size)}</span>
       {a.text ? (

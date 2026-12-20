@@ -19,8 +19,13 @@ type SelfTestFn = dyn Fn(
     + Send
     + Sync;
 
+/// Безаргументная асинхронная функция оболочки (прогрев/закрытие self-test).
+type SelfTestVoid = dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync;
+
 static PREVIEW: OnceLock<Box<PreviewFn>> = OnceLock::new();
 static SELF_TEST: OnceLock<Box<SelfTestFn>> = OnceLock::new();
+static SELF_TEST_WARM: OnceLock<Box<SelfTestVoid>> = OnceLock::new();
+static SELF_TEST_CLOSE: OnceLock<Box<SelfTestVoid>> = OnceLock::new();
 
 /// Регистрация реализации preview_html (вызывается из setup src-tauri).
 pub fn set_preview_html(f: impl Fn(String) -> Result<(), String> + Send + Sync + 'static) {
@@ -41,6 +46,32 @@ pub fn set_self_test(
     let _ = SELF_TEST.set(Box::new(f));
 }
 
+/// Регистрация прогрева headless chrome (поднять браузер заранее, до первого
+/// вызова инструмента): вызывается из setup src-tauri.
+pub fn set_self_test_warm(f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static) {
+    let _ = SELF_TEST_WARM.set(Box::new(f));
+}
+
+/// Регистрация закрытия headless chrome (убить процесс после суб-агента):
+/// вызывается из setup src-tauri.
+pub fn set_self_test_close(f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static) {
+    let _ = SELF_TEST_CLOSE.set(Box::new(f));
+}
+
+/// Поднять headless chrome заранее (прогрев). Вне GUI-оболочки — тихий no-op.
+pub async fn self_test_warm(out_dir: PathBuf) {
+    if let Some(f) = SELF_TEST_WARM.get() {
+        f(out_dir).await;
+    }
+}
+
+/// Убить headless chrome (завершивший суб-агент не оставляет его висеть).
+/// Вне GUI-оболочки — тихий no-op.
+pub async fn self_test_close(out_dir: PathBuf) {
+    if let Some(f) = SELF_TEST_CLOSE.get() {
+        f(out_dir).await;
+    }
+}
 /// Отрендерить HTML в панели «Браузер» главного окна. Вне GUI-оболочки — ошибка.
 pub fn preview_html(html: String) -> Result<(), String> {
     match PREVIEW.get() {

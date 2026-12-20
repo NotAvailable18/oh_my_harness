@@ -377,6 +377,7 @@ mod tests {
             size: 1024,
             data: data.map(str::to_string),
             text: text.map(str::to_string),
+            path: None,
         }
     }
 

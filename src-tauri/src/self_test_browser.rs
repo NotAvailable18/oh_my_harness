@@ -344,6 +344,8 @@ pub async fn run(action: String, args: Value, out_dir: PathBuf) -> Result<String
         .as_mut()
         .ok_or_else(|| "браузер не поднялся".to_string())?;
     match action.as_str() {
+        // Прогрев (спавн суб-агента): браузер поднят — действия не требуется.
+        "warmup" => Ok("headless-браузер поднят".to_string()),
         "open_url" => {
             let url = arg_str(&args, "url")?;
             st.page

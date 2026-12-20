@@ -60,6 +60,7 @@ fn cfg_for(dir: &PathBuf, allowed: Vec<&str>) -> Config {
         skills: None,
         subagents: None,
 extra_tools: None,
+language: None,
     }
 }
 

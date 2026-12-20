@@ -487,12 +487,14 @@ pub fn breakdown(
 
 /// Таймлайн GUI из сохранённых сообщений: `user` (+вложения из `<data_dir>/media/`),
 /// `reasoning`, `answer`, `tool` с выводом. Мета-строки не выдаются, а `media`
-/// присоединяется к предыдущему сообщению пользователя.
+/// привязывается к последнему сообщению пользователя либо к последнему ответу —
+/// медиа, прикреплённое агентом через attach_file, относится к его ответу.
 pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Value> {
     use base64::Engine;
     let mut out: Vec<Value> = Vec::new();
     let mut tool_pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut last_user: Option<usize> = None;
+    let mut last_answer: Option<usize> = None;
 
     for m in messages {
         if is_service(m) && !is_meta(m) {
@@ -544,7 +546,11 @@ pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Va
             let Some(items) = m.get("media").and_then(Value::as_array) else {
                 continue;
             };
-            let Some(i) = last_user else { continue };
+            // вложения привязываются к последнему блоку: user-вложения — к сообщению
+            // пользователя, медиа агента (attach_file) — к его ответу
+            let Some(i) = [last_user, last_answer].into_iter().flatten().max() else {
+                continue;
+            };
             let atts: Vec<Value> = items
                 .iter()
                 .filter_map(|it| {
@@ -585,6 +591,7 @@ pub fn timeline_blocks(messages: &[Value], data_dir: &std::path::Path) -> Vec<Va
                 }
                 let content = text_of(m.get("content").unwrap_or(&Value::Null));
                 if !content.is_empty() {
+                    last_answer = Some(out.len());
                     out.push(json!({ "kind": "answer", "text": content }));
                 }
                 if let Some(calls) = m.get("tool_calls").and_then(Value::as_array) {
@@ -711,6 +718,35 @@ mod tests {
         assert_eq!(b[2]["meta"]["output"], json!("файлов: 1"));
         assert_eq!(b[3]["kind"], "answer");
         assert_eq!(b[3]["text"], "готово");
+    }
+
+    #[test]
+    fn agent_media_attaches_to_the_answer_block() {
+        // медиа агента (attach_file): мета-строка идёт после ответа — вложение
+        // привязывается к answer-блоку, а не к сообщению пользователя
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target/test-tmp/timeline-att");
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("20260101-000000.000_pic.png"), [137u8, 80, 78, 71]).unwrap();
+
+        let msgs = vec![
+            json!({"role": "user", "content": "прикрепи картинку"}),
+            json!({"role": "assistant", "content": "прикрепил"}),
+            json!({"type": "meta", "media": [
+                {"path": "media/20260101-000000.000_pic.png", "name": "pic.png"}
+            ]}),
+        ];
+        let b = timeline_blocks(&msgs, &dir);
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0]["kind"], "user");
+        assert!(b[0]["meta"].get("attachments").is_none());
+        assert_eq!(b[1]["kind"], "answer");
+        let atts = b[1]["meta"]["attachments"].as_array().unwrap();
+        assert_eq!(atts.len(), 1);
+        assert_eq!(atts[0]["kind"], "image");
+        assert_eq!(atts[0]["name"], "pic.png");
     }
 
     #[test]
