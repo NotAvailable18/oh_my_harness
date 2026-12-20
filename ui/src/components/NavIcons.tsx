@@ -128,3 +128,13 @@ export function SettingsIcon({ size }: { size?: number }) {
     </StrokeIcon>
   );
 }
+
+/** шеврон раскрытия выпадающих списков шапки (lucide chevron-down):
+ *  при открытом списке поворачивается на 180° (см. .pill.open .chev). */
+export function ChevronDownIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size} name="chevron-down">
+      <path d="m6 9 6 6 6-6" />
+    </StrokeIcon>
+  );
+}

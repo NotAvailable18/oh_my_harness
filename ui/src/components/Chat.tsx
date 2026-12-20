@@ -37,6 +37,12 @@ import {
   StopIcon,
   ZapIcon,
 } from "./ComposerIcons";
+import { ChevronDownIcon } from "./NavIcons";
+
+/** Заголовок сессии в шапке: максимум 20 символов с многоточием. */
+function shortTitle(t: string): string {
+  return t.length > 20 ? `${t.slice(0, 20)}…` : t;
+}
 
 interface Props {
   blocks: Block[];
@@ -298,6 +304,8 @@ export default function Chat(p: Props) {
   }, [attMenu]);
   const [picker, setPicker] = useState(false);
   const [profilePicker, setProfilePicker] = useState(false);
+  /** текущий профиль — чип в шапке после названия и подпись пикера */
+  const profileName = p.profiles.find((f) => f.id === p.profileId)?.name ?? "профиль";
   const [attachments, setAttachments] = useState<Attachment[]>(() => demoImages());
   const demoVoice = useMemo<Attachment | null>(() => {
     // ?voice=1 — демо-скриншот строки записи без реального микрофона (проигрываемый WAV)
@@ -555,7 +563,6 @@ export default function Chat(p: Props) {
         title="потяни, чтобы расширить колонку чата"
         onPointerDown={width.grab}
       />
-      <BgJobs bg={p.bg ?? null} />
       {p.subagentBar && p.subagentBar.items.length > 0 && (
         <div className="subbar">
           <span className="subbar-title" title="суб-агенты этой сессии">
@@ -586,13 +593,24 @@ export default function Chat(p: Props) {
           {p.workspaceIcon ?? "⧉"}
         </span>
         <div className="head-titles">
-          <h1>{p.sessionTitle ?? "Новый чат"}</h1>
+          <h1>
+            {shortTitle(p.sessionTitle ?? "Новый чат")}
+            <span className="head-chip" title={`текущий профиль: ${profileName}`}>
+              {profileName}
+            </span>
+          </h1>
           <span className="head-sub">{p.workspacePath ?? "без проекта"}</span>
         </div>
         <div className="right">
+          {/* кнопка «Фон» живёт среди кнопок шапки: раскрывает флоат-список
+              исполняющихся фоновых задач */}
+          <BgJobs bg={p.bg ?? null} />
           <div className="pickwrap">
-            <button className="pill" onClick={() => setPicker((v) => !v)}>
-              {p.workspaceName ?? "Без проекта"} ⌄
+            <button className={`pill ${picker ? "open" : ""}`} onClick={() => setPicker((v) => !v)}>
+              {p.workspaceName ?? "Без проекта"}
+              <span className="chev" aria-hidden="true">
+                <ChevronDownIcon />
+              </span>
             </button>
             {picker && (
               <div className="menu">
@@ -623,7 +641,7 @@ export default function Chat(p: Props) {
           </div>
           <div className="pickwrap profile">
             <button
-              className="pill"
+              className={`pill ${profilePicker ? "open" : ""}`}
               disabled={p.profileLocked}
               title={
                 p.profileLocked
@@ -632,7 +650,13 @@ export default function Chat(p: Props) {
               }
               onClick={() => setProfilePicker((v) => !v)}
             >
-              ⛁ {p.profiles.find((f) => f.id === p.profileId)?.name ?? "профиль"} ⌄
+              ⛁ {profileName}
+              {/* профиль зафиксирован — выбора раскрытия больше нет */}
+              {!p.profileLocked && (
+                <span className="chev" aria-hidden="true">
+                  <ChevronDownIcon />
+                </span>
+              )}
             </button>
             {profilePicker && !p.profileLocked && (
               <div className="menu">
@@ -966,6 +990,22 @@ export default function Chat(p: Props) {
                 }
               }}
             />
+            {/* отправка внутри поля ввода: иконка белая, состояние показывает
+                бэк — inactive (пустой черновик) против active (есть что слать) */}
+            {p.running ? (
+              <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
+                <StopIcon />
+              </button>
+            ) : (
+              <button
+                className="send"
+                onClick={send}
+                disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
+                title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
+              >
+                <SendIcon />
+              </button>
+            )}
           </div>
           <div className="row2">
             <button className="cbtn" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
@@ -1072,23 +1112,9 @@ export default function Chat(p: Props) {
               ) : asking ? (
                 "…"
               ) : (
-                <MicIcon />
-              )}
-            </button>
-            {p.running ? (
-              <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
-                <StopIcon />
-              </button>
-            ) : (
-              <button
-                className="send"
-                onClick={send}
-                disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
-                title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
-              >
-                <SendIcon />
-              </button>
+              <MicIcon />
             )}
+          </button>
           </div>
           <input
             ref={fileInput}

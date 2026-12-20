@@ -608,8 +608,26 @@ select:focus {
   align-items: center;
   gap: 0.6rem;
   /* справа такой же отступ, что и сверху: кнопки не висят вдвое дальше от края */
-  padding: 0.9rem 0.9rem 0.9rem var(--pad);
+  /* слева отступ уменьшен: плитка и название не отодвинуты далеко от края */
+  padding: 0.9rem 0.9rem 0.9rem 0.5rem;
   flex-wrap: wrap;
+}
+
+/* чип текущего профиля рядом с названием сессии в шапке */
+.head-chip {
+  margin-left: 0.45rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.16);
+  color: var(--accent-2);
+  font-size: 0.68rem;
+  font-weight: 500;
+  vertical-align: 0.12em;
+  white-space: nowrap;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .head h1 {
@@ -1346,9 +1364,8 @@ select:focus {
   color: var(--text);
 }
 
-/* «отправить» — тот же стиль, что и остальные кнопки композера (.cbtn /
-   .effort-btn): та же квадратная пилюля и контур, но синим — единая серия
-   иконок, синий остаётся только акцентом действия. */
+/* «отправить» — иконка белая, состояние показывает бэк под кнопкой:
+   inactive (не пусто) — приглушённый, active — синий акцент. */
 .send {
   flex: none;
   display: inline-flex;
@@ -1356,29 +1373,30 @@ select:focus {
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border: 1px solid var(--hair);
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--panel-2);
-  color: var(--blue);
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
   cursor: pointer;
   line-height: 1;
   box-shadow: none;
 }
 
+.send:not(:disabled) {
+  background: var(--blue);
+}
+
 .send:hover:not(:disabled) {
-  color: var(--blue-2);
-  border-color: var(--hair-2);
+  background: var(--blue-2);
 }
 
 .send:disabled {
   cursor: default;
-  opacity: 0.5;
 }
 
 .send.stop {
-  color: var(--err);
-  border-color: rgba(239, 106, 106, 0.5);
-  background: rgba(239, 106, 106, 0.12);
+  background: rgba(239, 106, 106, 0.85);
+  color: #fff;
 }
 
 /* статус активного хода — полоса внутри композера, ровно по его краям */
@@ -5209,6 +5227,26 @@ input[type="color"] {
 }
 .composer-wrap textarea {
   width: 100%;
+  /* под кнопку отправки, которая стоит внутри поля справа */
+  padding-right: 2.5rem;
+}
+/* отправка внутри поля ввода */
+.composer-wrap .send {
+  position: absolute;
+  right: 0.4rem;
+  bottom: 0.4rem;
+}
+
+/* шеврон выпадающих списков шапки: при открытом списке разворачивается */
+.pill .chev {
+  display: inline-flex;
+  color: inherit;
+}
+.pill .chev svg {
+  transition: transform 0.15s;
+}
+.pill.open .chev svg {
+  transform: rotate(180deg);
 }
 
 /* popup автодополнения `/`: команды + скилы */
@@ -7548,39 +7586,15 @@ body,
   word-break: break-word;
 }
 
-/* одна кнопка «Фон» с флоат-списком исполняющихся задач (BgJobs.tsx) */
+/* «Фон» среди кнопок шапки: общая пилюля (.pill) — чёрный бэк общий;
+   исполняющиеся задачи есть — только зелёная обводка и счётчик */
 .bgwrap {
   position: relative;
-  border-bottom: 1px solid var(--hair);
-  background: var(--panel-2, transparent);
-}
-
-.bgbtn {
   display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0.35rem 0 0.35rem 0.9rem;
-  padding: 0.25rem 0.7rem;
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-2);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.bgbtn:hover {
-  color: var(--text);
-  border-color: var(--hair-2);
 }
 
 .bgbtn.active {
-  border-color: #7fc97f;
-  color: #7fc97f;
-}
-
-.bgbtn-glyph {
-  opacity: 0.8;
+  border-color: rgba(127, 201, 127, 0.55);
 }
 
 .bgbtn-count {

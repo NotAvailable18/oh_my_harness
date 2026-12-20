@@ -1600,7 +1600,7 @@ export default function App() {
           onOpenSettings={() => openSettingsAt("secretary")}
         />
       ) : globalView === "subagents" && backend ? (
-        <SubAgentsPanel backend={backend} workspaces={workspaces} defaultWsId={wsId} />
+        <SubAgentsPanel backend={backend} workspaces={workspaces} defaultWsId={wsId} onOpen={openSubAgent} />
       ) : !wsId ? (
         /* мокап «Проекты»: без выбранного проекта в центре — сетка проектов */
         <ProjectsGrid

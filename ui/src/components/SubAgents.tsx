@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
-import type { Subagent, SubagentLine, Workspace } from "../types";
+import type { Subagent, Workspace } from "../types";
 
 /** Статусы реестра: подпись + тон бейджа. */
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -16,20 +16,23 @@ function statusOf(s: string) {
 
 /** Глобальная панель «Саб-агенты»: реестр проектов, чаты делегатов, остановка.
  *  Живые обновления — из событий `moh://event` типа `subagent` плюс опрос,
- *  пока в списке есть исполняющиеся (событие могло прийти раньше подписки). */
+ *  пока в списке есть исполняющиеся (событие могло прийти раньше подписки).
+ *  Клик по карточке сразу открывает чат суб-агента (onOpen) — своего
+ *  встроенного предпоказа чата больше нет. */
 export default function SubAgentsPanel({
   backend,
   workspaces,
   defaultWsId,
+  onOpen,
 }: {
   backend: Backend;
   workspaces: Workspace[];
   defaultWsId?: string | null;
+  /** открыть чат суб-агента как обычный (App переключает главную область) */
+  onOpen?: (id: string) => void;
 }) {
   const [wsId, setWsId] = useState<string | null>(defaultWsId ?? workspaces[0]?.id ?? null);
   const [items, setItems] = useState<Subagent[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [chat, setChat] = useState<SubagentLine[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const wsRef = useRef(wsId);
   wsRef.current = wsId;
@@ -52,8 +55,6 @@ export default function SubAgentsPanel({
 
   useEffect(() => {
     reload();
-    setSelected(null);
-    setChat(null);
   }, [reload, wsId]);
 
   // живой список: события реестра (событие несёт имя проекта — сверяем с выбранным)
@@ -75,28 +76,15 @@ export default function SubAgentsPanel({
     return () => clearInterval(t);
   }, [anyRunning, reload]);
 
-  function openChat(id: string) {
-    if (!wsId) return;
-    setSelected(id);
-    setChat(null);
-    backend
-      .subagentsChat(wsId, id, null)
-      .then((r) => setChat(r.lines))
-      .catch((e) => setErr(String(e)));
-  }
-
   async function stop(id: string) {
     if (!wsId) return;
     try {
       await backend.subagentsStop(wsId, id);
       reload();
-      if (selected === id) openChat(id);
     } catch (e) {
       setErr(String(e));
     }
   }
-
-  const sel = items.find((i) => i.id === selected) ?? null;
 
   return (
     <section className="main sub-panel">
@@ -136,11 +124,12 @@ export default function SubAgentsPanel({
             return (
               <div
                 key={it.id}
-                className={`sub-card ${selected === it.id ? "on" : ""}`}
+                className="sub-card"
                 role="button"
                 tabIndex={0}
-                onClick={() => openChat(it.id)}
-                onKeyDown={(e) => e.key === "Enter" && openChat(it.id)}
+                title="открыть чат суб-агента"
+                onClick={() => onOpen?.(it.id)}
+                onKeyDown={(e) => e.key === "Enter" && onOpen?.(it.id)}
               >
                 <div className="sub-card-top">
                   <span className={`sub-badge ${st.tone}`}>{st.label}</span>
@@ -172,45 +161,6 @@ export default function SubAgentsPanel({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {sel && (
-        <div className="sub-chat">
-          <div className="sub-chat-head">
-            <button className="pill" onClick={() => setSelected(null)}>
-              ← к списку
-            </button>
-            <span className="sub-chat-title">Чат: {sel.name}</span>
-          </div>
-          {chat === null ? (
-            <div className="notes-empty">загружаю чат…</div>
-          ) : chat.length === 0 ? (
-            <div className="notes-empty">чат пуст</div>
-          ) : (
-            <div className="sub-chat-lines">
-              {chat.map((l, i) => (
-                <div key={i} className={`sub-line ${l.kind}`}>
-                  {l.kind === "toolcall" ? (
-                    <span className={l.ok ? "ok" : "err"}>{l.text}</span>
-                  ) : (
-                    <>
-                      <span className="sub-line-role">
-                        {l.kind === "user"
-                          ? "Задача/вход"
-                          : l.kind === "assistant"
-                            ? "Саб-агент"
-                            : l.kind === "head"
-                              ? ""
-                              : "Инструмент"}
-                      </span>
-                      <span className="sub-line-text">{l.text}</span>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </section>

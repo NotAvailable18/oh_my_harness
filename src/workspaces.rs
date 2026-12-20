@@ -737,7 +737,9 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         est_tokens += crate::session::estimate_tokens(&v.to_string());
         if title.is_empty() && v.get("role").and_then(serde_json::Value::as_str) == Some("user") {
             if let Some(c) = v.get("content").and_then(serde_json::Value::as_str) {
-                title = c.trim().chars().take(60).collect();
+                // короткое название: максимум 20 символов, длинное — с многоточием
+                let t: String = c.trim().chars().take(20).collect();
+                title = if c.trim().chars().count() > 20 { format!("{t}…") } else { t };
             }
         }
     }

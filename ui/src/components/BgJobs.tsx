@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BgJob } from "../types";
+import { ChevronDownIcon } from "./NavIcons";
 
 /** Что нужно фоновым задачам: список, остановка, вывод. App собирает его
  *  из backend — компонент не зависит от Tauri и живёт на моке в тестах. */
@@ -124,15 +125,17 @@ export default function BgJobs({ bg }: { bg: BgApi | null }) {
 
   return (
     <div className="bgwrap" ref={wrapRef}>
+      {/* общая с остальными кнопками шапки пилюля (.pill); стрелка после
+          слова, как везде; открытое состояние разворачивает её */}
       <button
-        className={`bgbtn${running.length > 0 ? " active" : ""}`}
+        className={`pill bgbtn${running.length > 0 ? " active" : ""}${open ? " open" : ""}`}
         title={err ?? "Фоновые задачи: раскрывает список исполняющихся"}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="bgbtn-glyph" aria-hidden="true">
-          ⏵
-        </span>
         Фон
+        <span className="chev" aria-hidden="true">
+          <ChevronDownIcon />
+        </span>
         {running.length > 0 && <span className="bgbtn-count">{running.length}</span>}
       </button>
       {open && (
