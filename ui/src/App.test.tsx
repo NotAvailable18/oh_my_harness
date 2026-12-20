@@ -169,11 +169,11 @@ describe("App mount", () => {
 
     // у «новая сессия» своя привязка, у «Парсер размышлений» — нет, значит глобальная
     expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s");
-    expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m");
+    expect(modelText("Парсер размышлений")).toBe("llama-3.3-70b");
 
     // переключение активной сессии меняет только точку «открыта сейчас», модель строки остаётся
     fireEvent.click(rowOf("Парсер размышлений"));
-    await waitFor(() => expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m"), {
+    await waitFor(() => expect(modelText("Парсер размышлений")).toBe("llama-3.3-70b"), {
       timeout: 4000,
     });
     expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s");
@@ -182,7 +182,7 @@ describe("App mount", () => {
     await waitFor(() => expect(modelText("новая сессия")).toBe("inking-2-mini-gsq-rco-iq3_s"), {
       timeout: 4000,
     });
-    expect(modelText("Парсер размышлений")).toBe("qwen3.8-flash-next-gyro-gyro-m");
+    expect(modelText("Парсер размышлений")).toBe("llama-3.3-70b");
   }, 30000);
 
   it("после хода появляется строка метрик ответа и панель с разбивкой контекста", async () => {
@@ -495,7 +495,7 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText(/покажи структуру проекта/).length).toBeGreaterThan(0), {
       timeout: 6000,
     });
-    expect(pill().textContent).toContain("qwen3.8-flash-next-gyro");
+    expect(pill().textContent).toContain("llama-3.3-70b");
 
     // выбор deepseek — привязка к ЭТОЙ сессии
     fireEvent.click(pill());
@@ -504,7 +504,7 @@ describe("App mount", () => {
 
     // вторая сессия осталась с дефолтной моделью — выбор не расползся
     fireEvent.click(rowOf(/Парсер размышлений/)!);
-    await waitFor(() => expect(pill().textContent).toContain("qwen3.8-flash-next-gyro"), { timeout: 4000 });
+    await waitFor(() => expect(pill().textContent).toContain("llama-3.3-70b"), { timeout: 4000 });
 
     // возврат в первую — привязка сохранилась
     fireEvent.click(rowOf(/Собрать GUI/)!);
@@ -574,7 +574,7 @@ describe("App mount", () => {
     await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1), { timeout: 4000 });
 
     // черновик: пилла показывает глобальную модель и ЕЁ МОЖНО переключить
-    expect(pill().textContent).toContain("qwen3.8-flash-next-gyro");
+    expect(pill().textContent).toContain("llama-3.3-70b");
     fireEvent.click(pill());
     fireEvent.click(screen.getByText("deepseek-chat"));
     await waitFor(() => expect(pill().textContent).toContain("deepseek-chat"), { timeout: 4000 });

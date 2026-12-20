@@ -20,6 +20,9 @@
   --ok: #59d98c;
   --err: #ef6a6a;
   --warn: #e0b352;
+  /* «отправить»: тот же стиль, что и остальные кнопки композера, но синим */
+  --blue: #4da3ff;
+  --blue-2: #7cc0ff;
   --shadow: 0 10px 30px rgba(6, 6, 14, 0.4);
 
   /* колонки: доля вьюпорта с разумными границами */
@@ -1343,28 +1346,39 @@ select:focus {
   color: var(--text);
 }
 
+/* «отправить» — тот же стиль, что и остальные кнопки композера (.cbtn /
+   .effort-btn): та же квадратная пилюля и контур, но синим — единая серия
+   иконок, синий остаётся только акцентом действия. */
 .send {
   flex: none;
-  width: 2.1rem;
-  height: 2.1rem;
-  border-radius: 0.75rem;
-  border: 0;
-  background: var(--grad);
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--blue);
   cursor: pointer;
-  font-size: 0.95rem;
   line-height: 1;
-  box-shadow: 0 4px 14px rgba(109, 77, 246, 0.4);
+  box-shadow: none;
+}
+
+.send:hover:not(:disabled) {
+  color: var(--blue-2);
+  border-color: var(--hair-2);
 }
 
 .send:disabled {
-  background: rgba(216, 205, 255, 0.12);
-  color: var(--text-3);
   cursor: default;
+  opacity: 0.5;
 }
 
 .send.stop {
-  background: #ef4444;
+  color: var(--err);
+  border-color: rgba(239, 106, 106, 0.5);
+  background: rgba(239, 106, 106, 0.12);
 }
 
 /* статус активного хода — полоса внутри композера, ровно по его краям */
@@ -2360,6 +2374,11 @@ select:focus {
   background: rgba(139, 92, 246, 0.1);
 }
 
+/* провайдер выключен: приглушён, в пикере моделей не светится */
+.prow.off {
+  opacity: 0.55;
+}
+
 .pmain {
   display: flex;
   align-items: center;
@@ -3113,11 +3132,8 @@ input[type="color"] {
 .effort-btn.bolt {
   font-size: 15px;
 }
-.effort-btn.brain .brain-glyph {
-  font-size: 15px;
-  line-height: 1;
-}
-.effort-btn.brain.on .brain-glyph {
+/* свечение включённого мозга — на svg-иконке */
+.effort-btn.brain.on svg {
   filter: drop-shadow(0 0 4px rgba(157, 143, 251, 0.7));
 }
 .brain-letter {
@@ -6052,12 +6068,6 @@ button.danger-text:hover {
 
 .pill-box textarea {
   min-height: 3.4rem;
-}
-
-.row2 .send {
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 0.8rem;
 }
 
 .row2 .icon {

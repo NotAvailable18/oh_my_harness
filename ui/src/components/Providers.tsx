@@ -245,6 +245,29 @@ export default function Providers(p: Props) {
     setOpenForm(null);
   }
 
+  /** Выключить/включить провайдер: выключенный не висит в пикере моделей. */
+  async function toggleEnabled(id: string) {
+    p.patch((s) => {
+      const i = s.providers.findIndex((x) => x.id === id);
+      if (i < 0) return;
+      const wasOn = s.providers[i].enabled !== false;
+      s.providers[i] = { ...s.providers[i], enabled: !wasOn };
+      if (wasOn) {
+        // гасим активного: следующий активный — первый включённый
+        if (s.active_provider === id) {
+          const next = s.providers.find((x, j) => j !== i && x.enabled !== false);
+          if (next) s.active_provider = next.id;
+        }
+        // глобальная модель из выключенного провайдера больше не выбирается
+        if (s.selected_model && s.providers[i].models.some((m) => m.id === s.selected_model)) {
+          s.selected_model = null;
+        }
+      }
+      fixDefault(s);
+    });
+    await save();
+  }
+
   /* ---------- карточка модели внутри редактора ---------- */
   function modelCard(m: ModelInfo, i: number) {
     const expanded = openId === `${form.id}#${i}`;
@@ -599,7 +622,11 @@ export default function Providers(p: Props) {
 
   /* ---------- список: карточки + раскрытый редактор под ними ---------- */
   const allRows: { providerId: string; providerName: string; model: ModelInfo }[] = [];
-  for (const pr of p.draft.providers) for (const m of pr.models) allRows.push({ providerId: pr.id, providerName: pr.name, model: m });
+  // выключенные провайдеры не участвуют в выборе «модели по умолчанию»
+  for (const pr of p.draft.providers) {
+    if (pr.enabled === false) continue;
+    for (const m of pr.models) allRows.push({ providerId: pr.id, providerName: pr.name, model: m });
+  }
   const defId = defaultModelId(p.draft);
   return (
     <>
@@ -624,10 +651,13 @@ export default function Providers(p: Props) {
       </div>
       {p.draft.providers.map((pr) => (
         <div key={pr.id} className="pblock">
-          <div className={`prow ${pr.id === p.draft.active_provider ? "on" : ""}`}>
+          <div
+            className={`prow ${pr.id === p.draft.active_provider ? "on" : ""} ${pr.enabled === false ? "off" : ""}`}
+          >
             <button className="pmain" onClick={() => p.patch((s) => (s.active_provider = pr.id))} title="Сделать активным">
               <span className="pname">{pr.name}</span>
               {pr.kind === "custom" && <span className="chip">Custom</span>}
+              {pr.enabled === false && <span className="chip">выключен</span>}
               <span className={`dot ${ready(pr) ? "ok" : "bad"}`} title={ready(pr) ? "готов к работе" : "не хватает URL или ключа"} />
               {pr.id === p.draft.active_provider && <span className="chip accent">активный</span>}
               <span className="sub">
@@ -636,6 +666,17 @@ export default function Providers(p: Props) {
               </span>
             </button>
             <div className="pbtns">
+              <button
+                className="btn"
+                title={
+                  pr.enabled === false
+                    ? "включить: провайдер вернётся в пикер моделей"
+                    : "выключить: провайдер не висит в пикере моделей и не берётся по умолчанию"
+                }
+                onClick={() => void toggleEnabled(pr.id)}
+              >
+                {pr.enabled === false ? "Включить" : "Выключить"}
+              </button>
               <button className={`btn${openForm === pr.id ? " on" : ""}`} onClick={() => startEdit(pr.id)}>
                 Настроить
               </button>

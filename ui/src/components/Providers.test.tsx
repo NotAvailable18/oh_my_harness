@@ -111,8 +111,8 @@ describe("Providers", () => {
     // скачали и НЕ жали сохранение — но на диске модель уже есть
     await waitFor(async () => {
       const s = await backend.getSettings();
-      const local = s.providers.find((x) => x.id === "local");
-      expect(local?.models.some((m) => m.id === "llama-3.3-70b-instruct")).toBe(true);
+      const cloud = s.providers.find((x) => x.id === "cloud");
+      expect(cloud?.models.some((m) => m.id === "llama-3.3-70b-instruct")).toBe(true);
     }, { timeout: 4000 });
   }, 15000);
 });

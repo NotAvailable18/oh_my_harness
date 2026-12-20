@@ -266,6 +266,8 @@ export interface Provider {
   protocol?: string;
   /** "custom" — добавлен пользователем */
   kind?: string | null;
+  /** false — провайдер выключен: не висит в пикере моделей, не берётся по умолчанию */
+  enabled?: boolean;
 }
 
 export interface TreeItem {

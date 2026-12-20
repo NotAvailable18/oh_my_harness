@@ -44,11 +44,11 @@ describe("mock backend (screenshots/tests without live requests)", () => {
   });
 
   it("fetches models and marks vision", async () => {
-    const models = await b.fetchModels("local");
+    const models = await b.fetchModels("llm");
     expect(models.length).toBe(3);
     expect(models.some((m) => m.images === true)).toBe(true);
     const s = await b.getSettings();
-    expect(s.providers.find((p) => p.id === "local")?.selected_model).toBe(models[0].id);
+    expect(s.providers.find((p) => p.id === "llm")?.selected_model).toBe(models[0].id);
   });
 
   it("архив не теряет проект: вернуть = снова в списке с сессиями", async () => {

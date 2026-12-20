@@ -7,6 +7,7 @@ import { useChatWidth } from "../lib/chatWide";
 import { flashPetError, getPetState, setPetState } from "../lib/pet";
 import { playSpeech, stopSpeech } from "../lib/petRuntime";
 import { FencedText } from "./Chat";
+import { MicIcon, SendIcon, StopIcon } from "./ComposerIcons";
 import brandUrl from "../assets/brand.png";
 
 /** время сообщения ЧЧ:ММ (пусто, если дата не читается) */
@@ -400,7 +401,7 @@ export default function SecretaryPanel({
               }
               onClick={() => void toggleMic()}
             >
-              {recording ? "⏹" : "🎙"}
+              {recording ? <StopIcon /> : <MicIcon />}
             </button>
             {running && (
               <button
@@ -411,11 +412,11 @@ export default function SecretaryPanel({
                   setRunning(false);
                 }}
               >
-                ⏹
+                <StopIcon />
               </button>
             )}
             <button className="send" disabled={running || (!text.trim() && !voice)} onClick={() => void send()}>
-              ↑
+              <SendIcon />
             </button>
           </div>
         </div>

@@ -102,6 +102,10 @@ pub struct Provider {
     /// "custom" — добавлен пользователем; иначе встроенный
     #[serde(default)]
     pub kind: Option<String>,
+    /// false — провайдер выключен: не висит в пикере моделей и не берётся
+    /// по умолчанию. В старых settings.json поля нет — значит включён.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 impl Provider {
@@ -258,19 +262,11 @@ fn default_loop_repeats() -> usize {
 impl Default for GuiSettings {
     fn default() -> Self {
         Self {
-            providers: vec![Provider {
-                id: "local".into(),
-                name: "Локальный (v1)".into(),
-                base_url: "http://127.0.0.1:8080/v1".into(),
-                api_key: Some("local".into()),
-                api_key_env: None,
-                models: Vec::new(),
-                selected_model: None,
-                send_images: None,
-                protocol: "openai".into(),
-                kind: None,
-            }],
-            active_provider: "local".into(),
+            // По умолчанию провайдеры не сеются: «Локальный (v1)» был бесполезен
+            // и не редактировался нормально — пользователь сам добавит свой
+            // провайдер в «Провайдерах».
+            providers: Vec::new(),
+            active_provider: String::new(),
             selected_model: None,
             context_budget_tokens: 16_000,
             auto_compact: true,
@@ -517,7 +513,7 @@ pub fn context_source(model: Option<&ModelInfo>) -> &'static str {
 
 impl GuiSettings {
     pub fn provider(&self) -> Option<&Provider> {
-        self.providers.iter().find(|p| p.id == self.active_provider)
+        self.providers.iter().find(|p| p.id == self.active_provider && p.enabled)
     }
 
     /// Модель, которая реально будет использована в этом тре.
@@ -848,6 +844,7 @@ mod tests {
                 send_images: None,
                 protocol: "openai".into(),
                 kind: None,
+                enabled: true,
             },
             Provider {
                 id: "vision".into(),
@@ -860,6 +857,7 @@ mod tests {
                 send_images: None,
                 protocol: "openai".into(),
                 kind: None,
+                enabled: true,
             },
         ];
         s.active_provider = "text".into();

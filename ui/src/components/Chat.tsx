@@ -29,6 +29,14 @@ import ModelPicker from "./ModelPicker";
 import PlanWidget from "./PlanWidget";
 import MessageNav from "./MessageNav";
 import { SkillIcon } from "./SkillIcon";
+import {
+  BrainIcon,
+  MicIcon,
+  PaperclipIcon,
+  SendIcon,
+  StopIcon,
+  ZapIcon,
+} from "./ComposerIcons";
 
 interface Props {
   blocks: Block[];
@@ -684,7 +692,7 @@ export default function Chat(p: Props) {
                       : "отправить голосовое"
                 }
               >
-                ↑
+                <SendIcon />
               </button>
             </div>
           )}
@@ -857,7 +865,7 @@ export default function Chat(p: Props) {
           </div>
           <div className="row2">
             <button className="cbtn" title="прикрепить файл (текст, картинка, аудио)" onClick={() => fileInput.current?.click()}>
-              📎
+              <PaperclipIcon />
             </button>
             <button className="cbtn" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
               <SkillIcon />
@@ -877,7 +885,7 @@ export default function Chat(p: Props) {
                   disabled={!enabled}
                   onClick={() => p.onReasoningLevel("off")}
                 >
-                  ⚡
+                  <ZapIcon />
                 </button>
                 <button
                   role="radio"
@@ -904,9 +912,7 @@ export default function Chat(p: Props) {
                     setLvlPick((v) => !v);
                   }}
                 >
-                  <span className="brain-glyph" aria-hidden="true">
-                    🧠
-                  </span>
+                  <BrainIcon />
                   {brainOn && <span className="brain-letter">{brainLetter}</span>}
                 </button>
               </div>
@@ -955,11 +961,19 @@ export default function Chat(p: Props) {
               }
               onClick={() => (recMs !== null ? stopRec() : startRec())}
             >
-              {recMs !== null ? `⏹ ${(recMs / 1000).toFixed(1)}` : asking ? "…" : "🎙"}
+              {recMs !== null ? (
+                <>
+                  <StopIcon size={14} /> {(recMs / 1000).toFixed(1)}
+                </>
+              ) : asking ? (
+                "…"
+              ) : (
+                <MicIcon />
+              )}
             </button>
             {p.running ? (
               <button className="send stop" onClick={p.onAbort} title="остановить ход: ядро прекратит чтение потока">
-                ⏹
+                <StopIcon />
               </button>
             ) : (
               <button
@@ -968,7 +982,7 @@ export default function Chat(p: Props) {
                 disabled={(!draft.trim() && attachments.length === 0) || !gate.ok}
                 title={gate.ok ? (attachments.length ? "отправить с вложениями" : "отправить") : gate.why ?? ""}
               >
-                ↑
+                <SendIcon />
               </button>
             )}
           </div>

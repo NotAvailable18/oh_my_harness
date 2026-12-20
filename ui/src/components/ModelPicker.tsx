@@ -29,8 +29,10 @@ export function modelMatches(row: ModelRow, q: string): boolean {
 
 /** Порядок обхода: активный провайдер первым, остальные — как в настройках. */
 export function orderedProviders(s: GuiSettings): Provider[] {
-  const active = s.providers.find((x) => x.id === s.active_provider);
-  return active ? [active, ...s.providers.filter((x) => x.id !== active.id)] : s.providers;
+  // выключенные провайдеры в пикере не висят вовсе
+  const list = s.providers.filter((x) => x.enabled !== false);
+  const active = list.find((x) => x.id === s.active_provider);
+  return active ? [active, ...list.filter((x) => x.id !== active.id)] : list;
 }
 
 /** Модель по умолчанию: глобальный выбор, иначе первая модель активного провайдера.
@@ -73,7 +75,12 @@ export default function ModelPicker(p: Props) {
     }
     return out;
   }, [p.settings]);
-  const rows = useMemo(() => allRows.filter((r) => modelMatches(r, q.trim())), [allRows, q]);
+  // выключенные провайдеры в списке пикера скрыты; подпись текущей модели
+  // ищется по полному allRows — привязанная к сессии модель остаётся видимой
+  const rows = useMemo(
+    () => allRows.filter((r) => r.provider.enabled !== false && modelMatches(r, q.trim())),
+    [allRows, q],
+  );
 
   const currentId =
     p.settings?.selected_model ?? p.settings?.providers.find((x) => x.id === p.settings?.active_provider)?.selected_model ?? null;

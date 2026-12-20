@@ -429,21 +429,23 @@ button.hint:hover {
   color: var(--md-on-surface);
 }
 
+/* send — тот же стиль, что и остальные кнопки композера, но синим */
 .composer .send {
-  background: var(--md-primary);
-  color: var(--md-on-primary);
-  border: none;
+  background: transparent;
+  border: 1px solid var(--hair);
+  color: var(--blue);
   border-radius: var(--md-shape-lg);
-  box-shadow: var(--md-elev-1);
+  box-shadow: none;
 }
 
-.composer .send:hover {
-  box-shadow: var(--md-elev-2);
+.composer .send:hover:not(:disabled) {
+  color: var(--blue-2);
+  border-color: var(--hair-2);
+  box-shadow: none;
 }
 
 .composer .send:disabled {
-  background: color-mix(in srgb, var(--md-on-surface) 12%, transparent);
-  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  opacity: 0.5;
   box-shadow: none;
 }
 

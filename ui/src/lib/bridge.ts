@@ -849,7 +849,8 @@ export function mockBackend(): Backend {
     ],
   };
   let settings: GuiSettings = {
-    providers: [fakeProvider(), {
+    // mock-дефолт повторяет ядро: «Локальный (v1)» больше не сеется первым
+    providers: [{
       id: "cloud",
       name: "DeepSeek",
       base_url: "https://api.deepseek.com/v1",
@@ -883,7 +884,7 @@ export function mockBackend(): Backend {
       protocol: "openai",
       kind: "custom",
     }],
-    active_provider: "local",
+    active_provider: "llm",
     selected_model: null,
     context_budget_tokens: 16000,
     auto_compact: true,
