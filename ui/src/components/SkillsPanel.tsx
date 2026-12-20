@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../lib/bridge";
 import { parseSkillFrontmatter } from "../lib/skills";
 import type { SkillEntry, ValidationIssue } from "../types";
+import { SkillIcon } from "./SkillIcon";
 
 interface Props {
   backend: Backend;
@@ -235,7 +236,9 @@ export default function SkillsPanel({ backend, workspaceId, workspaceName, onClo
     <div className="sk-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sk-panel" role="dialog" aria-label="менеджер скилов">
         <div className="sk-head">
-          <b>📚 Скилы</b>
+          <b>
+            <SkillIcon size={14} /> Скилы
+          </b>
           <span className="sub">
             глобальные — доверенные; проектные — недоверенные, перекрывают глобальные по имени
           </span>

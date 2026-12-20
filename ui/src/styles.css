@@ -5251,6 +5251,9 @@ input[type="color"] {
 /* строка метрик хода: скилы */
 .turnline .sb-skills {
   color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* менеджер скилов: модальный оверлей поверх чата */
@@ -5282,6 +5285,11 @@ input[type="color"] {
   gap: 0.7rem;
   padding: 0.7rem 0.9rem;
   border-bottom: 1px solid var(--hair);
+}
+.sk-head b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .sk-head .sub {
   flex: 1;

@@ -28,6 +28,7 @@ function voiceHint(s: GuiSettings | null, model: ModelInfo | null): string {
 import ModelPicker from "./ModelPicker";
 import PlanWidget from "./PlanWidget";
 import MessageNav from "./MessageNav";
+import { SkillIcon } from "./SkillIcon";
 
 interface Props {
   blocks: Block[];
@@ -85,7 +86,7 @@ interface Props {
   onCompact: () => void;
   /** скилы проекта для автодополнения `/` в поле ввода */
   skills?: SkillEntry[];
-  /** открыть менеджер скилов (кнопка 📚) */
+  /** открыть менеджер скилов (кнопка с иконкой SkillIcon) */
   onOpenSkills?: () => void;
   /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
   onAnswer?: (id: string, answers: Record<string, string>) => void;
@@ -859,7 +860,7 @@ export default function Chat(p: Props) {
               📎
             </button>
             <button className="cbtn" title="менеджер скилов (/skills)" onClick={() => p.onOpenSkills?.()}>
-              📚
+              <SkillIcon />
             </button>
             <div className="pickwrap lvl">
               <div className="effort-radio" role="radiogroup" aria-label="Раздумья">
@@ -1173,7 +1174,7 @@ export function BlockView({
         <span>▣ {tok} токенов</span>
         {Number(mm.skills_loaded ?? 0) > 0 && (
           <span className="sb-skills" title="скилы, загруженные в этот ход (тела SKILL.md)">
-            📚 {Number(mm.skills_loaded)} загр. · {Number(mm.skills_tokens ?? 0)} ток.
+            <SkillIcon size={12} /> {Number(mm.skills_loaded)} загр. · {Number(mm.skills_tokens ?? 0)} ток.
           </span>
         )}
         {Number(mm.context_tokens) > 0 && <span>контекст {fmtTok(Number(mm.context_tokens))}</span>}
