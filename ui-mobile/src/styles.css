@@ -1336,6 +1336,21 @@ body {
   word-break: break-all;
   opacity: 0.7;
 }
+
+/* ── Галка «командная работа» у композера ─────────────────────────────────── */
+.team-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 2px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.team-row input {
+  accent-color: var(--accent);
+}
 .bglog {
   margin: 0;
   max-height: 42vh;

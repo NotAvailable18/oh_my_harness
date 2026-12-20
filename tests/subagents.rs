@@ -59,6 +59,7 @@ fn cfg_for(dir: &PathBuf, allowed: Vec<&str>) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
+extra_tools: None,
     }
 }
 

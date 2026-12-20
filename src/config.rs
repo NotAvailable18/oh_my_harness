@@ -92,6 +92,11 @@ pub struct Config {
     /// вложенные циклы). Оболочка подставляет хаб проекта, модель получает
     /// инструменты spawn_subagent/subagent_* и отслеживает делегатов из цикла.
     pub subagents: Option<std::sync::Arc<crate::subagents::SubagentHub>>,
+    /// Готовый массив tool-схем для запроса модели (разрешённые + MCP + скилы +
+    /// суб-агенты). `None` — тело запроса собирает схемы само из `allowed_tools`
+    /// (вспомогательные вызовы: компакция, ассистент). Цикл агента подставляет
+    /// сюда расширенный набор — иначе динамические инструменты модели не видны.
+    pub extra_tools: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -297,6 +302,7 @@ impl Config {
             responder: crate::ask::Responder::Event,
             skills: None,
             subagents: None,
+            extra_tools: None,
         })
     }
 }

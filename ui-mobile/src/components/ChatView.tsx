@@ -57,6 +57,9 @@ export default function ChatView({
   const [meta, setMeta] = useState<SessionMeta | null>(null);
   const [profileSheet, setProfileSheet] = useState(false);
   const [showSubs, setShowSubs] = useState(false);
+  // «командная работа» (суб-агенты): флаг сессии; в черновике — локально до создания
+  const [teamWork, setTeamWork] = useState(false);
+  const teamInit = useRef<string | null>(null);
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   const [report, setReport] = useState<ContextReport | null>(null);
   const [tile, setTile] = useState<"ctx" | "tok" | "sess" | "rate" | null>(null);
@@ -81,7 +84,13 @@ export default function ChatView({
     if (!sid) return;
     try {
       const list = await invoke<SessionMeta[]>("list_sessions", { workspace_id: workspaceId });
-      setMeta(list.find((s) => s.id === sid) ?? null);
+      const m = list.find((s) => s.id === sid) ?? null;
+      setMeta(m);
+      // при открытии сессии один раз подтягиваем её флаг суб-агентов
+      if (teamInit.current !== sid) {
+        teamInit.current = sid;
+        setTeamWork(m?.subagents === true);
+      }
     } catch {
       /* мета не критична */
     }
@@ -199,6 +208,21 @@ export default function ChatView({
     stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
+  const toggleTeam = async (on: boolean) => {
+    setTeamWork(on);
+    if (!sid) return; // черновик: применится при создании сессии в send()
+    try {
+      await invoke<boolean>("set_session_subagents", {
+        workspace_id: workspaceId,
+        session_id: sid,
+        enabled: on,
+      });
+    } catch (e) {
+      setError(String((e as Error).message ?? e));
+      setTeamWork(!on);
+    }
+  };
+
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const text = input.trim();
@@ -225,7 +249,18 @@ export default function ChatView({
           model: pendingModel?.model ?? undefined,
         });
         target = created.id;
+        // помечаем «уже инициализировано»: loadMeta не должен сбросить галку
+        // старой мета-строкой до записи флага суб-агентов
+        teamInit.current = target;
         setSid(target);
+        if (teamWork) {
+          // галка в черновике: включаем командную работу сразу после создания
+          await invoke("set_session_subagents", {
+            workspace_id: workspaceId,
+            session_id: target,
+            enabled: true,
+          }).catch(() => {});
+        }
       }
       await invoke("run_turn", { workspace_id: workspaceId, session_id: target, text, attachments: [] });
     } catch (err) {
@@ -298,6 +333,15 @@ export default function ChatView({
           onTile={(k) => setTile(tile === k ? null : k)}
         />
       )}
+
+      <label className="team-row">
+        <input
+          type="checkbox"
+          checked={teamWork}
+          onChange={(e) => void toggleTeam(e.target.checked)}
+        />
+        Командная работа (суб-агенты)
+      </label>
 
       <form className="composer" onSubmit={send}>
         <textarea

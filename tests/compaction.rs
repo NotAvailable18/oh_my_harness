@@ -56,6 +56,7 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
+extra_tools: None,
     }
 }
 

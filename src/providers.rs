@@ -623,6 +623,7 @@ impl GuiSettings {
             // реестр скилов подставляет оболочка (session_ctx/run_text)
             skills: None,
             subagents: None,
+extra_tools: None,
         }
     }
 }

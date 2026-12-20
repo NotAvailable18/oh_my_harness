@@ -28,6 +28,8 @@ export interface SessionMeta {
   profile?: string | null;
   provider?: string | null;
   model?: string | null;
+  /** «Командная работа» (суб-агенты) для этой сессии. */
+  subagents?: boolean | null;
 }
 
 export interface Profile {

@@ -275,6 +275,12 @@ pub async fn run_turn(
             );
         }
     }
+    // Запрос собирает tools из cfg: передаём полный набор схем (разрешённые +
+    // MCP + скилы + суб-агенты). Без этого chat_body отправлял только
+    // schemas_for(allowed_tools) и динамические инструменты модели не видел.
+    let mut cfg_req = cfg.clone();
+    cfg_req.extra_tools = Some(tool_schemas.clone());
+    let cfg = &cfg_req;
     let loaded_names = crate::session::skills_loaded(&session.messages);
     stats.skills_loaded = reg_snap
         .as_ref()

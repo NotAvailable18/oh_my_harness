@@ -151,6 +151,7 @@ mod tests {
             responder: crate::ask::Responder::Event,
             skills: None,
             subagents: None,
+extra_tools: None,
         }
     }
 

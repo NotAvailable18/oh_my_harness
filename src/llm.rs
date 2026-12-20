@@ -469,10 +469,15 @@ fn chat_body(cfg: &Config, system: &str, history: &[Value], send_tools: bool) ->
         "stream_options": {"include_usage": true},
     });
     if send_tools {
-        body["tools"] = json!(crate::mcp::merged(
-            &tools::schemas_for(&cfg.allowed_tools),
-            &cfg.mcp_servers
-        ));
+        // cfg.extra_tools — полный набор схем хода (разрешённые + MCP + скилы +
+        // суб-агенты), подставляет цикл агента; None — собираем из allowed_tools.
+        body["tools"] = match cfg.extra_tools.as_ref() {
+            Some(v) => v.clone(),
+            None => json!(crate::mcp::merged(
+                &tools::schemas_for(&cfg.allowed_tools),
+                &cfg.mcp_servers
+            )),
+        };
         body["tool_choice"] = json!("auto");
     }
     // Optional thinking knobs: only sent when configured, so strict servers stay happy.
@@ -572,6 +577,7 @@ mod tests {
             responder: crate::ask::Responder::Event,
             skills: None,
             subagents: None,
+extra_tools: None,
         }
     }
 
@@ -596,6 +602,31 @@ mod tests {
         let b = chat_body(&cfg(Some("none"), Some("on"), Some("high")), "s", &[], false);
         assert!(b.get("reasoning").is_none());
         assert!(b.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn tools_come_from_extra_tools_when_present() {
+        // без extra_tools тело собирает схемы из allowed_tools (дефолт)
+        let b = chat_body(&cfg(None, None, None), "s", &[], true);
+        assert!(b["tools"].is_array());
+        // с extra_tools отправляется ровно он: динамические схемы (суб-агенты,
+        // скилы) попадают в запрос — раньше тела их не видели
+        let mut c = cfg(None, None, None);
+        c.extra_tools = Some(json!([
+            {"type": "function", "function": {"name": "spawn_subagent"}},
+            {"type": "function", "function": {"name": "read_file"}},
+        ]));
+        let b = chat_body(&c, "s", &[], true);
+        let names: Vec<&str> = b["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["spawn_subagent", "read_file"]);
+        // send_tools=false — ни tools, ни tool_choice, даже с extra_tools
+        let b = chat_body(&c, "s", &[], false);
+        assert!(b.get("tools").is_none());
     }
 
     #[test]

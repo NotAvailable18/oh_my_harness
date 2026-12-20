@@ -155,6 +155,13 @@ export default function Profiles(p: Props) {
             ))}
           </div>
           <p className="set-sub">
+            Динамические инструменты — не чекбоксы профиля, выдаются по ходу:{" "}
+            <code>spawn_subagent</code>, <code>subagent_status</code>, <code>subagent_chat</code>,{" "}
+            <code>subagent_send</code>, <code>subagent_wait</code>, <code>subagent_stop</code> — когда в
+            чате включена галка «Командная работа»; <code>list_skills</code>, <code>load_skill</code> —
+            когда в проекте есть скилы.
+          </p>
+          <p className="set-sub">
             {form.tools.length === 0
               ? "Ничего не снято — доступны все инструменты, включая exec и запись файлов."
               : `Разрешено ${form.tools.length} из ${tools.length}: ${form.tools.join(", ")}. Остальные модель не увидит, а вызов вернёт ошибку.`}

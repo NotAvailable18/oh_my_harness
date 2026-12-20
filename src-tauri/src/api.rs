@@ -272,6 +272,7 @@ fn protected_routes() -> Router<Ctx> {
         .route("/api/restore_session", post(h_restore_session))
         .route("/api/set_session_profile", post(h_set_session_profile))
         .route("/api/set_session_model", post(h_set_session_model))
+        .route("/api/set_session_subagents", post(h_set_session_subagents))
         // чат / ходы
         .route("/api/run_turn", post(h_run_turn))
         .route("/api/stop_turn", post(h_stop_turn))
@@ -1055,6 +1056,18 @@ async fn h_set_session_model(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let provider_id = req_str(&b, "provider_id")?;
     let model_id = req_str(&b, "model_id")?;
     crate::set_session_model(state, workspace_id, session_id, provider_id, model_id)
+        .map_err(bad)
+        .map(ok)
+}
+
+/// Вкл/выкл «командной работы» (суб-агентов) для сессии — галка у композера.
+async fn h_set_session_subagents(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let state = ctx.app()?.state::<AppState>();
+    let b = body_json(body);
+    let workspace_id = req_str(&b, "workspace_id")?;
+    let session_id = req_str(&b, "session_id")?;
+    let enabled = opt::<bool>(&b, "enabled").unwrap_or(false);
+    crate::set_session_subagents(state, workspace_id, session_id, enabled)
         .map_err(bad)
         .map(ok)
 }

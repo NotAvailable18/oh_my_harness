@@ -57,6 +57,7 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         responder: Responder::Event,
         skills: None,
         subagents: None,
+extra_tools: None,
     }
 }
 
