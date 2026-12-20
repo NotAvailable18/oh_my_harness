@@ -37,9 +37,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import com.moh.companion.ui.assistant.AssistantScreen
+import com.moh.companion.ui.bg.BgScreen
 import com.moh.companion.ui.chat.ChatScreen
 import com.moh.companion.ui.more.MoreScreen
 import com.moh.companion.ui.nav.AssistantRoute
+import com.moh.companion.ui.nav.BgRoute
 import com.moh.companion.ui.nav.DeepLink
 import com.moh.companion.ui.nav.DeepLinkBus
 import com.moh.companion.ui.nav.ChatRoute
@@ -51,6 +53,7 @@ import com.moh.companion.ui.nav.NotificationSettingsRoute
 import com.moh.companion.ui.nav.ProfilesRoute
 import com.moh.companion.ui.nav.ProjectsRoute
 import com.moh.companion.ui.nav.SettingsRoute
+import com.moh.companion.ui.nav.SubAgentsRoute
 import com.moh.companion.ui.nav.TasksRoute
 import com.moh.companion.ui.notes.NotesScreen
 import com.moh.companion.ui.profiles.ProfilesScreen
@@ -59,6 +62,7 @@ import com.moh.companion.ui.settings.DevicesScreen
 import com.moh.companion.ui.settings.EventLogScreen
 import com.moh.companion.ui.settings.NotificationSettingsScreen
 import com.moh.companion.ui.settings.SettingsScreen
+import com.moh.companion.ui.subagents.SubAgentsScreen
 import com.moh.companion.ui.tasks.TasksScreen
 
 /** Вкладки нижней панели (на компактных экранах) и NavigationRail (на средних и больших). */
@@ -133,6 +137,8 @@ fun MainScaffold() {
                     MoreScreen(
                         onProjects = { nav.navigate(ProjectsRoute) },
                         onProfiles = { nav.navigate(ProfilesRoute) },
+                        onBg = { nav.navigate(BgRoute) },
+                        onSubagents = { nav.navigate(SubAgentsRoute) },
                         onSettings = { nav.navigate(SettingsRoute) },
                         onNotifications = { nav.navigate(NotificationSettingsRoute) },
                         onDevices = { nav.navigate(DevicesRoute) },
@@ -140,6 +146,8 @@ fun MainScaffold() {
                 }
                 composable<ProjectsRoute> { ProjectsScreen(onBack = { nav.popBackStack() }) }
                 composable<ProfilesRoute> { ProfilesScreen(onBack = { nav.popBackStack() }) }
+                composable<BgRoute> { BgScreen(onBack = { nav.popBackStack() }) }
+                composable<SubAgentsRoute> { SubAgentsScreen(onBack = { nav.popBackStack() }) }
                 composable<SettingsRoute> {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },
@@ -170,7 +178,8 @@ private fun NavDestination?.isTab(tab: MainTab): Boolean {
             MainTab.NOTES -> d.hasRoute<NotesRoute>()
             MainTab.MORE -> d.hasRoute<MoreRoute>() || d.hasRoute<ProjectsRoute>() ||
                 d.hasRoute<ProfilesRoute>() || d.hasRoute<SettingsRoute>() ||
-                d.hasRoute<NotificationSettingsRoute>() || d.hasRoute<EventLogRoute>() || d.hasRoute<DevicesRoute>()
+                d.hasRoute<NotificationSettingsRoute>() || d.hasRoute<EventLogRoute>() || d.hasRoute<DevicesRoute>() ||
+                d.hasRoute<BgRoute>() || d.hasRoute<SubAgentsRoute>()
         }
     }
 }

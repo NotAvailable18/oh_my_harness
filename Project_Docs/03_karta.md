@@ -95,5 +95,6 @@ android/app/src/main/java/com/moh/companion/
   data/     репозитории по доменам (команды api.rs), local/: TokenVault, PairingStore, EventLog
   notify/   NotifyMapper, NotifyPolicy, NotifyPoster, ConnectionService, BootReceiver
   pairing/  parsePairingUri, PairingController
-  ui/       chat/, assistant/, tasks/, notes/, projects/, profiles/, settings/, more/, pairing/, nav/
+  ui/       chat/, assistant/, tasks/, notes/, projects/, profiles/, bg/, subagents/,
+            settings/, more/, pairing/, nav/
 ```

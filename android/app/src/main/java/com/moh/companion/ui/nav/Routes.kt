@@ -16,6 +16,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable object ProjectsRoute
 @Serializable object ProfilesRoute
+@Serializable object BgRoute
+@Serializable object SubAgentsRoute
 @Serializable object SettingsRoute
 @Serializable object NotificationSettingsRoute
 @Serializable object EventLogRoute

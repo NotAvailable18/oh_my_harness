@@ -53,3 +53,6 @@ android/.kotlin/
 /composer_crop.png
 /rail_check.png
 /rail_now.png
+
+# собранные APK (артефакты сборки, в репозиторий не коммитим)
+*.apk

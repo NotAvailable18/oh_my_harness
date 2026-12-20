@@ -2,12 +2,14 @@ package com.moh.companion
 
 import android.app.Application
 import com.moh.companion.data.AssistantRepository
+import com.moh.companion.data.BgRepository
 import com.moh.companion.data.ChatRepository
 import com.moh.companion.data.NoteRepository
 import com.moh.companion.data.PairingRepository
 import com.moh.companion.data.ProfileRepository
 import com.moh.companion.data.SessionRepository
 import com.moh.companion.data.SettingsRepository
+import com.moh.companion.data.SubagentRepository
 import com.moh.companion.data.TaskRepository
 import com.moh.companion.data.VoiceRepository
 import com.moh.companion.data.WorkspaceRepository
@@ -69,6 +71,8 @@ class AppContainer(private val app: Application) {
     val voice = VoiceRepository(http)
     val settings = SettingsRepository(http)
     val profiles = ProfileRepository(http)
+    val bg = BgRepository(http)
+    val subagents = SubagentRepository(http)
 
     val pairingController = PairingController(app, pairingStore, tokenVault, pairing)
 
