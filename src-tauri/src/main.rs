@@ -206,6 +206,31 @@ fn subagent_hub(
     Ok(hub)
 }
 
+/// Разрешить свою модель суб-агентов из настроек провайдеров: ссылка
+/// (provider_id, model_id) → всё для запроса (base_url/ключ владельца, флаги
+/// модели, бюджет контекста). None — модель не нашлась: суб-агенты пойдут
+/// на той же модели, что и чат.
+fn subagent_model(
+    settings: &GuiSettings,
+    m: &harness::appcfg::SubagentModelRef,
+) -> Option<harness::subagents::SubagentModel> {
+    let provider = settings.providers.iter().find(|p| p.id == m.provider_id)?;
+    let model = provider.models.iter().find(|x| x.id == m.model_id)?;
+    Some(harness::subagents::SubagentModel {
+        provider_name: provider.name.clone(),
+        base_url: provider.base_url.clone(),
+        api_key: provider.key(),
+        model_id: model.id.clone(),
+        vision: model.images.unwrap_or(false),
+        audio: model.audio.unwrap_or(false),
+        max_output: model.max_output,
+        context_budget: Some(providers::context_budget(
+            Some(model),
+            settings.context_budget_tokens,
+        )),
+    })
+}
+
 fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     app.get_webview_window("main")
         .ok_or_else(|| "no window named `main`".to_string())
@@ -753,6 +778,21 @@ fn set_session_model(
     let ws = find_ws(&state, &workspace_id)?;
     workspaces::set_session_model(&state.data, &ws, &session_id, &provider_id, &model_id)
         .map_err(err)
+}
+
+/// Включить/выключить командную работу (суб-агентов) для сессии: чекбокс у
+/// композера. Включено — следующий ход получит хаб проекта (инструменты
+/// `subagent_*`) и инструкцию командной работы; выключено — делегирование
+/// в этом чате недоступно. Менять можно в любой момент.
+#[tauri::command]
+fn set_session_subagents(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+    enabled: bool,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::set_session_subagents(&state.data, &ws, &session_id, enabled).map_err(err)
 }
 
 #[tauri::command]
@@ -1331,9 +1371,28 @@ async fn run_text(
         .map(String::from);
     refresh_skills(&state, slug.as_deref());
     cfg.skills = Some(state.skills.clone());
-    // суб-агенты: хаб проекта — модель получает spawn_subagent/subagent_* и
-    // может делегировать работу с отслеживанием итогов из своего же цикла
-    cfg.subagents = Some(subagent_hub(&app, &state, &ws)?);
+    // суб-агенты: «командная работа» — флаг в мета-строке сессии (чекбокс у
+    // композера). Включено — хаб проекта (spawn_subagent/subagent_* + инструкция
+    // координатора в промпте) и настройки из вкладки «Суб-агенты»; выключено —
+    // делегирование в этом чате недоступно.
+    if harness::session::meta_bool(&session.messages, "subagents") == Some(true) {
+        let hub = subagent_hub(&app, &state, &ws)?;
+        let scfg = harness::appcfg::load();
+        hub.set_opts(harness::subagents::SubagentOpts {
+            max_concurrent: scfg.subagents.max_concurrent,
+            reasoning_effort: scfg.subagents.reasoning_effort.clone(),
+            model: scfg
+                .subagents
+                .model
+                .as_ref()
+                .and_then(|m| subagent_model(&settings, m)),
+        });
+        cfg.subagents = Some(hub);
+        cfg.extra_system = Some(match cfg.extra_system {
+            Some(prev) => format!("{prev}\n\n{}", harness::subagents::TEAM_WORK_NOTE),
+            None => harness::subagents::TEAM_WORK_NOTE.to_string(),
+        });
+    }
 
     // sid в каждом событии: GUI различает ходы разных сессий (задачи в фоне и чат)
     // acc — накопленный ответ: тело уведомления «ответ готов»
@@ -2763,6 +2822,7 @@ fn main() {
             list_profiles,
             set_session_profile,
             set_session_model,
+            set_session_subagents,
             save_profile,
             delete_profile,
             list_mcp,

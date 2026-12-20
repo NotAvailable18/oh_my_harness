@@ -38,6 +38,18 @@ pub const TOOL_NAMES: [&str; 6] = [
     "subagent_stop",
 ];
 
+/// Инструкция командной работы: подклеивается оболочкой к системному промпту
+/// хода (через `extra_system`), когда в чате включена «командная работа».
+/// Описание инструментов уже даёт `prompt.rs` — здесь именно роль координатора.
+pub const TEAM_WORK_NOTE: &str = "\
+Командная работа в этом чате включена: ты координатор. Делегируй суб-агентам
+(spawn_subagent) самодостаточные подзадачи, остальное делай сам. В задаче для
+суб-агента чётко формулируй, что нужно сделать и где брать результат. Держи
+разумное число параллельных делегатов (лимит виден в subagent_status); итоги
+отслеживай через subagent_wait/subagent_status, застрявшего подталкивай
+сообщением (subagent_send) или останавливай (subagent_stop) и доделывай сам.
+Финальный ответ пользователю собирай с учётом итогов всех суб-агентов.";
+
 /// Карточка суб-агента для реестра и GUI (serde — для registry.json и команд).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubagentInfo {
@@ -67,6 +79,46 @@ pub struct SubagentInfo {
 /// `{"event": "spawned"|"updated"|"done"|"failed"|"stopped", "id": …, "info": …}`.
 pub type SubagentEmitter = Arc<dyn Fn(Value) + Send + Sync>;
 
+/// Своя модель суб-агента, разрешённая оболочкой из настроек провайдеров:
+/// запрос идёт на `base_url`/ключ владельца, флаги — из карточки модели.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubagentModel {
+    pub provider_name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: String,
+    /// модель принимает картинки (скриншоты подкладываются в контекст)
+    pub vision: bool,
+    /// модель принимает аудио
+    pub audio: bool,
+    /// лимит генерации модели
+    pub max_output: Option<usize>,
+    /// уже посчитанный бюджет контекста (окно модели с резервом)
+    pub context_budget: Option<usize>,
+}
+
+/// Настройки суб-агентов на ход: оболочка применяет их к хаб через
+/// [`SubagentHub::set_opts`] (источник — вкладка «Суб-агенты» в config.json).
+#[derive(Debug, Clone)]
+pub struct SubagentOpts {
+    /// Максимум одновременно исполняющихся суб-агентов; 0 — спавн запрещён.
+    pub max_concurrent: usize,
+    /// Уровень рассуждений: None — как у основной модели чата.
+    pub reasoning_effort: Option<String>,
+    /// Своя модель: None — та же, что в чате.
+    pub model: Option<SubagentModel>,
+}
+
+impl Default for SubagentOpts {
+    fn default() -> Self {
+        Self {
+            max_concurrent: 3,
+            reasoning_effort: None,
+            model: None,
+        }
+    }
+}
+
 struct Entry {
     info: Mutex<SubagentInfo>,
     /// отмена именно этого суб-агента (`subagent_stop`)
@@ -85,6 +137,8 @@ pub struct SubagentHub {
     emitter: Mutex<Option<SubagentEmitter>>,
     /// счётчик для уникальных id без зависимости от uuid
     seq: Mutex<u32>,
+    /// настройки, применённые оболочкой на этот ход (лимит, рассуждения, модель)
+    opts: Mutex<SubagentOpts>,
 }
 
 fn now_rfc3339() -> String {
@@ -112,6 +166,7 @@ impl SubagentHub {
             inner: Mutex::new(HashMap::new()),
             emitter: Mutex::new(None),
             seq: Mutex::new(0),
+            opts: Mutex::new(SubagentOpts::default()),
         };
         hub.load_registry();
         hub
@@ -123,6 +178,30 @@ impl SubagentHub {
 
     pub fn set_emitter(&self, em: SubagentEmitter) {
         *self.emitter.lock().unwrap_or_else(|e| e.into_inner()) = Some(em);
+    }
+
+    /// Настройки хаба (последние применённые оболочкой).
+    pub fn opts(&self) -> SubagentOpts {
+        self.opts.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Применить настройки (лимит одновременных, рассуждения, своя модель):
+    /// оболочка вызывает это на каждый ход из config.json — хаб не знает про GUI.
+    pub fn set_opts(&self, opts: SubagentOpts) {
+        *self.opts.lock().unwrap_or_else(|e| e.into_inner()) = opts;
+    }
+
+    /// Сколько суб-агентов сейчас в работе (для лимита `max_concurrent`).
+    fn running_count(&self) -> usize {
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .filter(|e| {
+                e.info
+                    .lock()
+                    .map(|i| i.status == ST_RUNNING)
+                    .unwrap_or(false)
+            })
+            .count()
     }
 
     fn emit(&self, event: &str, info: &SubagentInfo) {
@@ -208,6 +287,17 @@ impl SubagentHub {
         if task.is_empty() {
             return Err(anyhow!("задача суб-агента пуста"));
         }
+        let opts = self.opts.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let running = self.running_count();
+        if running >= opts.max_concurrent {
+            return Err(anyhow!(
+                "лимит одновременных суб-агентов: уже исполняется {} из {}. \
+                 Освободи слот (subagent_wait/subagent_stop) или увеличь лимит \
+                 в настройках «Суб-агенты».",
+                running,
+                opts.max_concurrent
+            ));
+        }
         let id = self.next_id();
         let chat_file = self.dir.join(format!("{id}.jsonl"));
         let name = name
@@ -231,6 +321,35 @@ impl SubagentHub {
             .filter(|t| t.as_str() != "ask_user")
             .cloned()
             .collect();
+        // настройки суб-агентов: уровень рассуждений и своя модель (переопределяют
+        // наследование от чата, если заданы во вкладке «Суб-агенты»)
+        if let Some(eff) = opts.reasoning_effort {
+            cfg.reasoning_effort = Some(eff);
+        }
+        if let Some(m) = opts.model {
+            if !m.provider_name.is_empty() {
+                cfg.name = m.provider_name;
+            }
+            if !m.base_url.is_empty() {
+                cfg.base_url = m.base_url;
+            }
+            if !m.api_key.is_empty() {
+                cfg.api_key = m.api_key;
+            }
+            if !m.model_id.is_empty() {
+                cfg.model = m.model_id;
+            }
+            cfg.vision = m.vision;
+            cfg.audio = m.audio;
+            if m.max_output.is_some() {
+                cfg.max_tokens = m.max_output;
+            }
+            if let Some(budget) = m.context_budget {
+                if budget > 0 {
+                    cfg.context_budget_tokens = budget;
+                }
+            }
+        }
 
         let info = SubagentInfo {
             id: id.clone(),
@@ -344,7 +463,8 @@ impl SubagentHub {
     }
 
     /// Статус+итог текстом: один суб-агент или весь список — для инструмента
-    /// `subagent_status` (отслеживание всего основной моделью).
+    /// `subagent_status` (отслеживание всего основной моделью). Список
+    /// заканчивается строкой настроек: модель видит, под какими правилами работает.
     pub fn status_text(&self, id: Option<&str>) -> String {
         match id {
             Some(id) => match self.get(id) {
@@ -353,17 +473,34 @@ impl SubagentHub {
             },
             None => {
                 let items = self.list();
-                if items.is_empty() {
-                    return "Суб-агентов нет. Запусти: spawn_subagent(task)".to_string();
-                }
-                let mut out = format!("Суб-агентов: {}\n", items.len());
-                for i in &items {
-                    out.push_str(&one_line(i, false));
-                    out.push('\n');
-                }
+                let mut out = if items.is_empty() {
+                    "Суб-агентов нет. Запусти: spawn_subagent(task)".to_string()
+                } else {
+                    let mut out = format!("Суб-агентов: {}\n", items.len());
+                    for i in &items {
+                        out.push_str(&one_line(i, false));
+                        out.push('\n');
+                    }
+                    out
+                };
+                out.push_str(&self.opts_line());
                 out.trim_end().to_string()
             }
         }
+    }
+
+    /// Строка настроек для `subagent_status`: лимит, уровень рассуждений, модель.
+    fn opts_line(&self) -> String {
+        let o = self.opts.lock().unwrap_or_else(|e| e.into_inner());
+        format!(
+            "\nНастройки: максимум одновременных — {}; уровень рассуждений — {}; модель — {}.",
+            o.max_concurrent,
+            o.reasoning_effort.as_deref().unwrap_or("как у основной"),
+            match &o.model {
+                Some(m) => format!("{} (провайдер «{}»)", m.model_id, m.provider_name),
+                None => "та же, что в чате".to_string(),
+            }
+        )
     }
 
     /// Дождаться итога: готовый статус — сразу, иначе сон до уведомления или
@@ -903,6 +1040,41 @@ mod tests {
         let items = hub.list();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].status, ST_FAILED);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn status_text_shows_settings_line() {
+        let dir = scratch("opts-line");
+        let hub = SubagentHub::new(dir.clone());
+        // дефолт: 3 одновременных, рассуждения как у основной, модель та же
+        assert_eq!(hub.opts().max_concurrent, 3);
+        let text = hub.status_text(None);
+        assert!(text.contains("максимум одновременных — 3"), "{text}");
+        assert!(text.contains("уровень рассуждений — как у основной"), "{text}");
+        assert!(text.contains("модель — та же, что в чате"), "{text}");
+        // применённые настройки видны основной модели через subagent_status
+        hub.set_opts(SubagentOpts {
+            max_concurrent: 5,
+            reasoning_effort: Some("high".to_string()),
+            model: Some(SubagentModel {
+                provider_name: "Провайдер X".into(),
+                base_url: "http://x.invalid/v1".into(),
+                api_key: "k".into(),
+                model_id: "mdl".into(),
+                vision: false,
+                audio: false,
+                max_output: None,
+                context_budget: None,
+            }),
+        });
+        let text = hub.status_text(None);
+        assert!(text.contains("максимум одновременных — 5"), "{text}");
+        assert!(text.contains("уровень рассуждений — high"), "{text}");
+        assert!(
+            text.contains("mdl (провайдер «Провайдер X»)"),
+            "{text}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -149,6 +149,16 @@ pub fn patch_meta(
     m
 }
 
+/// Булево поле из первой мета-строки сессии (например `subagents` — включена ли
+/// командная работа). None — поле отсутствует (старые сессии: по умолчанию выкл).
+pub fn meta_bool(messages: &[Value], key: &str) -> Option<bool> {
+    messages
+        .iter()
+        .find(|m| is_meta(m))
+        .and_then(|m| m.get(key))
+        .and_then(Value::as_bool)
+}
+
 /// base64-вложения не считаем по длине: картинка/аудио стоят константу,
 /// иначе одно фото выбрасывало бы всю историю из окна.
 const MEDIA_TOKENS: usize = 800;
@@ -644,6 +654,23 @@ fn mime_of_ext(ext: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn meta_bool_reads_first_meta_line() {
+        let msgs = vec![
+            json!({"type": "meta", "profile": "chat", "subagents": true}),
+            json!({"role": "user", "content": "привет"}),
+        ];
+        assert_eq!(meta_bool(&msgs, "subagents"), Some(true));
+        // поле отсутствует (старая сессия) — None, не false
+        assert_eq!(meta_bool(&msgs, "missing"), None);
+        // не-булево значение — тоже None
+        let msgs = vec![json!({"type": "meta", "subagents": "yes"})];
+        assert_eq!(meta_bool(&msgs, "subagents"), None);
+        // нет мета-строки вовсе — None
+        let msgs = vec![json!({"role": "user", "content": "x"})];
+        assert_eq!(meta_bool(&msgs, "subagents"), None);
+    }
 
     #[test]
     fn timeline_replays_messages_and_saved_media() {

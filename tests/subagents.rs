@@ -3,7 +3,7 @@
 //! (сообщение главной модели) → реестр на диске. Без сети и живой модели.
 
 use harness::config::Config;
-use harness::subagents::{SubagentHub, ST_DONE, ST_RUNNING};
+use harness::subagents::{SubagentHub, SubagentOpts, ST_DONE, ST_RUNNING};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -188,6 +188,44 @@ async fn send_to_finished_and_unknown_ids_are_rejected() {
     assert!(!hub.stop(&info.id).unwrap());
     // пустая задача не запускается
     assert!(hub.spawn(&cfg, "   ".into(), None).is_err());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn max_concurrent_is_enforced_and_slot_frees_up() {
+    let dir = scratch("sub-max");
+    let hub = Arc::new(SubagentHub::new(dir.join("subagents")));
+    let cfg = cfg_for(&dir, vec!["write_file"]);
+
+    // лимит 0: спавн запрещён вовсе (настройки «Суб-агенты»)
+    hub.set_opts(SubagentOpts {
+        max_concurrent: 0,
+        ..Default::default()
+    });
+    let e = hub.spawn(&cfg, "задача".into(), None).unwrap_err();
+    assert!(
+        format!("{e:#}").contains("лимит одновременных"),
+        "при нулевом лимите спавн запрещён: {e:#}"
+    );
+
+    // лимит 1: пока первый в работе, второй отклоняется
+    hub.set_opts(SubagentOpts {
+        max_concurrent: 1,
+        ..Default::default()
+    });
+    let a = hub.spawn(&cfg, "первая задача".into(), None).unwrap();
+    let e = hub.spawn(&cfg, "вторая задача".into(), None).unwrap_err();
+    assert!(
+        format!("{e:#}").contains("лимит одновременных"),
+        "занятый слот не отдаётся: {e:#}"
+    );
+
+    // после итога слот освобождается
+    wait_done(&hub, &a.id).await;
+    let b = hub.spawn(&cfg, "вторая задача".into(), None).unwrap();
+    wait_done(&hub, &b.id).await;
+    assert_eq!(hub.get(&b.id).unwrap().status, ST_DONE);
 
     std::fs::remove_dir_all(&dir).ok();
 }

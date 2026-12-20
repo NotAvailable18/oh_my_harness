@@ -63,3 +63,49 @@ describe("Settings: инструменты ассистента", () => {
     await waitFor(() => expect(screen.getByText(/ничего не найдено/i)).toBeTruthy());
   });
 });
+
+describe("Settings: вкладка «Суб-агенты»", () => {
+  it("лимит, рассуждения и своя модель уходят в config.json", async () => {
+    const { backend } = await mountSettings();
+    fireEvent.click(screen.getByText("Суб-агенты", { selector: ".set-nav button" }));
+    await waitFor(() => expect(screen.getByText("Максимум одновременных суб-агентов")).toBeTruthy());
+    const field = (title: string) => screen.getByText(title).parentElement!;
+
+    // дефолты: 3 simultaneous, reasoning is same as main model, model is same as chat
+    const num = field("Максимум одновременных суб-агентов").querySelector("input") as HTMLInputElement;
+    expect(num.value).toBe("3");
+    const rsel = field("Уровень рассуждений суб-агентов").querySelector("select") as HTMLSelectElement;
+    expect(rsel.value).toBe("");
+    const msel = field("Модель суб-агентов").querySelector("select") as HTMLSelectElement;
+    expect(msel.value).toBe("");
+
+    // ставим лимит 5, reasoning high, выбираем первую попавшуюся модель
+    fireEvent.change(num, { target: { value: "5" } });
+    fireEvent.change(rsel, { target: { value: "high" } });
+    const opt = Array.from(msel.options).find((o) => o.value !== "");
+    expect(opt, "у мок-провайдера должна быть хотя бы одна модель").toBeTruthy();
+    fireEvent.change(msel, { target: { value: opt!.value } });
+
+    fireEvent.click(screen.getByText("Сохранить"));
+    await waitFor(async () => {
+      const cfg = await backend.appCfgGet();
+      expect(cfg.subagents?.max_concurrent).toBe(5);
+      expect(cfg.subagents?.reasoning_effort).toBe("high");
+      const [pid, mid] = opt!.value.split("::");
+      expect(cfg.subagents?.model).toEqual({ provider_id: pid, model_id: mid });
+    });
+  });
+
+  it("нулевой лимит сохраняется как 0 (delegation prohibited)", async () => {
+    const { backend } = await mountSettings();
+    fireEvent.click(screen.getByText("Суб-агенты", { selector: ".set-nav button" }));
+    await waitFor(() => expect(screen.getByText("Максимум одновременных суб-агентов")).toBeTruthy());
+    const num = screen.getByText("Максимум одновременных суб-агентов").parentElement!.querySelector("input") as HTMLInputElement;
+    fireEvent.change(num, { target: { value: "0" } });
+    fireEvent.click(screen.getByText("Сохранить"));
+    await waitFor(async () => {
+      const cfg = await backend.appCfgGet();
+      expect(cfg.subagents?.max_concurrent).toBe(0);
+    });
+  });
+});

@@ -19,10 +19,10 @@ interface Props {
   initialTab?: SettingsTab;
 }
 
-export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "tts" | "ui" | "mcp" | "web" | "genui" | "character" | "phone";
+export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "subagents" | "tts" | "ui" | "mcp" | "web" | "genui" | "character" | "phone";
 type Tab = SettingsTab;
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки", character: "Персонаж", phone: "Телефон" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", subagents: "Суб-агенты", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки", character: "Персонаж", phone: "Телефон" };
 /* пресеты фона в индиго-гамме редизайна (мокап UI_Plan) */
 const SWATCHES = ["#2a2a40", "#232336", "#31314a", "#262639", "#2e2e44"];
 
@@ -265,6 +265,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "secretary" ? "on" : ""} onClick={() => setTab("secretary")}>
             <span className="nico" aria-hidden="true">✉</span> Ассистент
+          </button>
+          <button className={tab === "subagents" ? "on" : ""} onClick={() => setTab("subagents")}>
+            <span className="nico" aria-hidden="true">⑂</span> Суб-агенты
           </button>
           <button className={tab === "character" ? "on" : ""} onClick={() => setTab("character")}>
             <span className="nico" aria-hidden="true">☺</span> Персонаж
@@ -629,6 +632,91 @@ export default function Settings(p: Props) {
                     По умолчанию — проекты, Todo, заметки и расшифровка голоса.
                   </p>
                 </div>
+              </div>
+            </>
+          )}
+
+          {tab === "subagents" && cfgDraft && (
+            <>
+              <p className="set-sub">
+                Суб-агенты — подзадачи, которые модель делегирует из чата
+                (spawn_subagent / subagent_*). Система включается галочкой
+                «Командная работа» у композера каждого чата; здесь — общие
+                правила для всех делегатов.
+              </p>
+              <div className="set-sec">Одновременность</div>
+              <div className="field">
+                <label>Максимум одновременных суб-агентов</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={16}
+                  value={cfgDraft.subagents?.max_concurrent ?? 3}
+                  onChange={(e) =>
+                    patchCfg((c) => {
+                      const s = c.subagents ?? { max_concurrent: 3, reasoning_effort: null, model: null };
+                      c.subagents = { ...s, max_concurrent: Math.max(0, Math.min(16, Math.trunc(Number(e.target.value)) || 0)) };
+                    })
+                  }
+                />
+                <p className="set-sub">
+                  Сколько суб-агентов могут исполняться параллельно. 0 —
+                  делегирование запрещено: spawn_subagent вернёт ошибку про лимит.
+                </p>
+              </div>
+              <div className="set-sec">Модель и рассуждения</div>
+              <div className="field">
+                <label>Уровень рассуждений суб-агентов</label>
+                <select
+                  value={cfgDraft.subagents?.reasoning_effort ?? ""}
+                  onChange={(e) =>
+                    patchCfg((c) => {
+                      const s = c.subagents ?? { max_concurrent: 3, reasoning_effort: null, model: null };
+                      c.subagents = { ...s, reasoning_effort: e.target.value || null };
+                    })
+                  }
+                >
+                  <option value="">как у основной модели</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+                <p className="set-sub">
+                  Переопределяет уровень раздумий делегатов. «как у основной» —
+                  берётся уровень активной модели этого чата.
+                </p>
+              </div>
+              <div className="field">
+                <label>Модель суб-агентов</label>
+                <select
+                  value={
+                    cfgDraft.subagents?.model
+                      ? `${cfgDraft.subagents.model.provider_id}::${cfgDraft.subagents.model.model_id}`
+                      : ""
+                  }
+                  onChange={(e) =>
+                    patchCfg((c) => {
+                      const s = c.subagents ?? { max_concurrent: 3, reasoning_effort: null, model: null };
+                      const v = e.target.value;
+                      c.subagents = {
+                        ...s,
+                        model: v ? { provider_id: v.split("::")[0], model_id: v.split("::")[1] } : null,
+                      };
+                    })
+                  }
+                >
+                  <option value="">та же, что в чате</option>
+                  {modelRows.map((r) => (
+                    <option key={`${r.providerId}::${r.model.id}`} value={`${r.providerId}::${r.model.id}`}>
+                      {r.model.display ?? r.model.id} · {r.providerName}
+                    </option>
+                  ))}
+                </select>
+                <p className="set-sub">
+                  Своя модель для делегатов: запрос уходит провайдеру-владельцу
+                  модели (адрес и ключ), а приём картинок/аудио и бюджет контекста
+                  берутся из её карточки.
+                </p>
               </div>
             </>
           )}

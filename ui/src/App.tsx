@@ -153,6 +153,8 @@ export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   /** черновик: кнопка «создать сессию» ничего не создаёт — сессия появится только при первом сообщении */
   const [draft, setDraft] = useState(false);
+  /** командная работа в черновике: при первом сообщении флаг уедет в новую сессию */
+  const [draftTeam, setDraftTeam] = useState(false);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
@@ -1046,6 +1048,11 @@ export default function App() {
           activeModelId,
         );
         setDraft(false);
+        // «командная работа» была включена в черновике — пишем флаг в новую сессию
+        if (draftTeam) {
+          await backend.setSessionSubagents(wsId, created.id, true).catch(() => {});
+          setDraftTeam(false);
+        }
         setSessions(await backend.listSessions(wsId));
         setSessionId(created.id);
         sid = created.id;
@@ -1314,6 +1321,33 @@ export default function App() {
     }
   }
 
+  /** командная работа (суб-агенты) текущего чата: флаг в мета-строке сессии.
+      Черновик «Новый чат» (сессии ещё нет) — локальное состояние: первое
+      сообщение создаст сессию, и флаг сразу запишется в неё */
+  async function toggleSessionSubagents(on: boolean) {
+    if (!backend || !wsId) return;
+    if (!sessionId) {
+      setDraftTeam(on);
+      return;
+    }
+    try {
+      await backend.setSessionSubagents(wsId, sessionId, on);
+      setSessions(await backend.listSessions(wsId));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  /** подпись модели суб-агентов для строки композера: null — «та же, что в чате» */
+  function subagentModelLabel(): string | null {
+    const m = appCfg?.subagents?.model;
+    if (!m || !settings) return null;
+    const pr = settings.providers.find((p) => p.id === m.provider_id);
+    const md = pr?.models.find((x) => x.id === m.model_id);
+    if (!pr || !md) return null;
+    return `${pr.name} · ${md.display || md.id}`;
+  }
+
   /** открытие настроек: подтягиваем диск — `fetch_models` в ядре сам пишет
       слитые модели в settings.json, App без этого остался бы со старым списком */
   function openSettings() {
@@ -1562,9 +1596,12 @@ export default function App() {
           }))
         }
         onToggleShowReasoning={() => patchSettings((s) => ({ ...s, show_reasoning: !s.show_reasoning }))}
-        onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
-        onPickProfile={(id) => void pickProfile(id)}
+          onPickWorkspace={(id) => (id ? void selectWorkspace(id) : backToProjects())}
+          onPickProfile={(id) => void pickProfile(id)}
           onPickModel={(providerId, modelId) => void bindSessionModel(providerId, modelId)}
+          subagentsOn={sessionId ? (sessions.find((s) => s.id === sessionId)?.subagents ?? false) : draftTeam}
+          onToggleSubagents={backend ? (on) => void toggleSessionSubagents(on) : undefined}
+          subagentModelLabel={subagentModelLabel()}
         />
       )}
       {skillsOpen && backend && (

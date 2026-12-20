@@ -3755,6 +3755,37 @@ input[type="color"] {
   color: #fca5a5;
 }
 
+/* строка командной работы в композере: чекбокс суб-агентов + подпись модели */
+.team-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.1rem 0 0.35rem;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.team-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.team-check input {
+  accent-color: var(--accent);
+}
+
+.team-model {
+  margin-left: auto;
+  min-width: 0;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .icon {
   flex: none;
   width: 2rem;

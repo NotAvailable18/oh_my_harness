@@ -90,6 +90,12 @@ interface Props {
   onAnswer?: (id: string, answers: Record<string, string>) => void;
   /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
   plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
+  /** командная работа (суб-агенты) этого чата: null — данные ещё не загружены */
+  subagentsOn?: boolean | null;
+  /** переключить командную работу: флаг пишется в мета-строку сессии */
+  onToggleSubagents?: (on: boolean) => void;
+  /** подпись модели суб-агентов: null — «та же, что в чате» */
+  subagentModelLabel?: string | null;
 }
 
 /** очередь сообщений композера: ➤ — отправить принудительно, ✕ — убрать из очереди */
@@ -683,6 +689,27 @@ export default function Chat(p: Props) {
             </div>
           )}
           {(note || !gate.ok) && <div className={`att-note ${gate.ok ? "" : "bad"}`}>⚠ {note ?? gate.why}</div>}
+          {p.onToggleSubagents && (
+            <div
+              className="team-row"
+              title={
+                p.subagentsOn
+                  ? "Модель может делегировать подзадачи суб-агентам (spawn_subagent) и отслеживать итоги"
+                  : "Суб-агенты выключены для этого чата: включи, чтобы модель могла делегировать работу"
+              }
+            >
+              <label className="team-check">
+                <input
+                  type="checkbox"
+                  aria-label="Командная работа (суб-агенты)"
+                  checked={p.subagentsOn === true}
+                  onChange={(e) => p.onToggleSubagents?.(e.target.checked)}
+                />
+                <span>Командная работа</span>
+              </label>
+              <span className="team-model">Суб-агенты: {p.subagentModelLabel ?? "та же, что в чате"}</span>
+            </div>
+          )}
           <div className="composer-wrap">
             {slash && slashCands.length > 0 && (
               <CompletionPopup

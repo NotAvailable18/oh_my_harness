@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
+import Chat from "./Chat";
 import type { Block } from "../types";
 
 describe("вывод инструмента в карточке", () => {
@@ -229,5 +230,74 @@ describe("QueueList", () => {
     fireEvent.click(container.querySelectorAll(".qx")[0] as HTMLButtonElement);
     expect(forced).toEqual(["b"]);
     expect(removed).toEqual(["a"]);
+  });
+});
+
+describe("командная работа (суб-агенты) у композера", () => {
+  /** минимальный набор пропсов Чата: лента пуста, колбэки игнорируем */
+  const base = {
+    blocks: [] as Block[],
+    running: false,
+    settings: null,
+    error: null,
+    workspaceName: "Проект",
+    workspacePath: null,
+    workspaceIcon: null,
+    sessionTitle: null,
+    panelOpen: false,
+    workspaces: [],
+    activeWorkspaceId: null,
+    profiles: [],
+    profileId: null,
+    profileLocked: false,
+    onSend: () => {},
+    queue: [],
+    onEnqueue: () => {},
+    onQueueRemove: () => {},
+    onQueueForce: () => {},
+    onAbort: () => {},
+    onOpenSettings: () => {},
+    onTogglePanel: () => {},
+    onReasoningMode: () => {},
+    onReasoningLevel: () => {},
+    onReasoningEnabled: () => {},
+    onToggleShowReasoning: () => {},
+    onPickWorkspace: () => {},
+    onPickProfile: () => {},
+    onPickModel: () => {},
+    mic: null,
+    readImage: null,
+    metrics: null,
+    report: null,
+    onReport: () => {},
+    onCompact: () => {},
+  };
+
+  it("чекбокс включает командную работу и показывает модель суб-агентов", () => {
+    const toggled: boolean[] = [];
+    const { rerender } = render(
+      <Chat
+        {...base}
+        subagentsOn={false}
+        subagentModelLabel="Облако · llama-3.3"
+        onToggleSubagents={(v) => toggled.push(v)}
+      />,
+    );
+    const box = screen.getByRole("checkbox", { name: /командная работа/i }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    // подпись модели — справа в строке композера
+    expect(screen.getByText(/суб-агенты: облако · llama-3\.3/i)).toBeTruthy();
+    fireEvent.click(box);
+    expect(toggled).toEqual([true]);
+    // перерисовка с включённым флагом и моделью «как в чате»
+    rerender(<Chat {...base} subagentsOn={true} subagentModelLabel={null} onToggleSubagents={() => {}} />);
+    expect((screen.getByRole("checkbox", { name: /командная работа/i }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/та же, что в чате/i)).toBeTruthy();
+  });
+
+  it("без onToggleSubagents строка не рисуется", () => {
+    render(<Chat {...base} subagentsOn={false} />);
+    expect(screen.queryByRole("checkbox", { name: /командная работа/i })).toBeNull();
+    expect(screen.queryByText(/суб-агенты:/i)).toBeNull();
   });
 });

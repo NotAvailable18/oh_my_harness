@@ -74,6 +74,10 @@ pub struct SessionMeta {
     /// модель, привязанная к сессии (пусто = глобально активная)
     #[serde(default)]
     pub model: Option<String>,
+    /// командная работа (суб-агенты) включена для этого чата; запись в мета-строке,
+    /// меняется в любой момент (чекбокс у композера)
+    #[serde(default)]
+    pub subagents: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -613,6 +617,7 @@ pub fn create_session(
         profile: Some(profile.to_string()),
         provider: provider.map(str::to_string),
         model: model.map(str::to_string),
+        subagents: false,
     })
 }
 
@@ -648,6 +653,38 @@ pub fn set_session_model(
     Ok(true)
 }
 
+/// Включить/выключить командную работу (суб-агентов) для сессии: флаг пишется
+/// в мета-строку, менять можно в любой момент. Включено — оболочка даёт ходу
+/// хаб проекта (инструменты `subagent_*` + инструкция командной работы);
+/// выключено — суб-агенты в этом чате недоступны.
+pub fn set_session_subagents(
+    data_root: &Path,
+    ws: &Workspace,
+    session_id: &str,
+    enabled: bool,
+) -> Result<bool> {
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    let path = [
+        dirs.sessions.join(&name),
+        legacy_sessions_dir(ws).join(&name),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+    .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let mut lines = raw.lines();
+    let first_meta = lines
+        .next()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| crate::session::is_meta(v));
+    let mut patched = crate::session::patch_meta(first_meta.as_ref(), None, None, None, None);
+    patched["subagents"] = serde_json::Value::Bool(enabled);
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, format!("{}\n{}", patched.to_string(), rest))?;
+    Ok(true)
+}
+
 /// Summarize one session file for the sidebar row.
 pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
@@ -658,6 +695,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let mut profile: Option<String> = None;
     let mut provider: Option<String> = None;
     let mut model: Option<String> = None;
+    let mut subagents = false;
     for line in raw.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -679,6 +717,10 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
                 .get("model")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
+            subagents = v
+                .get("subagents")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             meta_title = v
                 .get("title")
                 .and_then(serde_json::Value::as_str)
@@ -719,6 +761,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         profile,
         provider,
         model,
+        subagents,
     })
 }
 
@@ -999,6 +1042,52 @@ mod tests {
         let m2 = session_meta(&s2.path).unwrap();
         assert_eq!(m2.profile.as_deref(), Some("codex"));
         assert_eq!(m2.model.as_deref(), Some("gyro-m"));
+
+        std::fs::remove_dir_all(ensure_project(&data, &ws).root).ok();
+    }
+
+    #[test]
+    fn subagents_flag_roundtrips_via_meta() {
+        let root = tmp("subflagroot");
+        let data = tmp("subflagdata");
+        let target = tmp("subflagtarget");
+        std::fs::create_dir_all(&target).unwrap();
+        let ws = add_workspace(&root, target.clone(), Some("SF".into()), None).unwrap();
+
+        // новая сессия: командная работа выключена
+        let s = create_session(&data, &ws, None, Some("chat"), None, None).unwrap();
+        assert!(!s.subagents);
+        let m = session_meta(&s.path).unwrap();
+        assert!(!m.subagents);
+
+        // включаем: флаг в мета-строке, история и привязки не трогаются
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&s.path)
+                .unwrap();
+            writeln!(f, "{{\"role\":\"user\",\"content\":\"привет\"}}").unwrap();
+        }
+        assert!(set_session_subagents(&data, &ws, &s.id, true).unwrap());
+        let m = session_meta(&s.path).unwrap();
+        assert!(m.subagents, "флаг читается из мета-строки");
+        assert_eq!(m.messages, 1);
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        assert!(raw.contains("\"subagents\":true"));
+        assert!(raw.contains("привет"), "история не тронута");
+
+        // выключаем так же на лету
+        assert!(set_session_subagents(&data, &ws, &s.id, false).unwrap());
+        assert!(!session_meta(&s.path).unwrap().subagents);
+
+        // старая сессия без поля — false (не паника)
+        std::fs::write(
+            &s.path,
+            "{\"type\":\"meta\",\"profile\":\"chat\"}\n{\"role\":\"user\",\"content\":\"x\"}\n",
+        )
+        .unwrap();
+        assert!(!session_meta(&s.path).unwrap().subagents);
 
         std::fs::remove_dir_all(ensure_project(&data, &ws).root).ok();
     }

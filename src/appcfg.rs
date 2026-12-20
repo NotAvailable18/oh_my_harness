@@ -56,6 +56,47 @@ pub struct AppCfg {
     /// false — флоат не создавать вообще.
     #[serde(default = "default_true")]
     pub float_enabled: bool,
+    /// Настройки суб-агентов: лимит одновременных, уровень рассуждений,
+    /// своя модель (вкладка «Суб-агенты» в настройках).
+    #[serde(default)]
+    pub subagents: SubagentCfg,
+}
+
+/// Ссылка на модель провайдера для суб-агентов (id из настроек провайдеров).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubagentModelRef {
+    pub provider_id: String,
+    pub model_id: String,
+}
+
+/// Настройки суб-агентов: сколько одновременно, уровень рассуждений и своя
+/// модель. Отдельный блок, чтобы старые config.json парсились без изменений.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubagentCfg {
+    /// Максимум одновременно запущенных суб-агентов; 0 — спавн запрещён.
+    #[serde(default = "default_subagent_max")]
+    pub max_concurrent: usize,
+    /// Уровень рассуждений суб-агентов: None — как у основной модели;
+    /// иначе "low" / "medium" / "high".
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    /// Своя модель для суб-агентов. None — та же, что в чате.
+    #[serde(default)]
+    pub model: Option<SubagentModelRef>,
+}
+
+impl Default for SubagentCfg {
+    fn default() -> Self {
+        Self {
+            max_concurrent: default_subagent_max(),
+            reasoning_effort: None,
+            model: None,
+        }
+    }
+}
+
+fn default_subagent_max() -> usize {
+    3
 }
 
 fn default_sec_stt_mode() -> String {
@@ -91,6 +132,7 @@ impl Default for AppCfg {
             secretary_tools: None,
             auto_run_tasks: false,
             float_enabled: true,
+            subagents: SubagentCfg::default(),
         }
     }
 }
@@ -183,6 +225,39 @@ mod tests {
         let d = default_secretary_tools();
         assert!(d.contains(&"todo_start".to_string()));
         assert!(d.contains(&"transcribe".to_string()));
+    }
+
+    #[test]
+    fn subagent_cfg_roundtrip_and_old_files_parse() {
+        // дефолты: 3 одновременных, без своего модели и уровня рассуждений
+        let cfg = AppCfg::default();
+        assert_eq!(cfg.subagents, SubagentCfg::default());
+        assert_eq!(cfg.subagents.max_concurrent, 3);
+        let raw = serde_json::to_string(&cfg).unwrap();
+        let back: AppCfg = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.subagents, SubagentCfg::default());
+        // явные значения сохраняются и читаются
+        let cfg = AppCfg {
+            subagents: SubagentCfg {
+                max_concurrent: 1,
+                reasoning_effort: Some("high".to_string()),
+                model: Some(SubagentModelRef {
+                    provider_id: "prov".to_string(),
+                    model_id: "mdl".to_string(),
+                }),
+            },
+            ..AppCfg::default()
+        };
+        let raw = serde_json::to_string(&cfg).unwrap();
+        let back: AppCfg = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.subagents.max_concurrent, 1);
+        assert_eq!(back.subagents.reasoning_effort.as_deref(), Some("high"));
+        let m = back.subagents.model.as_ref().unwrap();
+        assert_eq!(m.provider_id, "prov");
+        assert_eq!(m.model_id, "mdl");
+        // старый файл без поля subagents — дефолты
+        let back: AppCfg = serde_json::from_str(r#"{"float_enabled":false}"#).unwrap();
+        assert_eq!(back.subagents, SubagentCfg::default());
     }
 }
 

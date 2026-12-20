@@ -65,6 +65,9 @@ export interface Backend {
   setSessionProfile(workspaceId: string, sessionId: string, profile: string): Promise<boolean>;
   /** привязать модель к сессии — следующий ход этого чата пойдёт этой моделью */
   setSessionModel(workspaceId: string, sessionId: string, providerId: string, modelId: string): Promise<boolean>;
+  /** включить/выключить командную работу (суб-агентов) для чата: флаг в мета-строке
+   *  сессии, менять можно в любой момент */
+  setSessionSubagents(workspaceId: string, sessionId: string, enabled: boolean): Promise<boolean>;
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
   /** MCP-серверы: реестр, добавление, удаление */
@@ -240,6 +243,8 @@ async function tauriBridge(): Promise<Backend> {
       invoke<boolean>("set_session_profile", { workspaceId, sessionId, profile }),
     setSessionModel: (workspaceId, sessionId, providerId, modelId) =>
       invoke<boolean>("set_session_model", { workspaceId, sessionId, providerId, modelId }),
+    setSessionSubagents: (workspaceId, sessionId, enabled) =>
+      invoke<boolean>("set_session_subagents", { workspaceId, sessionId, enabled }),
     listTools: () => invoke<string[]>("list_tools"),
     listMcp: () => invoke<McpServer[]>("list_mcp"),
     saveMcp: (server) => invoke<McpServer>("save_mcp", { server }),
@@ -483,6 +488,7 @@ let mockCfg: AppCfg = {
   secretary_auto_send_voice: false,
   secretary_tools: null,
   auto_run_tasks: false,
+  subagents: { max_concurrent: 3, reasoning_effort: null, model: null },
 };
 const mockPlans = new Map<string, PlanStep[]>();
 /** мок-суб-агенты: один готовый, один в работе — панель «Саб-агенты» живёт на них */
@@ -1006,6 +1012,12 @@ export function mockBackend(): Backend {
       if (!s) throw new Error("сессия не найдена");
       s.provider = providerId;
       s.model = modelId;
+      return true;
+    },
+    setSessionSubagents: async (workspaceId, sessionId, enabled) => {
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      if (!s) throw new Error("сессия не найдена");
+      s.subagents = enabled;
       return true;
     },
     listTools: async () => TOOLS,
