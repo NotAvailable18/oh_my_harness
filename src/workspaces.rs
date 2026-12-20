@@ -607,6 +607,12 @@ pub fn create_session(
             crate::session::meta_line(profile, provider, model, title.as_deref()).to_string()
         ),
     )?;
+    // GUI-клиенты (десктоп и телефон) обновляют списки сессий без ожидания хода:
+    // новая сессия могла создаться с другого экрана
+    crate::events::emit(
+        "sessions_changed",
+        serde_json::json!({ "workspace_id": ws.id }),
+    );
     Ok(SessionMeta {
         id,
         path,

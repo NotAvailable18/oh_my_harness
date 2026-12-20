@@ -11,7 +11,9 @@ import type {
   SessionMetrics,
   TurnStats,
 } from "../lib/types";
+import BgStrip from "./BgStrip";
 import { Sheet } from "./Sheet";
+import SubAgentsSheet from "./SubAgentsSheet";
 
 interface LiveTool {
   name: string;
@@ -54,6 +56,7 @@ export default function ChatView({
   const [modelSheet, setModelSheet] = useState(false);
   const [meta, setMeta] = useState<SessionMeta | null>(null);
   const [profileSheet, setProfileSheet] = useState(false);
+  const [showSubs, setShowSubs] = useState(false);
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   const [report, setReport] = useState<ContextReport | null>(null);
   const [tile, setTile] = useState<"ctx" | "tok" | "sess" | "rate" | null>(null);
@@ -257,7 +260,12 @@ export default function ChatView({
         <button className="icon-btn" onClick={() => setModelSheet(true)} aria-label="Модель чата">
           ⚙
         </button>
+        <button className="icon-btn" onClick={() => setShowSubs(true)} aria-label="Суб-агенты">
+          👥
+        </button>
       </header>
+
+      <BgStrip />
 
       {error && (
         <div className="error-banner">
@@ -352,6 +360,8 @@ export default function ChatView({
           onDraftPick={(id) => setPendingProfile(id)}
         />
       )}
+
+      {showSubs && <SubAgentsSheet workspaceId={workspaceId} onClose={() => setShowSubs(false)} />}
     </div>
   );
 }

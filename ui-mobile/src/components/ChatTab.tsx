@@ -48,10 +48,11 @@ export default function ChatTab({
     refresh();
   }, [refresh]);
 
-  // moh://lagged: события потеряны, перечитываем список сессий
+  // moh://lagged: события потеряны, перечитываем список сессий;
+  // sessions_changed: сессия появилась (например, с десктопа) — тоже обновляем
   useEffect(() => {
     return onEvent((evt) => {
-      if (evt.name === "moh://lagged") refresh();
+      if (evt.name === "moh://lagged" || evt.name === "sessions_changed") refresh();
     });
   }, [refresh]);
 

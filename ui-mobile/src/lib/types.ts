@@ -263,3 +263,43 @@ export interface ContextReport {
   model: string;
   messages_total: number;
 }
+
+/** Фоновая задача процесса (bg_exec агента): долгий процесс с логом на диске. */
+export interface BgJob {
+  id: string;
+  /** команда целиком (как её отдала модель) */
+  command: string;
+  /** running | done | failed | stopped */
+  status: string;
+  pid: number | null;
+  started_at: string;
+  finished_at: string | null;
+  exit_code: number | null;
+  log_path: string;
+}
+
+/** Карточка суб-агента (реестр `subagents/registry.json` проекта). */
+export interface Subagent {
+  id: string;
+  name: string;
+  task: string;
+  /** running | done | failed | stopped */
+  status: string;
+  chat_file: string;
+  created_at: string;
+  finished_at: string | null;
+  result: string | null;
+  error: string | null;
+  rounds: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  messages: number;
+}
+
+/** Строка чата суб-агента: kind — реплика/инструмент/заголовок среза. */
+export interface SubagentLine {
+  kind: "user" | "assistant" | "tool" | "toolcall" | "head";
+  text: string;
+  name?: string;
+  ok?: boolean;
+}

@@ -280,6 +280,14 @@ fn protected_routes() -> Router<Ctx> {
         .route("/api/session_stats", post(h_session_stats))
         .route("/api/compact_now", post(h_compact_now))
         .route("/api/plan_get", post(h_plan_get))
+        // фоновые задачи (агент запускает их через bg_exec): список/лог/останов
+        .route("/api/bg_list", post(h_bg_list))
+        .route("/api/bg_output", post(h_bg_output))
+        .route("/api/bg_stop", post(h_bg_stop))
+        // суб-агенты: реестр проекта, чат делегата, останов
+        .route("/api/subagents_list", post(h_subagents_list))
+        .route("/api/subagents_chat", post(h_subagents_chat))
+        .route("/api/subagents_stop", post(h_subagents_stop))
         // профили
         .route("/api/list_profiles", post(h_list_profiles))
         .route("/api/save_profile", post(h_save_profile))
@@ -1129,6 +1137,66 @@ async fn h_plan_get(_body: Bytes) -> ApiResult {
     let b = body_json(_body);
     let session_id = req_str(&b, "session_id")?;
     crate::plan_get_cmd(session_id).await.map_err(bad).map(ok)
+}
+
+// ── Фоновые задачи и суб-агенты ────────────────────────────────────────────────
+
+/// Все фоновые задачи процесса (id, команда, статус, pid, лог).
+async fn h_bg_list(_body: Bytes) -> ApiResult {
+    Ok(ok(crate::bg_list()))
+}
+
+/// Хвост лога фоновой задачи: статус + последние строки.
+async fn h_bg_output(body: Bytes) -> ApiResult {
+    let b = body_json(body);
+    let id = req_str(&b, "id")?;
+    let tail = opt::<usize>(&b, "tail_lines");
+    crate::bg_output(id, tail).map_err(bad).map(ok)
+}
+
+/// Остановить фоновую задачу (дерево процессов). true — была в работе.
+async fn h_bg_stop(body: Bytes) -> ApiResult {
+    let b = body_json(body);
+    let id = req_str(&b, "id")?;
+    crate::bg_stop(id).map_err(bad).map(ok)
+}
+
+/// Карточки суб-агентов проекта.
+async fn h_subagents_list(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let holder = ctx.app()?.clone();
+    let state = holder.state::<AppState>();
+    let app = ctx.app()?.clone();
+    let workspace_id = req_str(&body_json(body), "workspace_id")?;
+    crate::subagents_list(app, state, workspace_id)
+        .map_err(bad)
+        .map(ok)
+}
+
+/// Чат суб-агента структурированными строками.
+async fn h_subagents_chat(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let holder = ctx.app()?.clone();
+    let state = holder.state::<AppState>();
+    let app = ctx.app()?.clone();
+    let b = body_json(body);
+    let workspace_id = req_str(&b, "workspace_id")?;
+    let id = req_str(&b, "id")?;
+    let tail = opt::<usize>(&b, "tail");
+    crate::subagents_chat(app, state, workspace_id, id, tail)
+        .map_err(bad)
+        .map(ok)
+}
+
+/// Остановить суб-агента. true — был в работе и остановлен.
+async fn h_subagents_stop(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let holder = ctx.app()?.clone();
+    let state = holder.state::<AppState>();
+    let app = ctx.app()?.clone();
+    let b = body_json(body);
+    let workspace_id = req_str(&b, "workspace_id")?;
+    let id = req_str(&b, "id")?;
+    crate::subagents_stop(app, state, workspace_id, id)
+        .map_err(bad)
+        .map(ok)
 }
 
 // ── Профили ────────────────────────────────────────────────────────────────────

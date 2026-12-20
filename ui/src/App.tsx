@@ -317,6 +317,13 @@ export default function App() {
       b.onNamed("task_updated", () => refreshTasks(b));
       b.onNamed("task_started", () => refreshTasks(b));
       b.onNamed("queue_updated", () => refreshTasks(b));
+      // новая сессия с другого клиента (телефон): обновить список текущего проекта
+      b.onNamed("sessions_changed", (e: any) => {
+        const w = wsIdRef.current;
+        if (w && (!e?.workspace_id || e.workspace_id === w)) {
+          b.listSessions(w).then(setSessions).catch(() => {});
+        }
+      });
       // бэкенд мог создать проект сам (задача без workspace): перечитываем список
       b.onNamed("workspaces_changed", () => {
         b.listWorkspaces().then(setWorkspaces).catch(() => {});
@@ -729,10 +736,13 @@ export default function App() {
         if (phase) setActivity((a) => ({ ...a, [sid]: { phase, at: Date.now() } }));
       }
     }
-    // события относятся к ходу в ОДНОЙ сессии. Если сейчас открыта другая —
-    // не льём чужой ответ/метрики в открытый чат; статус гасим только на done
-    if (runSidRef.current && runSidRef.current !== openSidRef.current) {
-      if (e.type === "done") {
+    // события относятся к ходу в ОДНОЙ сессии. Чужой sid (ход с телефона,
+    // фоновая задача, второй экран) — не льём ответ/метрики/ошибки в открытый чат:
+    // раньше фильтр срабатывал только когда ход запустил сам десктоп, и телефонный
+    // стрим лился в любую открытую сессию
+    if (e.sid && e.sid !== openSidRef.current) {
+      if (e.type === "done" && runSidRef.current === e.sid) {
+        // свой ход в другой сессии закончился: гасим running и дроби очередь
         setRunning(false);
         const endedSid = runSidRef.current;
         runSidRef.current = null;
@@ -745,6 +755,11 @@ export default function App() {
           refreshProject(w);
         }
         flushQueue(endedSid);
+      } else if (e.type === "done") {
+        // чужой ход (телефон/задача) закончился: только обновить список сессий —
+        // там могла появиться новая (созданная с телефона)
+        const w = wsIdRef.current;
+        if (w && backend) backend.listSessions(w).then(setSessions);
       }
       return;
     }

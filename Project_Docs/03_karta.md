@@ -71,6 +71,7 @@ package.json    — vitest run (тесты src/**/*.test.{ts,tsx})
 
 ```
 src/            — mobile-first React, свои стили/компоненты (темы CSS)
+src/components/ — ChatTab, ChatView, BgStrip (фон), SubAgentsSheet (суб-агенты), Sheet, …
 vite.config.ts  — dev :5174, прокси /api и /ws в :8787
 ```
 

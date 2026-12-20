@@ -1235,3 +1235,192 @@ body {
   from { opacity: 0; transform: translateY(-10px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ── Фоновые задачи (BgStrip под шапкой чата) ─────────────────────────────── */
+.bgstrip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+  scrollbar-width: none;
+}
+.bgstrip::-webkit-scrollbar {
+  display: none;
+}
+.bgchip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 260px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+.bgchip.open {
+  border-color: var(--accent-border);
+}
+.bgchip.running .bgdot {
+  background: var(--ok);
+  animation: bgpulse 1.2s ease-in-out infinite;
+}
+.bgchip.done .bgdot {
+  background: var(--accent);
+}
+.bgchip.failed .bgdot {
+  background: var(--danger);
+}
+.bgchip.stopped .bgdot {
+  background: var(--muted);
+}
+@keyframes bgpulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.bgdot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 10px;
+}
+.bgchip-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px 6px 4px;
+  cursor: pointer;
+}
+.bgcmd {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono, monospace);
+}
+.bgestate {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bgchip-stop {
+  flex: none;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: none;
+  color: var(--danger);
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.bglog-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.bglog-cmd {
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  word-break: break-all;
+}
+.hint.log-path {
+  word-break: break-all;
+  opacity: 0.7;
+}
+.bglog {
+  margin: 0;
+  max-height: 42vh;
+  overflow: auto;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Суб-агенты (шторка) ──────────────────────────────────────────────────── */
+.sub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.sdot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+  background: var(--muted);
+}
+.sdot.running {
+  background: var(--ok);
+  animation: bgpulse 1.2s ease-in-out infinite;
+}
+.sdot.done {
+  background: var(--accent);
+}
+.sdot.failed {
+  background: var(--danger);
+}
+.row-sub.result {
+  color: var(--ok);
+  white-space: normal;
+}
+.row-sub.error-text {
+  color: var(--danger-text);
+  white-space: normal;
+}
+.sub-chat {
+  border-top: 1px dashed var(--border);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sub-line {
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.sub-line.user {
+  color: var(--text);
+  font-weight: 600;
+}
+.sub-line.assistant {
+  color: var(--text);
+}
+.sub-line.toolcall {
+  color: var(--accent);
+  font-family: var(--mono, monospace);
+}
+.sub-line.toolcall .ok {
+  color: var(--ok);
+}
+.sub-line.toolcall .err {
+  color: var(--danger);
+}
+.sub-line.tool {
+  color: var(--muted);
+  font-family: var(--mono, monospace);
+  padding-left: 10px;
+}
+.sub-line.head {
+  color: var(--muted);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
