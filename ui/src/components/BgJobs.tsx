@@ -120,7 +120,6 @@ export default function BgJobs({ bg }: { bg: BgApi | null }) {
   }, [open]);
 
   if (!bg) return null;
-  if (jobs.length === 0 && !err) return null;
   const running = jobs.filter((j) => j.status === "running");
 
   return (

@@ -1285,6 +1285,7 @@ select:focus {
 }
 
 .pill-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -5230,11 +5231,12 @@ input[type="color"] {
   /* под кнопку отправки, которая стоит внутри поля справа */
   padding-right: 2.5rem;
 }
-/* отправка внутри поля ввода */
-.composer-wrap .send {
+/* отправка внутри поля ввода: справа от текста, по центру высоты поля */
+.composer-wrap > .send {
   position: absolute;
-  right: 0.4rem;
-  bottom: 0.4rem;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 /* шеврон выпадающих списков шапки: при открытом списке разворачивается */

@@ -429,29 +429,33 @@ button.hint:hover {
   color: var(--md-on-surface);
 }
 
-/* send — тот же стиль, что и остальные кнопки композера, но синим */
+/* send — иконка белая; состояние показывает бэк под кнопкой:
+   inactive приглушён, active синий акцент (тема не перекрашивает иконку) */
 .composer .send {
-  background: transparent;
-  border: 1px solid var(--hair);
-  color: var(--blue);
-  border-radius: var(--md-shape-lg);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  color: #fff;
+  border-radius: var(--r-sm);
   box-shadow: none;
+}
+
+.composer .send:not(:disabled) {
+  background: var(--blue);
 }
 
 .composer .send:hover:not(:disabled) {
-  color: var(--blue-2);
-  border-color: var(--hair-2);
-  box-shadow: none;
+  background: var(--blue-2);
+  color: #fff;
 }
 
 .composer .send:disabled {
-  opacity: 0.5;
+  opacity: 1;
   box-shadow: none;
 }
 
 .composer .send.stop {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
+  background: rgba(239, 106, 106, 0.85);
+  color: #fff;
 }
 
 .row2 .icon:hover {

@@ -42,12 +42,12 @@ const done = job({
 });
 
 describe("кнопка «Фон» и флоат-список (BgJobs)", () => {
-  it("пустой список не рисует ничего", async () => {
+  it("пустой список: кнопка «Фон» видна без счётчика и подсветки", async () => {
     const { api } = fakeApi([]);
     const { container } = render(<BgJobs bg={api} />);
-    await waitFor(() => {
-      expect(container.textContent).toBe("");
-    });
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    expect(container.querySelector(".bgbtn-count")).toBeNull();
+    expect(container.querySelector(".bgbtn")!.classList.contains("active")).toBe(false);
   });
 
   it("bg=null не рисует ничего", () => {
