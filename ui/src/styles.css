@@ -1283,6 +1283,19 @@ select:focus {
   padding: 0.7rem 0.5rem 1.1rem;
 }
 
+/* экран «новый чат»: названия чата нет (это ещё не чат); поле ввода по
+   центру экрана, над ним — выбор проекта и профиля */
+.main.newchat {
+  justify-content: center;
+}
+
+.newchat-pick {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-bottom: 0.6rem;
+}
+
 .pill-box {
   position: relative;
   display: flex;

@@ -359,7 +359,8 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByText("начать чат"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBeGreaterThan(0), { timeout: 4000 });
+    // экран «новый чат»: названия чата нет, выбор проекта и профиля над полем ввода
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0), { timeout: 4000 });
 
     // радио раздумий: молния — выкл, мозг — вкл; повторный клик по активному
     // мозгу открывает панель уровней; буква на мозге — уровень
@@ -396,19 +397,23 @@ describe("App mount", () => {
       timeout: 4000,
     });
 
+    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
+      target: { value: "привет" },
+    });
+    fireEvent.click(screen.getByTitle("отправить"));
+
+    // экран «новый чат»: шапки нет (это ещё не чат) — кнопки панели ещё нет
+    expect(screen.queryAllByTitle("панель")).toHaveLength(0);
+
     // кнопка — только svg-иконка, доступна по title (живёт в шапке чата);
     // панель закрыта по умолчанию: клик открывает, второй закрывает, третий открывает снова
+    await waitFor(() => expect(screen.getAllByTitle("панель").length).toBeGreaterThan(0), { timeout: 4000 });
     fireEvent.click(screen.getByTitle("панель"));
     await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
     fireEvent.click(screen.getByTitle("панель"));
     await waitFor(() => expect(document.querySelectorAll(".insp.closed").length).toBe(1));
     fireEvent.click(screen.getByTitle("панель"));
     await waitFor(() => expect(document.querySelectorAll(".insp:not(.closed)").length).toBe(1));
-
-    fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
-      target: { value: "привет" },
-    });
-    fireEvent.click(screen.getByTitle("отправить"));
 
     await waitFor(() => expect(screen.getAllByText(/ход\./).length).toBeGreaterThan(0), { timeout: 12000 });
     expect(screen.getAllByText(/шагов/).length).toBeGreaterThan(0);
@@ -521,7 +526,7 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "секрет хода альфа" },
@@ -571,7 +576,7 @@ describe("App mount", () => {
 
     const pill = () => screen.getByTitle("Модель: поиск по всем провайдерам");
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1), { timeout: 4000 });
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0), { timeout: 4000 });
 
     // черновик: пилла показывает глобальную модель и ЕЁ МОЖНО переключить
     expect(pill().textContent).toContain("llama-3.3-70b");
@@ -601,11 +606,11 @@ describe("App mount", () => {
     const rows = () => document.querySelectorAll(".sessions .card").length;
     const before = rows();
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1), { timeout: 4000 });
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0), { timeout: 4000 });
 
-    // черновик: список не изменился, шапка чата — «Новый чат»
+    // черновик: список не изменился, названия чата нет (это ещё не чат)
     expect(rows()).toBe(before);
-    expect(screen.getByText("Новый чат")).toBeTruthy();
+    expect(screen.queryByText("Новый чат")).toBeNull();
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "первое сообщение" },

@@ -47,6 +47,9 @@ function shortTitle(t: string): string {
 interface Props {
   blocks: Block[];
   running: boolean;
+  /** экран «новый чат»: названия чата ещё нет (это не чат), над полем
+   *  ввода — выбор проекта и профиля; шапка открытого чата скрыта */
+  newChat?: boolean;
   settings: GuiSettings | null;
   error: string | null;
   workspaceName: string | null;
@@ -554,8 +557,55 @@ export default function Chat(p: Props) {
           ? `по общей настройке: ${fallback}`
           : "ничего не слать — решает модель";
 
+  /** меню выбора проекта и меню выбора профиля: общие для шапки открытого
+   *  чата и экрана «новый чат» (выбор над полем ввода) */
+  const wsMenu = (
+    <div className="menu">
+      <button
+        className={p.activeWorkspaceId === null ? "on" : ""}
+        onClick={() => {
+          setPicker(false);
+          p.onPickWorkspace(null);
+        }}
+      >
+        Без проекта
+      </button>
+      {p.workspaces.map((w) => (
+        <button
+          key={w.id}
+          className={w.id === p.activeWorkspaceId ? "on" : ""}
+          onClick={() => {
+            setPicker(false);
+            p.onPickWorkspace(w.id);
+          }}
+        >
+          <span className="gi">{w.icon ?? "⧉"}</span>
+          {w.name}
+        </button>
+      ))}
+    </div>
+  );
+  const profileMenu = (
+    <div className="menu">
+      {p.profiles.map((f) => (
+        <button
+          key={f.id}
+          className={f.id === p.profileId ? "on" : ""}
+          onClick={() => {
+            setProfilePicker(false);
+            p.onPickProfile(f.id);
+          }}
+        >
+          <b>{f.name}</b>
+          <span className="sub">{f.description}</span>
+          <span className="ptl">{f.tools.length ? f.tools.join(" · ") : "все инструменты"}</span>
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <section className="main" style={width.style}>
+    <section className={p.newChat ? "main newchat" : "main"} style={width.style}>
       <div
         className="col-grip"
         role="separator"
@@ -587,6 +637,7 @@ export default function Chat(p: Props) {
           ))}
         </div>
       )}
+      {!p.newChat && (
       <header className="head">
         {/* мокап: плитка проекта + имя + путь под заголовком */}
         <span className="head-tile" aria-hidden="true">
@@ -612,32 +663,7 @@ export default function Chat(p: Props) {
                 <ChevronDownIcon />
               </span>
             </button>
-            {picker && (
-              <div className="menu">
-                <button
-                  className={p.activeWorkspaceId === null ? "on" : ""}
-                  onClick={() => {
-                    setPicker(false);
-                    p.onPickWorkspace(null);
-                  }}
-                >
-                  Без проекта
-                </button>
-                {p.workspaces.map((w) => (
-                  <button
-                    key={w.id}
-                    className={w.id === p.activeWorkspaceId ? "on" : ""}
-                    onClick={() => {
-                      setPicker(false);
-                      p.onPickWorkspace(w.id);
-                    }}
-                  >
-                    <span className="gi">{w.icon ?? "⧉"}</span>
-                    {w.name}
-                  </button>
-                ))}
-              </div>
-            )}
+            {picker && wsMenu}
           </div>
           <div className="pickwrap profile">
             <button
@@ -658,24 +684,7 @@ export default function Chat(p: Props) {
                 </span>
               )}
             </button>
-            {profilePicker && !p.profileLocked && (
-              <div className="menu">
-                {p.profiles.map((f) => (
-                  <button
-                    key={f.id}
-                    className={f.id === p.profileId ? "on" : ""}
-                    onClick={() => {
-                      setProfilePicker(false);
-                      p.onPickProfile(f.id);
-                    }}
-                  >
-                    <b>{f.name}</b>
-                    <span className="sub">{f.description}</span>
-                    <span className="ptl">{f.tools.length ? f.tools.join(" · ") : "все инструменты"}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {profilePicker && !p.profileLocked && profileMenu}
           </div>
           <button
             className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
@@ -693,6 +702,7 @@ export default function Chat(p: Props) {
           </button>
         </div>
       </header>
+      )}
 
       {p.plan && p.plan.steps.length > 0 && (
         <div className="plan-wrap">
@@ -700,7 +710,7 @@ export default function Chat(p: Props) {
         </div>
       )}
 
-      {p.blocks.length === 0 ? (
+      {!p.newChat && (p.blocks.length === 0 ? (
         <div className="blank">
           <h2>О чём поговорим?</h2>
           <p>Открытый чат с проектом. Выбери проект и профиль слева/вверху — профиль задаёт системный промпт и инструменты, потом его не сменить.</p>
@@ -760,9 +770,40 @@ export default function Chat(p: Props) {
         )}
         <MessageNav entries={navEntries} scroller={scroller} />
         </div>
-      )}
+      ))}
 
       <footer className="composer">
+        {/* экран «новый чат»: выбор проекта и профиля прямо над полем ввода */}
+        {p.newChat && (
+          <div className="newchat-pick">
+            <div className="pickwrap">
+              <button
+                className={`pill ${picker ? "open" : ""}`}
+                title="выбор проекта"
+                onClick={() => setPicker((v) => !v)}
+              >
+                {p.workspaceName ?? "выбор проекта"}
+                <span className="chev" aria-hidden="true">
+                  <ChevronDownIcon />
+                </span>
+              </button>
+              {picker && wsMenu}
+            </div>
+            <div className="pickwrap profile">
+              <button
+                className="pill"
+                title="выбор профиля: системный промпт и доступные инструменты"
+                onClick={() => setProfilePicker((v) => !v)}
+              >
+                ⛁ {profileName}
+                <span className="chev" aria-hidden="true">
+                  <ChevronDownIcon />
+                </span>
+              </button>
+              {profilePicker && profileMenu}
+            </div>
+          </div>
+        )}
         <div className="pill-box">
           <QueueList queue={p.queue} onRemove={p.onQueueRemove} onForce={p.onQueueForce} />
           {p.running && (

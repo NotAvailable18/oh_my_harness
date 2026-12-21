@@ -1645,6 +1645,7 @@ export default function App() {
         <Chat
           plan={sessionId ? planMap[sessionId] ?? null : null}
           blocks={blocks}
+          newChat={!sessionId}
         running={running || taskRun}
         settings={viewSettings}
         error={error}
