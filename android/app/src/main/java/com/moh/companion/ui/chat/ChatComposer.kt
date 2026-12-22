@@ -17,8 +17,12 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,7 +43,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moh.companion.net.dto.Attachment
 
-/** Композер: вложения, поле ввода, отправка и «Стоп» во время хода. */
+/** Состояние пикера раздумий для композера (молния/мозг + уровни активной модели). */
+data class ComposerReasoning(
+    val enabled: Boolean,
+    val boltOn: Boolean,
+    val brainOn: Boolean,
+    val selected: String?,
+    val levels: List<Pair<String, String>>,
+    val note: String,
+)
+
+/**
+ * Композер: вложения, поле ввода, отправка и «Стоп» во время хода.
+ * Ряд кнопок над полем: «командная работа», молния/мозг (раздумья), микрофон.
+ */
 @Composable
 fun ChatComposer(
     input: String,
@@ -52,8 +69,17 @@ fun ChatComposer(
     onStop: () -> Unit,
     pickers: AttachmentPickers,
     modifier: Modifier = Modifier,
+    teamWorkOn: Boolean? = null,
+    onToggleTeamWork: (() -> Unit)? = null,
+    reasoning: ComposerReasoning? = null,
+    onReasoningLevel: (String?) -> Unit = {},
+    onReasoningEnabled: (Boolean) -> Unit = {},
+    recording: Boolean = false,
+    recordSeconds: Int = 0,
+    onMic: (() -> Unit)? = null,
 ) {
     val canSend = enabled && (input.isNotBlank() || attachments.isNotEmpty())
+    val showButtonRow = teamWorkOn != null || reasoning != null || onMic != null || recording
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
@@ -70,6 +96,59 @@ fun ChatComposer(
                     attachments.forEachIndexed { index, attachment ->
                         AttachmentChip(attachment, onRemove = { onRemoveAttachment(index) })
                         Spacer(Modifier.width(6.dp))
+                    }
+                }
+            }
+            if (showButtonRow) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                    if (teamWorkOn != null && onToggleTeamWork != null) {
+                        IconButton(onClick = onToggleTeamWork, enabled = enabled) {
+                            Icon(
+                                Icons.Filled.Group,
+                                contentDescription = if (teamWorkOn) "Командная работа: включена" else "Командная работа: выключена",
+                                tint = if (teamWorkOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                    if (reasoning != null) {
+                        // Молния = раздумья выключены для этой модели
+                        IconButton(
+                            onClick = { onReasoningLevel("off") },
+                            enabled = enabled && reasoning.enabled,
+                        ) {
+                            Icon(
+                                Icons.Filled.Bolt,
+                                contentDescription = "Без раздумий",
+                                tint = if (reasoning.boltOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        ReasoningBrain(reasoning, onReasoningLevel, onReasoningEnabled, enabled)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (recording) {
+                        Text(
+                            text = "● ${recordSeconds} с",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                    }
+                    if (onMic != null) {
+                        IconButton(onClick = onMic, enabled = enabled || recording) {
+                            Icon(
+                                if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = if (recording) "Остановить запись" else "Записать голосовое сообщение",
+                                tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -93,6 +172,69 @@ fun ChatComposer(
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Кнопка «мозг»: при выключенных раздумиях включает их (или возвращает уровень),
+ * при включённых — открывает меню уровней. «Авто» убирает выбор — решает модель.
+ */
+@Composable
+private fun ReasoningBrain(
+    reasoning: ComposerReasoning,
+    onLevel: (String?) -> Unit,
+    onEnabled: (Boolean) -> Unit,
+    enabled: Boolean,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = {
+                if (!reasoning.enabled) {
+                    onEnabled(true)
+                } else if (!reasoning.brainOn) {
+                    // возврат к прежнему выбору: сохранённый уровень (не «off») или первый из списка
+                    val prev = reasoning.selected?.takeIf { it.isNotBlank() && it != "off" }
+                    onLevel(prev ?: reasoning.levels.firstOrNull()?.second)
+                } else {
+                    menu = true
+                }
+            },
+            enabled = enabled,
+        ) {
+            Icon(
+                Icons.Filled.Psychology,
+                contentDescription = "Раздумья: ${if (reasoning.brainOn) "включены" else "выключены"}",
+                tint = if (reasoning.brainOn) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(reasoning.note, style = MaterialTheme.typography.labelSmall) },
+                onClick = { menu = false },
+                enabled = false,
+            )
+            DropdownMenuItem(
+                text = { Text("Авто — решает модель") },
+                onClick = {
+                    menu = false
+                    onLevel(null)
+                },
+            )
+            reasoning.levels.forEach { (level, apiValue) ->
+                DropdownMenuItem(
+                    text = { Text(level) },
+                    onClick = {
+                        menu = false
+                        onLevel(apiValue)
+                    },
+                )
             }
         }
     }

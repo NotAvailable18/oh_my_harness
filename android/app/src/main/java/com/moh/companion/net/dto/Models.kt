@@ -37,6 +37,8 @@ data class SessionMeta(
     val profile: String? = null,
     val provider: String? = null,
     val model: String? = null,
+    /** Галка «командная работа» сессии: субагенты разрешены (set_session_subagents). */
+    val subagents: Boolean = false,
 )
 
 @Serializable
@@ -108,6 +110,8 @@ data class GuiSettings(
     @SerialName("show_reasoning") val showReasoning: Boolean = true,
     val pretty: Boolean = false,
     @SerialName("reasoning_mode") val reasoningMode: String? = null,
+    /** Язык ответов: null — на языке обращения, "program" — на языке программы (русский). */
+    val language: String? = null,
     val fake: Boolean = false,
     val stt: SttSettings = SttSettings(),
     val ui: UiPrefs = UiPrefs(),

@@ -26,6 +26,7 @@ function voiceHint(s: GuiSettings | null, model: ModelInfo | null): string {
     : "агент расшифрует запись сам инструментом transcribe";
 }
 import ModelPicker from "./ModelPicker";
+import PhotoLightbox from "./PhotoLightbox";
 import PlanWidget from "./PlanWidget";
 import MessageNav from "./MessageNav";
 import { SkillIcon } from "./SkillIcon";
@@ -35,6 +36,7 @@ import {
   PaperclipIcon,
   SendIcon,
   StopIcon,
+  UserGroupIcon,
   ZapIcon,
 } from "./ComposerIcons";
 import { ChevronDownIcon } from "./NavIcons";
@@ -322,6 +324,8 @@ export default function Chat(p: Props) {
   );
   const [recMs, setRecMs] = useState<number | null>(null);
   const [asking, setAsking] = useState(false);
+  /** просмотр фото в чате: лайтбокс поверх окна (клик по картинке) */
+  const [photo, setPhoto] = useState<{ url: string; name: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** навигация по сообщениям сессии: сообщения пользователя и ответы модели */
@@ -657,7 +661,13 @@ export default function Chat(p: Props) {
               исполняющихся фоновых задач */}
           <BgJobs bg={p.bg ?? null} />
           <div className="pickwrap">
-            <button className={`pill ${picker ? "open" : ""}`} onClick={() => setPicker((v) => !v)}>
+            <button
+              className={`pill ${picker ? "open" : ""}`}
+              onClick={() => {
+                setProfilePicker(false);
+                setPicker((v) => !v);
+              }}
+            >
               {p.workspaceName ?? "Без проекта"}
               <span className="chev" aria-hidden="true">
                 <ChevronDownIcon />
@@ -674,7 +684,10 @@ export default function Chat(p: Props) {
                   ? "Профиль зафиксирован: менять можно только до первого сообщения"
                   : "Профиль: системный промпт и доступные инструменты"
               }
-              onClick={() => setProfilePicker((v) => !v)}
+              onClick={() => {
+                setPicker(false);
+                setProfilePicker((v) => !v);
+              }}
             >
               ⛁ {profileName}
               {/* профиль зафиксирован — выбора раскрытия больше нет */}
@@ -741,6 +754,7 @@ export default function Chat(p: Props) {
                   onPreviewText={p.onPreviewText}
                   onReveal={p.onReveal}
                   onAttMenu={(a, e) => setAttMenu({ x: e.clientX, y: e.clientY, a, composer: null })}
+                  onOpenPhoto={(url, name) => setPhoto({ url, name })}
                   genui={p.settings?.genui ?? null}
                   onGenuiAction={
                     p.settings?.genui?.actions
@@ -780,7 +794,10 @@ export default function Chat(p: Props) {
               <button
                 className={`pill ${picker ? "open" : ""}`}
                 title="выбор проекта"
-                onClick={() => setPicker((v) => !v)}
+                onClick={() => {
+                  setProfilePicker(false);
+                  setPicker((v) => !v);
+                }}
               >
                 {p.workspaceName ?? "выбор проекта"}
                 <span className="chev" aria-hidden="true">
@@ -791,9 +808,12 @@ export default function Chat(p: Props) {
             </div>
             <div className="pickwrap profile">
               <button
-                className="pill"
+                className={`pill ${profilePicker ? "open" : ""}`}
                 title="выбор профиля: системный промпт и доступные инструменты"
-                onClick={() => setProfilePicker((v) => !v)}
+                onClick={() => {
+                  setPicker(false);
+                  setProfilePicker((v) => !v);
+                }}
               >
                 ⛁ {profileName}
                 <span className="chev" aria-hidden="true">
@@ -863,27 +883,6 @@ export default function Chat(p: Props) {
             </div>
           )}
           {(note || !gate.ok) && <div className={`att-note ${gate.ok ? "" : "bad"}`}>⚠ {note ?? gate.why}</div>}
-          {p.onToggleSubagents && (
-            <div
-              className="team-row"
-              title={
-                p.subagentsOn
-                  ? "Модель может делегировать подзадачи суб-агентам (spawn_subagent) и отслеживать итоги"
-                  : "Суб-агенты выключены для этого чата: включи, чтобы модель могла делегировать работу"
-              }
-            >
-              <label className="team-check">
-                <input
-                  type="checkbox"
-                  aria-label="Командная работа (суб-агенты)"
-                  checked={p.subagentsOn === true}
-                  onChange={(e) => p.onToggleSubagents?.(e.target.checked)}
-                />
-                <span>Командная работа</span>
-              </label>
-              <span className="team-model">Суб-агенты: {p.subagentModelLabel ?? "та же, что в чате"}</span>
-            </div>
-          )}
           <div className="composer-wrap">
             {slash && slashCands.length > 0 && (
               <CompletionPopup
@@ -1118,6 +1117,24 @@ export default function Chat(p: Props) {
                 </div>
               )}
             </div>
+            {/* командная работа (суб-агенты): активируемая кнопка в ряду —
+                между мозгом раздумий и пикером модели; выкл/вкл — два цвета */}
+            {p.onToggleSubagents && (
+              <button
+                className={`cbtn teamtog ${p.subagentsOn === true ? "on" : ""}`}
+                aria-label="Командная работа (суб-агенты)"
+                aria-pressed={p.subagentsOn === true}
+                title={
+                  (p.subagentsOn
+                    ? "Командная работа включена: модель делегирует подзадачи суб-агентам (spawn_subagent) и отслеживает итоги"
+                    : "Командная работа выключена: нажми, чтобы модель могла делегировать подзадачи суб-агентам") +
+                  ` · суб-агенты: ${p.subagentModelLabel ?? "та же, что в чате"}`
+                }
+                onClick={() => p.onToggleSubagents?.(p.subagentsOn !== true)}
+              >
+                <UserGroupIcon />
+              </button>
+            )}
             <ModelPicker settings={p.settings} onPick={p.onPickModel} />
             <button
               className={`cbtn mic ${recMs !== null ? "rec" : ""}`}
@@ -1213,6 +1230,9 @@ export default function Chat(p: Props) {
             </button>
           ) : null}
         </div>
+      )}
+      {photo && (
+        <PhotoLightbox url={photo.url} name={photo.name} onClose={() => setPhoto(null)} />
       )}
     </section>
   );
@@ -1366,6 +1386,7 @@ export function BlockView({
   onPreviewText,
   onReveal,
   onAttMenu,
+  onOpenPhoto,
   genui,
   onGenuiAction,
 }: {
@@ -1382,6 +1403,8 @@ export function BlockView({
   onReveal?: (path: string) => void;
   /** ПКМ по вложению таймлайна: открыть контекстное меню (рисуется в Chat) */
   onAttMenu?: (a: Attachment, e: ReactMouseEvent) => void;
+  /** клик по картинке вложения: просмотр фото поверх окна (лайтбокс в Chat) */
+  onOpenPhoto?: (url: string, name: string) => void;
   /** настройки «Карточки» (GenUI): null — дефолты */
   genui?: GenUISettings | null;
   /** отправка действия карточки агенту; null — действия выключены */
@@ -1439,6 +1462,7 @@ export function BlockView({
                 a={a}
                 onPreviewText={onPreviewText}
                 onMenu={onAttMenu}
+                onOpenPhoto={onOpenPhoto}
               />
             ))}
           </div>
@@ -1527,6 +1551,7 @@ export function BlockView({
               a={a}
               onPreviewText={onPreviewText}
               onMenu={onAttMenu}
+              onOpenPhoto={onOpenPhoto}
             />
           ))}
         </div>
@@ -2079,17 +2104,32 @@ function AttView({
   a,
   onPreviewText,
   onMenu,
+  onOpenPhoto,
 }: {
   a: Attachment;
   onPreviewText?: (a: Attachment) => void;
   onMenu?: (a: Attachment, e: ReactMouseEvent) => void;
+  onOpenPhoto?: (url: string, name: string) => void;
 }) {
   const menu = onMenu ? { onContextMenu: (e: ReactMouseEvent) => onMenu(a, e) } : {};
   if (a.kind === "image" && a.data) {
     const url = dataUrl(a);
     return (
       <span className="att-media image" {...menu}>
-        <a href={url} target="_blank" rel="noreferrer" title="открыть в новой вкладке">
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          title={onOpenPhoto ? "увеличить (клик) · ПКМ — меню" : "открыть в новой вкладке"}
+          onClick={
+            onOpenPhoto
+              ? (e) => {
+                  e.preventDefault();
+                  onOpenPhoto(url, a.name);
+                }
+              : undefined
+          }
+        >
           <img src={url} alt={a.name} />
         </a>
         <a className="dl" href={url} download={a.name} title="сохранить файл">

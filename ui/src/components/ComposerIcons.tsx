@@ -1,6 +1,7 @@
 /**
  * Иконки текстового поля (lucide, outline-штрих, stroke=currentColor):
- * скрепка файлов, молния, мозг, микрофон, отправка и квадрат «стоп».
+ * скрепка файлов, молния, мозг, микрофон, отправка, квадрат «стоп» и группа
+ * пользователей («командная работа»).
  * Единая серия для всех кнопок композера — цвет берётся из CSS-свойства color.
  */
 import type { ReactNode } from "react";
@@ -70,6 +71,21 @@ export function BrainIcon({ size }: { size?: number }) {
       <path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517" />
       <path d="M6 18a4 4 0 0 1-2-7.465" />
       <path d="M6.004 5.125a4 4 0 0 0-2.526 5.77" />
+    </StrokeIcon>
+  );
+}
+
+/** «командная работа»: группа пользователей (lucide user-group) —
+ *  переключатель суб-агентов в ряду кнопок композера. */
+export function UserGroupIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size} name="user-group">
+      <path d="M17 21v-1a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v1" />
+      <path d="M19 10h1a2 2 0 0 1 2 2v1" />
+      <path d="M5 10H4a2 2 0 0 0-2 2v1" />
+      <circle cx="12" cy="11" r="3" />
+      <circle cx="18" cy="4" r="2" />
+      <circle cx="6" cy="4" r="2" />
     </StrokeIcon>
   );
 }

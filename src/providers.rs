@@ -501,7 +501,14 @@ pub const MIN_CONTEXT_BUDGET: usize = 1024;
 pub fn context_budget(model: Option<&ModelInfo>, fallback: usize) -> usize {
     match model.and_then(|m| m.context) {
         Some(win) if win >= MIN_CONTEXT_BUDGET => {
-            let reserve = model.and_then(|m| m.max_output).unwrap_or(0);
+            // Резерв на генерацию не может съесть больше четверти окна: иначе
+            // «Максимум токенов генерации» 200000 при окне 262144 схлопывает
+            // бюджет в 62k, и автосжатие начинается почти сразу. Реалистичные
+            // значения (≤ win/4) вычитаются как раньше, без изменений.
+            let reserve = model
+                .and_then(|m| m.max_output)
+                .unwrap_or(0)
+                .min(win / 4);
             win.saturating_sub(reserve).max(MIN_CONTEXT_BUDGET)
         }
         _ => fallback,
@@ -804,6 +811,15 @@ mod tests {
             ..ModelInfo::new("exact")
         };
         assert_eq!(context_budget(Some(&exact), 16_000), MIN_CONTEXT_BUDGET);
+
+        // «Максимум токенов генерации» больше четверти окна не вычитается:
+        // 200000 при окне 262144 больше не схлопывает бюджет в 62k
+        let greedy = ModelInfo {
+            context: Some(262_144),
+            max_output: Some(200_000),
+            ..ModelInfo::new("greedy")
+        };
+        assert_eq!(context_budget(Some(&greedy), 16_000), 262_144 - 65_536);
     }
 
     #[test]

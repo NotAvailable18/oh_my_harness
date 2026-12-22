@@ -13,6 +13,10 @@ import com.moh.companion.net.dto.MohEvent
 import com.moh.companion.net.dto.SessionMeta
 import com.moh.companion.net.dto.SessionMetrics
 import com.moh.companion.net.dto.Workspace
+import com.moh.companion.ui.assistant.VoiceInput
+import com.moh.companion.voice.VoiceFormat
+import com.moh.companion.voice.WavBuilder
+import com.moh.companion.voice.WavRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -22,7 +26,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import java.util.Base64
 
 /**
  * Экран чата. Состояние — [state] (immutable), действия — функции.
@@ -36,6 +44,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val workspaces = container.workspaces
     private val settingsRepo = container.settings
     private val profileRepo = container.profiles
+    private val subagentsRepo = container.subagents
 
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -107,10 +116,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     running = false,
                     metrics = null,
                     report = null,
+                    subagents = emptyList(),
                     error = null,
                     input = "",
                     attachments = emptyList(),
                     sheet = null,
+                    draftTeamWork = false,
                 )
             }
             return
@@ -127,6 +138,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 running = same && it.running,
                 metrics = if (same) it.metrics else null,
                 report = if (same) it.report else null,
+                subagents = if (same) it.subagents else emptyList(),
                 error = null,
                 input = "",
                 attachments = emptyList(),
@@ -136,6 +148,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         openJob = viewModelScope.launch {
             loadSnapshot(ws.id, sid, fresh = false)
             loadPendingAsks(sid)
+            refreshSubagents(ws.id, sid)
             _state.update { s -> if (s.sid == sid) s.copy(timelineLoading = false) else s }
         }
     }
@@ -182,6 +195,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     running = false,
                     metrics = null,
                     report = null,
+                    subagents = emptyList(),
                 )
             } else {
                 s.copy(groups = groups)
@@ -282,6 +296,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val existingSid = s.sid
         val draftProfile = s.draftProfile
         val draftModel = s.draftModel
+        val draftTeamWork = s.draftTeamWork
         _state.update {
             it.copy(
                 input = "",
@@ -305,9 +320,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         )
                     }
                     sid = created.id
+                    if (draftTeamWork) {
+                        // галка черновика применяется после создания сессии
+                        soft { call { sessions.setSessionSubagents(ws.id, created.id, true) } }
+                    }
                     _state.update { st ->
                         if (st.sid == null && st.draft && st.workspace?.id == ws.id) {
-                            st.copy(sid = created.id, draft = false, meta = created)
+                            st.copy(
+                                sid = created.id,
+                                draft = false,
+                                meta = if (draftTeamWork) created.copy(subagents = true) else created,
+                                draftTeamWork = false,
+                            )
                         } else {
                             st
                         }
@@ -366,16 +390,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun markLocalAnswer(callId: String, itemId: String, text: String) {
         _state.update { s ->
-            val questions = s.live.questions.map { q ->
-                if (q.callId != callId) {
-                    q
-                } else {
-                    q.copy(items = q.items.map { entry ->
+            val elements = s.live.elements.map { el ->
+                if (el is LiveElement.Question && el.callId == callId) {
+                    el.copy(items = el.items.map { entry ->
                         if (entry.item.id == itemId && entry.answer == null) entry.copy(answer = text) else entry
                     })
+                } else {
+                    el
                 }
             }
-            s.copy(live = s.live.copy(questions = questions))
+            s.copy(live = s.live.copy(elements = elements))
         }
     }
 
@@ -399,6 +423,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             val wsId = _state.value.workspace?.id ?: return
             reloadSession(wsId, sid, fresh = true)
+            refreshSubagents(wsId, sid)
             return
         }
         val now = System.currentTimeMillis()
@@ -463,8 +488,31 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } else {
                 val known = s.live.questions.map { it.callId }.toSet()
                 val fresh = open.filter { it.callId !in known }
-                if (fresh.isEmpty()) s else s.copy(running = true, live = s.live.copy(questions = s.live.questions + fresh))
+                if (fresh.isEmpty()) {
+                    s
+                } else {
+                    s.copy(
+                        running = true,
+                        live = s.live.copy(
+                            elements = s.live.elements + fresh.map { ask ->
+                                LiveElement.Question("question-${ask.callId}", ask.callId, ask.items)
+                            },
+                        ),
+                    )
+                }
             }
+        }
+    }
+
+    /**
+     * Субагенты открытой сессии (делегаты, породённые spawn_subagent).
+     * Ошибку молча пропускаем: полоска вспомогательная, экран «Суб-агенты» опрашивает реестр сам.
+     */
+    private fun refreshSubagents(workspaceId: String, sid: String) {
+        viewModelScope.launch {
+            val list = soft { call { subagentsRepo.list(workspaceId) } }.orEmpty()
+            val mine = list.filter { it.parentSession == sid }
+            _state.update { s -> if (s.sid == sid) s.copy(subagents = mine) else s }
         }
     }
 
@@ -540,13 +588,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.profiles.isEmpty()) loadProfiles()
     }
 
+    /** Настройки нужны композеру (пикер раздумий, режим микрофона): грузить, если ещё не загружены. */
+    fun ensureSettings() {
+        val s = _state.value
+        if (s.settings == null && !s.settingsLoading) loadSettings()
+    }
+
     fun loadSettings() {
         if (_state.value.settingsLoading) return
         _state.update { it.copy(settingsLoading = true, settingsError = null) }
         viewModelScope.launch {
             try {
                 val settings = call { settingsRepo.getSettings() }
-                _state.update { it.copy(settings = settings, settingsLoading = false) }
+                // сырые настройки нужны пикеру раздумий: правим reasoning_selected, не теряя поля
+                val raw = soft { call { settingsRepo.getSettingsRaw() } }
+                _state.update { it.copy(settings = settings, settingsRaw = raw, settingsLoading = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -636,6 +692,171 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 postError(ChatLogic.describeError(e))
             }
         }
+    }
+
+    // ── Командная работа, раздумья, микрофон ────────────────────────────────
+
+    /**
+     * Галка «командная работа»: у сессии — флаг мета-строки (сервер), у черновика —
+     * локальное состояние, применится при создании сессии в [send].
+     */
+    fun toggleTeamWork() {
+        val s = _state.value
+        val ws = s.workspace ?: return
+        val next = !s.teamWorkOn
+        val sid = s.sid
+        if (sid == null) {
+            _state.update { it.copy(draftTeamWork = next) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                call { sessions.setSessionSubagents(ws.id, sid, next) }
+                _state.update { st -> if (st.sid == sid) st.copy(meta = st.meta?.copy(subagents = next)) else st }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                postError(ChatLogic.describeError(e))
+            }
+        }
+    }
+
+    /** Снимок пикера раздумий для композера (молния/мозг + уровни активной модели). */
+    fun reasoningPicker(): ReasoningPicker {
+        val s = _state.value
+        val raw = s.settingsRaw ?: return ChatLogic.reasoningPicker(null, null, null).copy(fallback = s.settings?.reasoningMode)
+        val (pid, mid) = currentModelIds(s, raw)
+        return ChatLogic.reasoningPicker(raw, pid, mid)
+    }
+
+    /** Ставит уровень раздумий активной модели; null — «авто» (решает модель). */
+    fun setReasoningLevel(level: String?) = editModelSettings { raw, pid, mid ->
+        ChatLogic.withReasoningSelected(raw, pid, mid, level)
+    }
+
+    /** Вкл/выкл раздумий активной модели целиком (выкл — уровень «off»). */
+    fun setReasoningEnabled(on: Boolean) = editModelSettings { raw, pid, mid ->
+        ChatLogic.withReasoningEnabled(raw, pid, mid, on)
+    }
+
+    /** Активная модель: мета сессии → черновик → настройки → первый провайдер в raw. */
+    private fun currentModelIds(s: ChatUiState, raw: JsonObject): Pair<String?, String?> {
+        val pid = s.meta?.provider ?: s.draftModel?.providerId ?: s.settings?.activeProvider?.takeIf { it.isNotBlank() }
+        val mid = s.meta?.model ?: s.draftModel?.modelId ?: s.settings?.selectedModel
+        return ChatLogic.reasoningTargets(raw, pid, mid)
+    }
+
+    private fun editModelSettings(edit: (JsonObject, String, String) -> JsonObject) {
+        viewModelScope.launch {
+            val s = _state.value
+            val raw = s.settingsRaw ?: soft { call { settingsRepo.getSettingsRaw() } }
+            if (raw == null) {
+                postError("Настройки не загружены. Проверьте связь с ПК.")
+                return@launch
+            }
+            val (pid, mid) = currentModelIds(s, raw)
+            if (pid == null || mid == null) {
+                postError("Сначала выберите модель в шапке чата.")
+                return@launch
+            }
+            try {
+                val next = edit(raw, pid, mid)
+                call { settingsRepo.saveSettings(next) }
+                // перечитываем: сервер мог нормализовать поля
+                val rawOut = soft { call { settingsRepo.getSettingsRaw() } } ?: next
+                val typed = soft { call { settingsRepo.getSettings() } }
+                _state.update { st -> st.copy(settingsRaw = rawOut, settings = typed ?: st.settings) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                postError(ChatLogic.describeError(e))
+            }
+        }
+    }
+
+    private var recorder: WavRecorder? = null
+    private var ticker: Job? = null
+
+    /** Запись начата. Разрешение RECORD_AUDIO проверяет UI до вызова. */
+    fun startRecording() {
+        val s = _state.value
+        if (recorder != null || s.recording) return
+        val rec = WavRecorder(viewModelScope)
+        try {
+            rec.start()
+        } catch (e: Exception) {
+            postError("Микрофон недоступен: ${e.message ?: "неизвестная ошибка"}")
+            return
+        }
+        recorder = rec
+        val startedAt = System.currentTimeMillis()
+        _state.update { it.copy(recording = true, recordSeconds = 0, error = null) }
+        ticker = viewModelScope.launch {
+            while (isActive) {
+                delay(1000)
+                val seconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt()
+                _state.update { st -> st.copy(recordSeconds = seconds) }
+                if (seconds >= VoiceFormat.MAX_SECONDS) {
+                    stopRecording()
+                    break
+                }
+            }
+        }
+    }
+
+    /**
+     * Запись закончена. Режим «insert» — расшифровка в поле ввода (текст можно поправить),
+     * иначе WAV уходит вложением к сообщению.
+     */
+    fun stopRecording(cancelled: Boolean = false) {
+        val rec = recorder ?: return
+        recorder = null
+        ticker?.cancel()
+        ticker = null
+        _state.update { it.copy(recording = false, recordSeconds = 0) }
+        viewModelScope.launch {
+            val pcm = rec.stop()
+            if (cancelled) return@launch
+            if (VoiceInput.isTooShort(pcm.size)) {
+                postError("Запись слишком короткая. Удерживайте кнопку дольше.")
+                return@launch
+            }
+            val wavBase64 = Base64.getEncoder().encodeToString(WavBuilder.build(pcm))
+            val mode = _state.value.settings?.stt?.mode ?: "insert"
+            if (mode == "insert") {
+                try {
+                    val result = call { container.voice.transcribe(wavBase64) }
+                    _state.update { st ->
+                        st.copy(input = if (st.input.isBlank()) result.text.trim() else st.input.trimEnd() + "\n" + result.text.trim())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    postError(ChatLogic.describeError(e))
+                }
+            } else {
+                addAttachment(
+                    Attachment(
+                        kind = "audio",
+                        name = "voice-${System.currentTimeMillis()}.wav",
+                        mime = "audio/wav",
+                        size = wavBase64.length.toLong(),
+                        data = wavBase64,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun reportMicDenied() {
+        postError("Нет доступа к микрофону. Разрешите его в настройках телефона.")
+    }
+
+    override fun onCleared() {
+        ticker?.cancel()
+        recorder?.abort()
+        recorder = null
+        super.onCleared()
     }
 
     // ── Ввод, вложения, листы, ошибки ────────────────────────────────────────

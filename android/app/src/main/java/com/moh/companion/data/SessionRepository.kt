@@ -57,6 +57,14 @@ class SessionRepository(private val http: MohHttp) {
             put("model_id", modelId)
         })
 
+    /** Галка «командная работа»: разрешить сессии спавнить субагентов. */
+    suspend fun setSessionSubagents(workspaceId: String, sessionId: String, enabled: Boolean): Boolean =
+        http.call("set_session_subagents", buildJsonObject {
+            put("workspace_id", workspaceId)
+            put("session_id", sessionId)
+            put("enabled", enabled)
+        })
+
     private fun sessionBody(workspaceId: String, sessionId: String) = buildJsonObject {
         put("workspace_id", workspaceId)
         put("session_id", sessionId)

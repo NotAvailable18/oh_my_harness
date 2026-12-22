@@ -1,6 +1,11 @@
 //! Tauri 2 shell: the Rust core stays the source of truth, the frontend renders.
 //! Every agent event is mirrored to the webview as `moh://event`.
 
+// GUI-приложение: не аллоцировать консольное окно при запуске (иначе висит
+// пустая консоль рядом с окном). Если логи нужны — запускать с перенаправлением
+// stdout/stderr в файл.
+#![windows_subsystem = "windows"]
+
 use harness::agent::{self, StreamEvent};
 use harness::config::{data_root, discover_root, gui_dir, migrate_gui, Config};
 use harness::profiles::{self, Profile};
@@ -1542,6 +1547,7 @@ fn event_payload(ev: &StreamEvent<'_>) -> Value {
             "ms": ms
         }),
         StreamEvent::TurnEnd { stats } => json!({"type": "turn_end", "stats": stats}),
+        StreamEvent::AgentMedia { items } => json!({"type": "agent_media", "media": items}),
     }
 }
 

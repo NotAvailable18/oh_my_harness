@@ -2,6 +2,7 @@ package com.moh.companion.ui
 
 import android.app.Activity
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -36,6 +37,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.toRoute
 import com.moh.companion.ui.assistant.AssistantScreen
 import com.moh.companion.ui.bg.BgScreen
 import com.moh.companion.ui.chat.ChatScreen
@@ -110,6 +112,12 @@ fun MainScaffold() {
                 }
             }
         },
+        // Внешний Scaffold не добавляет системные инсеты контенту: внутренние экраны сами
+        // обрабатывают верх (свой TopAppBar), а низ уже покрыт измеренной высотой bottomBar
+        // (NavigationBar включает в неё инсет системной навигации). Если оставить дефолтные
+        // systemBars, высота статус-бара учитывается дважды и топпбар всех экранов опускается
+        // на неё повторно.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (useRail) {
@@ -129,7 +137,9 @@ fun MainScaffold() {
                 startDestination = ChatRoute,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             ) {
-                composable<ChatRoute> { ChatScreen() }
+                composable<ChatRoute> {
+                    ChatScreen(onSubagents = { wsId -> nav.navigate(SubAgentsRoute(wsId)) })
+                }
                 composable<AssistantRoute> { AssistantScreen() }
                 composable<TasksRoute> { TasksScreen() }
                 composable<NotesRoute> { NotesScreen() }
@@ -138,7 +148,7 @@ fun MainScaffold() {
                         onProjects = { nav.navigate(ProjectsRoute) },
                         onProfiles = { nav.navigate(ProfilesRoute) },
                         onBg = { nav.navigate(BgRoute) },
-                        onSubagents = { nav.navigate(SubAgentsRoute) },
+                        onSubagents = { nav.navigate(SubAgentsRoute()) },
                         onSettings = { nav.navigate(SettingsRoute) },
                         onNotifications = { nav.navigate(NotificationSettingsRoute) },
                         onDevices = { nav.navigate(DevicesRoute) },
@@ -147,7 +157,10 @@ fun MainScaffold() {
                 composable<ProjectsRoute> { ProjectsScreen(onBack = { nav.popBackStack() }) }
                 composable<ProfilesRoute> { ProfilesScreen(onBack = { nav.popBackStack() }) }
                 composable<BgRoute> { BgScreen(onBack = { nav.popBackStack() }) }
-                composable<SubAgentsRoute> { SubAgentsScreen(onBack = { nav.popBackStack() }) }
+                composable<SubAgentsRoute> {
+                    val wsId = nav.currentBackStackEntry?.toRoute<SubAgentsRoute>()?.workspaceId
+                    SubAgentsScreen(onBack = { nav.popBackStack() }, workspaceId = wsId)
+                }
                 composable<SettingsRoute> {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },

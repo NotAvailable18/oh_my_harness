@@ -2,7 +2,6 @@ package com.moh.companion.ui.subagents
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +56,7 @@ private val DoneColor = Color(0xFF8B5CF6)
 private val FailedColor = Color(0xFFFF5B6A)
 private val StoppedColor = Color(0xFF9E9E9E)
 
-private fun statusColor(status: String): Color = when (status) {
+internal fun statusColor(status: String): Color = when (status) {
     "running" -> RunningColor
     "done" -> DoneColor
     "failed" -> FailedColor
@@ -75,11 +74,16 @@ private fun statusLabel(status: String): String = when (status) {
 /** Раздел «Суб-агенты»: делегаты проекта (командная работа), чат и остановка. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SubAgentsScreen(onBack: () -> Unit) {
+fun SubAgentsScreen(onBack: () -> Unit, workspaceId: String? = null) {
     val container = LocalAppContainer.current
     val vm: SubAgentsViewModel = viewModel(factory = viewModelFactory { initializer { SubAgentsViewModel(container) } })
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+
+    // Переход с полоски чата: открыть проект, которому принадлежит сессия.
+    LaunchedEffect(workspaceId) {
+        workspaceId?.let { vm.selectWorkspace(it) }
+    }
 
     LaunchedEffect(state.message) {
         val text = state.message ?: return@LaunchedEffect
@@ -107,7 +111,9 @@ fun SubAgentsScreen(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (state.workspaces.isNotEmpty()) {
                 LazyRow(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    // Сам прокручивается; horizontalScroll сверху давал бесконечные
+                    // ограничения и ронял экран при непустом списке проектов.
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(state.workspaces, key = { it.id }) { ws ->

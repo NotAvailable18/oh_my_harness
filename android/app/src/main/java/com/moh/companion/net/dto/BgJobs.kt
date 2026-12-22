@@ -37,6 +37,8 @@ data class Subagent(
     @SerialName("prompt_tokens") val promptTokens: Long = 0,
     @SerialName("completion_tokens") val completionTokens: Long = 0,
     val messages: Int = 0,
+    /** Сессия, породившая делегата; по ней полоска чата находит своих субагентов. */
+    @SerialName("parent_session") val parentSession: String? = null,
 )
 
 /** Строка чата суб-агента: реплика, вызов инструмента или заголовок среза. */

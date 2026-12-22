@@ -273,32 +273,38 @@ describe("командная работа (суб-агенты) у композ�
     onCompact: () => {},
   };
 
-  it("чекбокс включает командную работу и показывает модель суб-агентов", () => {
+  it("кнопка «командная работа»: клик переключает, состояние видно по классу и подсказке", () => {
     const toggled: boolean[] = [];
+    const onToggle = (v: boolean) => toggled.push(v);
     const { rerender } = render(
       <Chat
         {...base}
         subagentsOn={false}
         subagentModelLabel="Облако · llama-3.3"
-        onToggleSubagents={(v) => toggled.push(v)}
+        onToggleSubagents={onToggle}
       />,
     );
-    const box = screen.getByRole("checkbox", { name: /командная работа/i }) as HTMLInputElement;
-    expect(box.checked).toBe(false);
-    // подпись модели — справа в строке композера
-    expect(screen.getByText(/суб-агенты: облако · llama-3\.3/i)).toBeTruthy();
-    fireEvent.click(box);
+    const btn = screen.getByRole("button", { name: /командная работа/i });
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.className).not.toContain("on");
+    // модель суб-агентов — в подсказке кнопки
+    expect(btn.getAttribute("title")).toContain("llama-3.3");
+    fireEvent.click(btn);
     expect(toggled).toEqual([true]);
     // перерисовка с включённым флагом и моделью «как в чате»
-    rerender(<Chat {...base} subagentsOn={true} subagentModelLabel={null} onToggleSubagents={() => {}} />);
-    expect((screen.getByRole("checkbox", { name: /командная работа/i }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText(/та же, что в чате/i)).toBeTruthy();
+    rerender(<Chat {...base} subagentsOn={true} subagentModelLabel={null} onToggleSubagents={onToggle} />);
+    const on = screen.getByRole("button", { name: /командная работа/i });
+    expect(on.getAttribute("aria-pressed")).toBe("true");
+    expect(on.className).toContain("on");
+    expect(on.getAttribute("title")).toContain("та же, что в чате");
+    // повторный клик выключает
+    fireEvent.click(on);
+    expect(toggled).toEqual([true, false]);
   });
 
-  it("без onToggleSubagents строка не рисуется", () => {
+  it("без onToggleSubagents кнопка не рисуется", () => {
     render(<Chat {...base} subagentsOn={false} />);
-    expect(screen.queryByRole("checkbox", { name: /командная работа/i })).toBeNull();
-    expect(screen.queryByText(/суб-агенты:/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /командная работа/i })).toBeNull();
   });
 
   it("радио раздумий: молния выключает, мозг возвращает уровень, второй клик открывает панель", () => {
@@ -574,5 +580,80 @@ describe("вложения: @путь в композере и ПКМ-меню",
     fireEvent.contextMenu(chip);
     fireEvent.click(screen.getByText("Удалить"));
     await waitFor(() => expect(screen.queryByText("a.txt")).toBeNull());
+  });
+});
+
+describe("пикеры экрана «новый чат»: стрелка профиля и взаимное закрытие", () => {
+  /** минимальный набор пропсов Чата: лента пуста, один проект и один профиль */
+  const base = {
+    blocks: [] as Block[],
+    running: false,
+    settings: null,
+    error: null,
+    workspaceName: "Проект",
+    workspacePath: null,
+    workspaceIcon: null,
+    sessionTitle: null,
+    panelOpen: false,
+    workspaces: [{ id: "w1", name: "Проект", path: "D:\\x", added_at: "2026-12-21" }],
+    activeWorkspaceId: "w1",
+    profiles: [
+      { id: "pr1", name: "Профиль 1", description: "описание", prompt: null, tools: ["read_file"], builtin: false },
+    ],
+    profileId: "pr1",
+    profileLocked: false,
+    onSend: () => {},
+    queue: [],
+    onEnqueue: () => {},
+    onQueueRemove: () => {},
+    onQueueForce: () => {},
+    onAbort: () => {},
+    onOpenSettings: () => {},
+    onTogglePanel: () => {},
+    onReasoningMode: () => {},
+    onReasoningLevel: () => {},
+    onReasoningEnabled: () => {},
+    onToggleShowReasoning: () => {},
+    onPickWorkspace: () => {},
+    onPickProfile: () => {},
+    onPickModel: () => {},
+    mic: null,
+    readImage: null,
+    metrics: null,
+    report: null,
+    onReport: () => {},
+    onCompact: () => {},
+  };
+
+  it("пилюля профиля получает класс open при раскрытии меню (стрелка разворачивается)", () => {
+    const { container } = render(<Chat {...base} newChat />);
+    const prPill = screen.getByTitle(/выбор профиля/);
+    fireEvent.click(prPill);
+    expect(prPill.className).toContain("open");
+    expect(container.querySelectorAll(".pickwrap.profile .menu").length).toBe(1);
+    fireEvent.click(prPill);
+    expect(prPill.className).not.toContain("open");
+    expect(container.querySelectorAll(".pickwrap.profile .menu").length).toBe(0);
+  });
+
+  it("открытие одного пикера закрывает другой — меню не висят друг на друге", () => {
+    const { container } = render(<Chat {...base} newChat />);
+    const wsPill = screen.getByTitle("выбор проекта");
+    const prPill = screen.getByTitle(/выбор профиля/);
+    const wsMenus = () => container.querySelectorAll(".newchat-pick .pickwrap:not(.profile) .menu").length;
+    const prMenus = () => container.querySelectorAll(".pickwrap.profile .menu").length;
+
+    fireEvent.click(prPill);
+    expect(prMenus()).toBe(1);
+    // открытие проекта закрывает профиль
+    fireEvent.click(wsPill);
+    expect(prMenus()).toBe(0);
+    expect(wsMenus()).toBe(1);
+    expect(wsPill.className).toContain("open");
+    expect(prPill.className).not.toContain("open");
+    // и обратно: профиль открывается и гасит проект
+    fireEvent.click(prPill);
+    expect(prMenus()).toBe(1);
+    expect(wsMenus()).toBe(0);
   });
 });

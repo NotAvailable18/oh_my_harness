@@ -564,6 +564,9 @@ export type MohEvent =
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
   | { type: "round_end"; round: number; stats: TurnStats; sid?: string }
   | { type: "turn_end"; stats: TurnStats; sid?: string }
+  /** медиа, прикреплённое агентом через attach_file в этом ходу: привязывается
+   *  к последнему ответу — живой аналог мета-строки сессии при replay */
+  | { type: "agent_media"; media: Attachment[]; sid?: string }
   /** папки скилов изменились на диске: реестр пересканирован, UI можно обновить */
   | { type: "skills_changed"; sid?: string }
   /** событие реестра суб-агентов: spawn/status/chat/send/wait/stop из цикла главной модели */

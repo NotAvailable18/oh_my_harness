@@ -63,6 +63,10 @@ pub enum StreamEvent<'a> {
     TurnEnd {
         stats: &'a TurnStats,
     },
+    /// Медиа, прикреплённое агентом через attach_file в этом ходу: GUI привязывает
+    /// его к последнему ответу — живой аналог мета-строки сессии при replay.
+    /// items — полные вложения (kind/name/mime/size/data base64), прочитанные из media/.
+    AgentMedia { items: Vec<Value> },
 }
 
 /// Один запрос к модели: раздумья закрываются, как только начинается ответ.
@@ -381,13 +385,13 @@ pub async fn run_turn(
 
         if res.finish == "cancelled" {
             sink(StreamEvent::Notice("ход остановлен по запросу"));
-            push_agent_media(session, &agent_media)?;
+            push_agent_media(session, &agent_media, &cfg.media_dir, sink)?;
             finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
 
         if res.tool_calls.is_empty() {
-            push_agent_media(session, &agent_media)?;
+            push_agent_media(session, &agent_media, &cfg.media_dir, sink)?;
             finish_turn(session, &mut stats, turn_started, sink)?;
             return Ok(());
         }
@@ -706,7 +710,7 @@ pub async fn run_turn(
     session.push(assistant_message(&res))?;
     // медиа, прикреплённое агентом через attach_file: служебная строка после ответа —
     // GUI привяжет её к этому answer-блоку и нарисует вложение под ответом
-    push_agent_media(session, &agent_media)?;
+    push_agent_media(session, &agent_media, &cfg.media_dir, sink)?;
 
     finish_turn(session, &mut stats, turn_started, sink)?;
     Ok(())
@@ -806,7 +810,14 @@ fn attach_media_out(out: &str) -> Option<(String, String)> {
 /// Служебная `meta`-строка для медиа, прикреплённого агентом через attach_file:
 /// в запрос не попадает (нет `role`), GUI привязывает её к последнему ответу
 /// (session.rs::timeline_blocks) — вложение рисуется под ответом агента.
-fn push_agent_media(session: &mut Session, media: &[(String, String)]) -> Result<()> {
+/// Заодно событие AgentMedia: GUI рисует вложение под ответом и в живом ходу,
+/// не дожидаясь повторного открытия сессии.
+fn push_agent_media(
+    session: &mut Session,
+    media: &[(String, String)],
+    media_dir: &std::path::Path,
+    sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
+) -> Result<()> {
     if media.is_empty() {
         return Ok(());
     }
@@ -816,6 +827,35 @@ fn push_agent_media(session: &mut Session, media: &[(String, String)]) -> Result
             .iter()
             .map(|(p, n)| json!({ "path": p, "name": n }))
             .collect::<Vec<_>>()
+    }))?;
+    let items: Vec<Value> = media
+        .iter()
+        .filter_map(|(rel, name)| agent_media_item(media_dir, rel, name))
+        .collect();
+    if !items.is_empty() {
+        sink(StreamEvent::AgentMedia { items });
+    }
+    Ok(())
+}
+
+/// Файл media/ → вложение для события AgentMedia: тот же вид, что строит
+/// timeline_blocks при replay (kind/mime по расширению, base64). None — файла
+/// нет или расширение неизвестно: GUI тогда ничего не привяжет, как и в истории.
+fn agent_media_item(media_dir: &std::path::Path, rel: &str, name: &str) -> Option<Value> {
+    use base64::Engine;
+    let file = media_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let bytes = std::fs::read(&file).ok()?;
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mime = crate::session::mime_of_ext(&ext)?;
+    Some(json!({
+        "kind": if mime.starts_with("audio") { "audio" } else { "image" },
+        "name": name,
+        "mime": mime,
+        "size": bytes.len(),
+        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
     }))
 }
 
@@ -890,5 +930,50 @@ mod tests {
         // текст и ошибка — медиа нет
         assert_eq!(attach_media_out("Файл прикреплён: a.rs (text) — путь: C:\\a.rs"), None);
         assert_eq!(attach_media_out("ERROR: файл не прикреплён"), None);
+    }
+
+    #[test]
+    fn push_agent_media_writes_meta_line_and_emits_event() {
+        use base64::Engine;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/agent-media");
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+            .unwrap();
+        std::fs::write(dir.join("media").join("20260101-000000.000_shot.png"), &png).unwrap();
+        let mut session = Session::load(dir.join("s.jsonl")).unwrap();
+        let mut events: Vec<Vec<Value>> = Vec::new();
+        push_agent_media(
+            &mut session,
+            &[("media/20260101-000000.000_shot.png".to_string(), "shot.png".to_string())],
+            &dir,
+            &mut |ev| {
+                if let StreamEvent::AgentMedia { items } = ev {
+                    events.push(items.clone());
+                }
+            },
+        )
+        .unwrap();
+        // мета-строка сессии — для replay, событие — для живого хода
+        let meta = session.messages.last().unwrap();
+        assert_eq!(meta["type"], "meta");
+        assert_eq!(meta["media"][0]["name"], "shot.png");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].len(), 1);
+        assert_eq!(events[0][0]["kind"], "image");
+        assert_eq!(events[0][0]["mime"], "image/png");
+        assert_eq!(events[0][0]["name"], "shot.png");
+        assert!(events[0][0]["data"].as_str().unwrap().len() > 8);
+        // пустое медиа — ни строки, ни события
+        let before = session.messages.len();
+        let mut events2: Vec<Vec<Value>> = Vec::new();
+        push_agent_media(&mut session, &[], &dir, &mut |ev| {
+            if let StreamEvent::AgentMedia { items } = ev {
+                events2.push(items);
+            }
+        })
+        .unwrap();
+        assert_eq!(session.messages.len(), before);
+        assert!(events2.is_empty());
     }
 }

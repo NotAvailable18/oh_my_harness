@@ -195,7 +195,8 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+    // экран «новый чат»: выбор проекта и профиля над полем ввода
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },
@@ -237,7 +238,8 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+    // экран «новый чат»: выбор проекта и профиля над полем ввода
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0));
 
     // хода ещё не было: ни строки метрик, ни строки «Метрики» на Start
     expect(document.querySelectorAll(".statbar")).toHaveLength(0);
@@ -280,7 +282,8 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+    // экран «новый чат»: выбор проекта и профиля над полем ввода
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },
@@ -311,7 +314,8 @@ describe("App mount", () => {
     fireEvent.click(card);
     await waitFor(() => expect(screen.getAllByText(/Сессии/i).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByTitle("Создать сессию"));
-    await waitFor(() => expect(screen.getAllByText(/О чём поговорим\?/).length).toBe(1));
+    // экран «новый чат»: выбор проекта и профиля над полем ввода
+    await waitFor(() => expect(screen.getAllByTitle("выбор проекта").length).toBeGreaterThan(0));
 
     fireEvent.change(screen.getByPlaceholderText("Написать сообщение… — Enter"), {
       target: { value: "привет" },

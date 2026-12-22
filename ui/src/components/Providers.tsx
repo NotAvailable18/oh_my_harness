@@ -341,7 +341,8 @@ export default function Providers(p: Props) {
                   min={256}
                   step={256}
                   value={m.max_output ?? ""}
-                  placeholder="131072"
+                  placeholder="16384"
+                  title="Реальный лимит ответа модели. Не ставь значение ближе четверти окна контекста — оно вычитается из бюджета истории."
                   onChange={(e) => patchModel(i, (x) => ({ ...x, max_output: Number(e.target.value) || null }))}
                 />
               </div>

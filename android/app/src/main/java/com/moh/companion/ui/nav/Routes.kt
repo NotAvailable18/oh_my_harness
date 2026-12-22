@@ -17,7 +17,8 @@ import kotlinx.serialization.Serializable
 @Serializable object ProjectsRoute
 @Serializable object ProfilesRoute
 @Serializable object BgRoute
-@Serializable object SubAgentsRoute
+/** Суб-агенты; workspaceId подставляет проект из чата, null — первый проект (как раньше). */
+@Serializable data class SubAgentsRoute(val workspaceId: String? = null)
 @Serializable object SettingsRoute
 @Serializable object NotificationSettingsRoute
 @Serializable object EventLogRoute

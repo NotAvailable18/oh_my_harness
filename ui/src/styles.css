@@ -3878,37 +3878,6 @@ input[type="color"] {
   color: #fca5a5;
 }
 
-/* строка командной работы в композере: чекбокс суб-агентов + подпись модели */
-.team-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.1rem 0 0.35rem;
-  font-size: 11px;
-  color: var(--text-2);
-}
-
-.team-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  cursor: pointer;
-  user-select: none;
-}
-
-.team-check input {
-  accent-color: var(--accent);
-}
-
-.team-model {
-  margin-left: auto;
-  min-width: 0;
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .icon {
   flex: none;
   width: 2rem;
@@ -4043,6 +4012,20 @@ input[type="color"] {
 .cbtn:hover {
   color: var(--text);
   border-color: var(--hair-2);
+}
+
+/* переключатель командной работы (суб-агенты) в ряду кнопок композера:
+   выключен — приглушённый цвет, включён — акцентная рамка, фон и свечение иконки */
+.cbtn.teamtog {
+  color: var(--text-3);
+}
+.cbtn.teamtog.on {
+  border-color: var(--accent);
+  background: rgba(124, 108, 240, 0.16);
+  color: var(--text);
+}
+.cbtn.teamtog.on svg {
+  filter: drop-shadow(0 0 4px rgba(157, 143, 251, 0.7));
 }
 
 /* обзор файлов в правой панели: список заполняет высоту вкладки */
@@ -4504,6 +4487,46 @@ input[type="color"] {
   color: var(--text-2);
   white-space: pre-wrap;
   margin-top: 0.3rem;
+}
+
+/* лайтбокс фото: оверлей поверх окна (клик по картинке в таймлайне) */
+.photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  cursor: zoom-out;
+}
+
+.photo-lightbox img {
+  max-width: 100%;
+  max-height: 88vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #000;
+}
+
+.photo-lightbox-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #eee;
+  font: 12px var(--mono);
+}
+
+.photo-lightbox-close {
+  background: none;
+  border: 1px solid var(--hair-2, #555);
+  color: #eee;
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
 }
 
 /* карточка вопроса (ask_user): варианты модели + всегда последний «свой вариант» */

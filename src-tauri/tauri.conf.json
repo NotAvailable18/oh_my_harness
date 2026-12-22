@@ -11,6 +11,9 @@
   },
   "app": {
     "withGlobalTauri": true,
+    "appDirectoriesOverride": {
+      "localData": "webview2-data"
+    },
     "windows": [
       {
         "title": "Moh — harness",

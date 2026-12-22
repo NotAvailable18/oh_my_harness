@@ -645,7 +645,7 @@ fn text_of(content: &Value) -> String {
 }
 
 /// MIME по расширению сохранённого медиа (в сессии mime не хранится).
-fn mime_of_ext(ext: &str) -> Option<String> {
+pub fn mime_of_ext(ext: &str) -> Option<String> {
     let audio = ["wav", "mp3", "ogg", "flac", "m4a", "aac", "webm", "opus"];
     let image = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
     if audio.contains(&ext) {

@@ -354,6 +354,17 @@ private fun LazyListScope.agentSection(settings: GuiSettings, vm: SettingsViewMo
     item(key = "agent-reasoning-note") {
         SettingsNote("Это значение по умолчанию. Уровень размышлений можно задать отдельно для каждой модели.")
     }
+    item(key = "agent-language-title") { SettingsNote("Язык ответов") }
+    items(ANSWER_LANGUAGES, key = { "language:${it.first ?: "user"}" }) { (value, label) ->
+        SettingsRadioRow(
+            title = label,
+            selected = normalizeAnswerLanguage(settings.language) == value,
+            onClick = { vm.setTopText("language", value) },
+        )
+    }
+    item(key = "agent-language-note") {
+        SettingsNote("Настройка уходит в системный промпт одним правилом: отвечать на языке обращения либо на языке программы.")
+    }
 }
 
 private fun LazyListScope.profileSection(settings: GuiSettings, profiles: List<Profile>, onOpen: () -> Unit) {

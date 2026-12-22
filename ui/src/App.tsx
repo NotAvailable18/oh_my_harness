@@ -967,6 +967,35 @@ export default function App() {
         refreshSubagents();
         break;
       }
+      case "agent_media": {
+        // вложение агента под ответ, не дожидаясь повторного открытия сессии:
+        // как timeline_blocks при replay — к последнему ответу хода; если хода
+        // без ответа не было (остановили) — к последнему сообщению пользователя
+        const atts = e.media;
+        setBlocks((b) => {
+          let i = -1;
+          for (let j = b.length - 1; j >= 0; j--) {
+            if (b[j].kind === "answer") {
+              i = j;
+              break;
+            }
+          }
+          if (i < 0) {
+            for (let j = b.length - 1; j >= 0; j--) {
+              if (b[j].kind === "user") {
+                i = j;
+                break;
+              }
+            }
+          }
+          if (i < 0) return b;
+          const prev = (b[i].meta?.attachments as Attachment[] | undefined) ?? [];
+          const copy = [...b];
+          copy[i] = { ...copy[i], meta: { ...copy[i].meta, attachments: [...prev, ...atts] } };
+          return copy;
+        });
+        break;
+      }
       case "done": {
         setRunning(false);
         // ход закончился: ошибка — на 2 с, иначе персонаж возвращается в покой (сжатие не трогаем)

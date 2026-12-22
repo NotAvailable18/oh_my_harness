@@ -11,6 +11,8 @@ import com.moh.companion.net.dto.TurnStats
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -18,10 +20,40 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** Состояние контекстного бюджета для плитки и полосы. [percent] — 0..100. */
 data class ContextStat(val used: Long, val budget: Long, val percent: Int)
+
+/**
+ * Данные пикера раздумий композера. [enabled] — reasoning_enabled модели,
+ * [selected] — reasoning_selected модели (null — «авто»), [fallback] — общий
+ * reasoning_mode настроек, [levels] — таблица уровней модели (level → api_value,
+ * без «off»: он показан молнией).
+ */
+data class ReasoningPicker(
+    val enabled: Boolean,
+    val selected: String?,
+    val fallback: String?,
+    val levels: List<Pair<String, String>>,
+    /** Провайдер и модель, для которых пишется выбор (null — модель не определена). */
+    val providerId: String?,
+    val modelId: String?,
+) {
+    /** Молния = без раздумий: явный «off» у модели либо общий режим «off». */
+    val boltOn: Boolean get() = enabled && (selected == "off" || (selected == null && fallback == "off"))
+
+    /** Мозг = раздумья включены (любой уровень или авто). */
+    val brainOn: Boolean get() = enabled && !boltOn
+
+    /** Подсказка уровня: почему выбран текущий режим. */
+    val note: String get() = when {
+        providerId == null || modelId == null -> "выбери модель в шапке чата"
+        !enabled -> "у этой модели размышления выключены целиком"
+        selected != null -> "уровень выбран для этой модели"
+        fallback != null -> "по общей настройке: $fallback"
+        else -> "ничего не слать — решает модель"
+    }
+}
 
 /** Чистая логика чата: редьюсер живого хода, разбор истории, метрики, тексты ошибок. */
 object ChatLogic {
@@ -30,37 +62,54 @@ object ChatLogic {
     private const val RATE_MIN_ELAPSED_MS = 1500L
     private const val COMPACT_PREFIX = "сжимаю контекст"
 
-    /** Применяет событие хода к живому состоянию. [MohEvent.Done] обрабатывает ViewModel, здесь он не меняет состояние. */
+    /**
+     * Применяет событие хода к живому состоянию. Элементы встают в порядке прихода
+     * событий: тул — на месте своего tool_start, результат сжатия — на месте
+     * compact_start, ответы разных раундов — отдельные блоки. [MohEvent.Done]
+     * обрабатывает ViewModel, здесь он не меняет состояние.
+     */
     fun reduceLive(live: LiveTurn, event: MohEvent, nowMs: Long): LiveTurn = when (event) {
         is MohEvent.Round -> live.copy(round = event.round, roundMax = event.max)
-        is MohEvent.Reasoning -> live.copy(reasoning = live.reasoning + event.text)
-        is MohEvent.ReasoningEnd -> live.copy(reasoningMs = event.ms)
+        is MohEvent.Reasoning -> live.copy(elements = appendReasoning(live.elements, event.text))
+        is MohEvent.ReasoningEnd -> live.copy(elements = withReasoningMs(live.elements, event.ms))
         is MohEvent.Delta -> {
             val answer = live.answer + event.text
             val rate = liveRate(answer.length, nowMs - live.startedAt) ?: live.rate
-            live.copy(answer = answer, rate = rate)
+            live.copy(elements = appendAnswer(live.elements, event.text), rate = rate)
         }
         is MohEvent.ToolStart -> live.copy(
-            tools = live.tools + LiveTool(key = live.nextToolKey, name = event.name, arguments = event.arguments),
+            elements = live.elements + LiveElement.Tool(
+                key = "tool-${live.nextToolKey}",
+                tool = LiveTool(key = live.nextToolKey, name = event.name, arguments = event.arguments),
+            ),
             nextToolKey = live.nextToolKey + 1,
         )
-        is MohEvent.ToolEnd -> live.copy(tools = finishTool(live.tools, event))
+        is MohEvent.ToolEnd -> live.copy(elements = finishTool(live.elements, event))
         is MohEvent.Question -> live.copy(
-            questions = live.questions + LiveQuestion(
+            elements = live.elements + LiveElement.Question(
+                key = "question-${event.id}",
                 callId = event.id,
                 items = event.items.map { LiveQuestionItem(item = it) },
             ),
         )
-        is MohEvent.QuestionAnswered -> live.copy(questions = markAnswered(live.questions, event.qid, event.answer))
-        is MohEvent.Notice -> live.copy(notices = live.notices + event.text)
+        is MohEvent.QuestionAnswered -> live.copy(elements = markAnswered(live.elements, event.qid, event.answer))
+        is MohEvent.Notice -> live.copy(elements = live.elements + LiveElement.Notice("notice-${live.elements.size}", event.text))
         is MohEvent.CompactStart -> live.copy(
-            notices = live.notices + "$COMPACT_PREFIX: ${event.messages} сообщений…",
+            elements = live.elements + LiveElement.Notice(
+                key = "notice-${live.elements.size}",
+                text = "$COMPACT_PREFIX: ${event.messages} сообщений…",
+                pendingCompact = true,
+            ),
         )
         is MohEvent.CompactEnd -> live.copy(
-            notices = live.notices.filterNot { it.startsWith(COMPACT_PREFIX) } +
+            elements = replacePendingCompact(
+                live.elements,
                 "✓ контекст сжат: ${event.messages} → конспект ~${event.summaryTokens} ток.",
+            ),
         )
-        is MohEvent.TurnEnd -> live.copy(turnStats = summaryFromStats(event.stats))
+        is MohEvent.TurnEnd -> live.copy(
+            elements = live.elements + LiveElement.Turn("turn-summary", summaryFromStats(event.stats)),
+        )
         is MohEvent.RoundEnd,
         is MohEvent.SkillsChanged,
         is MohEvent.Done,
@@ -74,27 +123,73 @@ object ChatLogic {
         return (answerChars / 4.0) / (elapsedMs / 1000.0)
     }
 
-    private fun finishTool(tools: List<LiveTool>, event: MohEvent.ToolEnd): List<LiveTool> {
-        val index = tools.indexOfLast { it.name == event.name && !it.done }
-        if (index < 0) return tools
-        val updated = tools.toMutableList()
-        updated[index] = updated[index].copy(done = true, ok = event.ok, ms = event.ms, output = event.output)
+    /** Раздумья дописываются в хвостовой блок; если его нет — новый блок на текущем месте. */
+    private fun appendReasoning(elements: List<LiveElement>, text: String): List<LiveElement> {
+        val last = elements.lastOrNull()
+        return if (last is LiveElement.Reasoning) {
+            elements.dropLast(1) + last.copy(text = last.text + text)
+        } else {
+            val index = elements.count { it is LiveElement.Reasoning }
+            elements + LiveElement.Reasoning("reasoning-$index", text)
+        }
+    }
+
+    /** Длительность раздумий проставляется последнему блоку раздумий. */
+    private fun withReasoningMs(elements: List<LiveElement>, ms: Long): List<LiveElement> {
+        val index = elements.indexOfLast { it is LiveElement.Reasoning }
+        if (index < 0) return elements
+        val el = elements[index] as LiveElement.Reasoning
+        val updated = elements.toMutableList()
+        updated[index] = el.copy(ms = ms)
+        return updated
+    }
+
+    /** Дельта дописывается в хвостовой блок ответа; иначе начинается новый блок. */
+    private fun appendAnswer(elements: List<LiveElement>, text: String): List<LiveElement> {
+        val last = elements.lastOrNull()
+        return if (last is LiveElement.Answer) {
+            elements.dropLast(1) + last.copy(text = last.text + text)
+        } else {
+            val index = elements.count { it is LiveElement.Answer }
+            elements + LiveElement.Answer("answer-$index", text)
+        }
+    }
+
+    /** Итог инструмента закрывает последний незакрытый вызов с тем же именем — на его месте. */
+    private fun finishTool(elements: List<LiveElement>, event: MohEvent.ToolEnd): List<LiveElement> {
+        val index = elements.indexOfLast {
+            it is LiveElement.Tool && it.tool.name == event.name && !it.tool.done
+        }
+        if (index < 0) return elements
+        val el = elements[index] as LiveElement.Tool
+        val updated = elements.toMutableList()
+        updated[index] = el.copy(tool = el.tool.copy(done = true, ok = event.ok, ms = event.ms, output = event.output))
         return updated
     }
 
     /** Закрывает вариант с id [itemId]: ответ мог прийти с другого клиента. */
-    private fun markAnswered(questions: List<LiveQuestion>, itemId: String, answer: String): List<LiveQuestion> =
-        questions.map { question ->
-            if (question.items.none { it.item.id == itemId }) {
-                question
-            } else {
-                question.copy(
-                    items = question.items.map { entry ->
+    private fun markAnswered(elements: List<LiveElement>, itemId: String, answer: String): List<LiveElement> =
+        elements.map { el ->
+            if (el is LiveElement.Question && el.items.any { it.item.id == itemId }) {
+                el.copy(
+                    items = el.items.map { entry ->
                         if (entry.item.id == itemId && entry.answer == null) entry.copy(answer = answer) else entry
                     },
                 )
+            } else {
+                el
             }
         }
+
+    /** compact_end заменяет «сжимаю контекст…» на месте; без незакрытого — просто добавляет итог. */
+    private fun replacePendingCompact(elements: List<LiveElement>, text: String): List<LiveElement> {
+        val index = elements.indexOfLast { it is LiveElement.Notice && it.pendingCompact }
+        if (index < 0) return elements + LiveElement.Notice("notice-${elements.size}", text)
+        val el = elements[index] as LiveElement.Notice
+        val updated = elements.toMutableList()
+        updated[index] = el.copy(text = text, pendingCompact = false)
+        return updated
+    }
 
     /** Итоги хода из живого `turn_end` (TurnStats). */
     fun summaryFromStats(stats: TurnStats): TurnSummary = TurnSummary(
@@ -154,68 +249,195 @@ object ChatLogic {
     }
 
     /**
-     * Лента для показа: история плюс живой ход. «Думает…» показывается, пока ход идёт и живых данных ещё нет.
+     * Строки ленты: история + живой ход. Живые элементы идут в порядке прихода
+     * событий — ответ не «висит», пока инструменты рисуются над ним, и сжатие
+     * остаётся на своём месте, а не уезжает вниз.
      */
     fun buildRows(timeline: List<ChatItem>, live: LiveTurn, running: Boolean): List<ChatItem> {
         val rows = ArrayList<ChatItem>(timeline.size + 8)
         rows.addAll(timeline)
-        if (live.reasoning.isNotEmpty()) {
-            rows.add(ChatItem.Reasoning("live-reasoning", live.reasoning, live.reasoningMs, live = true))
+        if (live.hasContent) {
+            for (el in live.elements) {
+                rows.add(
+                    when (el) {
+                        is LiveElement.Reasoning -> ChatItem.Reasoning(el.key, el.text, el.ms, live = true)
+                        is LiveElement.Answer -> ChatItem.Answer(el.key, el.text)
+                        is LiveElement.Tool -> ChatItem.Tool(
+                            key = "live-tool-${el.tool.key}",
+                            name = el.tool.name,
+                            arguments = el.tool.arguments,
+                            done = el.tool.done,
+                            ok = el.tool.ok,
+                            ms = el.tool.ms,
+                            output = el.tool.output,
+                        )
+                        is LiveElement.Notice -> ChatItem.Notice(el.key, el.text, compact = false)
+                        is LiveElement.Question -> ChatItem.Question(el.key, el.callId, el.items)
+                        is LiveElement.Turn -> ChatItem.Turn(el.key, el.summary)
+                    },
+                )
+            }
+        } else if (running) {
+            rows.add(ChatItem.Thinking("live-thinking"))
         }
-        for (tool in live.tools) {
-            rows.add(ChatItem.Tool("live-tool-${tool.key}", tool.name, tool.arguments, tool.done, tool.ok, tool.ms, tool.output))
-        }
-        if (live.answer.isNotEmpty()) rows.add(ChatItem.Answer("live-answer", live.answer))
-        live.notices.forEachIndexed { i, text -> rows.add(ChatItem.Notice("live-notice-$i", text, compact = false)) }
-        for (question in live.questions) {
-            rows.add(ChatItem.Question("live-q-${question.callId}", question.callId, question.items))
-        }
-        live.turnStats?.let { rows.add(ChatItem.Turn("live-turn", it)) }
-        if (running && !live.hasContent) rows.add(ChatItem.Thinking("live-thinking"))
         return rows
     }
 
-    /** Контекст: занято / бюджет. Приоритет у метрик сессии, иначе у отчёта по контексту. */
-    fun contextStat(metrics: SessionMetrics?, report: ContextReport?): ContextStat {
-        val metricBudget = metrics?.contextBudget ?: 0L
-        val budget = if (metricBudget > 0) metricBudget else (report?.budget ?: 0L)
-        val reportTotal = (report?.system ?: 0L) + (report?.tools ?: 0L) + (report?.messages ?: 0L)
-        val metricUsed = metrics?.contextTokens ?: 0L
-        val used = if (metricUsed > 0) metricUsed else reportTotal
-        val percent = if (budget > 0) {
-            ((used.toDouble() / budget) * 100).roundToInt().coerceIn(0, 100)
-        } else {
-            0
+    // ── Пикер раздумий (reasoning_selected у модели в настройках) ────────────
+
+    /**
+     * Активные провайдер и модель для пикера: переданные имеют приоритет, затем
+     * active_provider/selected_model настроек, затем первые в списках.
+     */
+    fun reasoningTargets(settings: JsonObject?, providerId: String?, modelId: String?): Pair<String?, String?> {
+        val providers = settings?.providerList() ?: return providerId to modelId
+        val provider = providers.firstOrNull { providerId != null && it.str("id") == providerId }
+            ?: providers.firstOrNull { settings.str("active_provider") != null && it.str("id") == settings.str("active_provider") }
+            ?: providers.firstOrNull()
+        val pid = provider?.str("id")
+        val models = provider?.modelList() ?: emptyList()
+        val mid = modelId
+            ?: provider?.str("selected_model")
+            ?: models.firstOrNull()?.str("id")
+        return pid to mid
+    }
+
+    /** Снимок пикера раздумий для [providerId]/[modelId] (или активных, если null). */
+    fun reasoningPicker(settings: JsonObject?, providerId: String?, modelId: String?): ReasoningPicker {
+        val (pid, mid) = reasoningTargets(settings, providerId, modelId)
+        val provider = settings.providerList().firstOrNull { it.str("id") == pid }
+        val model = provider.modelList().firstOrNull { it.str("id") == mid }
+        val levels = (model?.get("reasoning_levels") as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.map { obj ->
+                val level = obj.str("level").orEmpty()
+                level to (obj.str("api_value") ?: level)
+            }
+            ?.filter { it.first.isNotEmpty() && it.first != "off" }
+            ?: emptyList()
+        return ReasoningPicker(
+            enabled = model == null || model.bool("reasoning_enabled", default = true),
+            selected = model?.str("reasoning_selected"),
+            fallback = settings.str("reasoning_mode"),
+            levels = levels,
+            providerId = pid,
+            modelId = mid,
+        )
+    }
+
+    /** Выбор уровня раздумий модели: null — «авто» (ключ убирается). Как onReasoningLevel на десктопе. */
+    fun withReasoningSelected(settings: JsonObject, providerId: String?, modelId: String?, level: String?): JsonObject =
+        withModel(settings, providerId, modelId) { model ->
+            if (level == null) model.without("reasoning_selected") else model.with("reasoning_selected", JsonPrimitive(level))
         }
+
+    /** Вкл/выкл раздумий модели целиком: как onReasoningEnabled на десктопе (выкл — уровень «off»). */
+    fun withReasoningEnabled(settings: JsonObject, providerId: String?, modelId: String?, on: Boolean): JsonObject =
+        withModel(settings, providerId, modelId) { model ->
+            model.with("reasoning_enabled", JsonPrimitive(on))
+                .with("reasoning_selected", if (on) JsonNull else JsonPrimitive("off"))
+        }
+
+    /** Неизменяемая правка модели [providerId]/[modelId] внутри settings.providers. */
+    private fun withModel(
+        settings: JsonObject,
+        providerId: String?,
+        modelId: String?,
+        edit: (JsonObject) -> JsonObject,
+    ): JsonObject {
+        val (pid, mid) = reasoningTargets(settings, providerId, modelId)
+        val providers = settings.providerList()
+        if (pid == null || mid == null) return settings
+        val newProviders = providers.map { provider ->
+            if (provider.str("id") != pid) return@map provider
+            val models = provider.modelList()
+            val newModels = models.map { model ->
+                if (model.str("id") != mid) model else edit(model)
+            }
+            provider.with("models", JsonArray(newModels))
+        }
+        return settings.with("providers", JsonArray(newProviders))
+    }
+
+    /** Копия объекта с добавленным/заменённым полем (JsonObject неизменяем). */
+    private fun JsonObject.with(key: String, value: JsonElement): JsonObject =
+        JsonObject(toMutableMap().also { it[key] = value })
+
+    /** Копия объекта без поля. */
+    private fun JsonObject.without(key: String): JsonObject =
+        JsonObject(toMutableMap().also { it.remove(key) })
+
+    private fun JsonObject?.providerList(): List<JsonObject> =
+        (this?.get("providers") as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
+
+    private fun JsonObject?.modelList(): List<JsonObject> =
+        (this?.get("models") as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
+
+    /**
+     * Состояние контекста: занято, бюджет (0 = «не ограничен»), доля в процентах.
+     * Занятое — из метрик сессии, иначе сумма системного контекста, инструментов и сообщений из отчёта.
+     */
+    fun contextStat(m: SessionMetrics?, report: ContextReport?): ContextStat {
+        val used = m?.contextTokens?.takeIf { it > 0 }
+            ?: if (report != null) report.system + report.tools + report.messages else 0L
+        val budget = if (report != null && report.budget > 0) report.budget else (m?.contextBudget ?: 0L)
+        val percent = if (budget > 0) ((used * 100) / budget).toInt().coerceIn(0, 100) else 0
         return ContextStat(used = used, budget = budget, percent = percent)
     }
 
-    /** Доля попаданий в кэш, 0..100. */
+    /** Доля кэша в процентах: cached/prompt, 0..100. */
     fun cachePercent(promptTokens: Long, cachedTokens: Long): Int {
-        if (promptTokens <= 0L) return 0
-        return ((min(cachedTokens, promptTokens).toDouble() / promptTokens) * 100).roundToInt()
+        if (promptTokens <= 0) return 0
+        return ((cachedTokens * 100) / promptTokens).toInt().coerceIn(0, 100)
     }
 
-    /** Токены ответа в секунду: серверный тайминг, иначе оценка по времени печати. */
-    fun turnRate(stats: TurnStats): Double {
-        val provider = stats.providerTokPerSec ?: 0.0
-        if (provider > 0.0) return provider
-        val answerTokens = stats.completionTokens - stats.reasoningTokens
-        return if (stats.answerMs > 0L) answerTokens * 1000.0 / stats.answerMs else 0.0
+    /** Скорость ответа: серверная (провайдер), иначе оценка по токенам и времени ответа. */
+    fun turnRate(stats: TurnStats): Double =
+        stats.providerTokPerSec ?: turnRateEstimate(stats)
+
+    /** Оценка (completion − reasoning) × 1000 / answer_ms. */
+    private fun turnRateEstimate(stats: TurnStats): Double {
+        val tokens = stats.completionTokens - stats.reasoningTokens
+        if (tokens <= 0 || stats.answerMs <= 0) return 0.0
+        return tokens * 1000.0 / stats.answerMs
+    }
+
+    /** Длительность: мс → «120 мс» / «1.2 с» / «2 мин 5 с». */
+    fun fmtMs(ms: Long): String = when {
+        ms < 1000 -> "$ms мс"
+        ms < 60_000 -> String.format(java.util.Locale.US, "%.1f с", ms / 1000.0)
+        else -> {
+            val totalSec = ms / 1000
+            val minutes = totalSec / 60
+            val seconds = totalSec % 60
+            if (minutes < 60) "$minutes мин $seconds с" else "${minutes / 60} ч ${minutes % 60} мин"
+        }
+    }
+
+    /** Итог хода одной строкой: время · ток/с · вход · выходные · кэш · раунды · тулы. */
+    fun turnSummaryLine(summary: TurnSummary): String {
+        val parts = ArrayList<String>(7)
+        if (summary.totalMs > 0) parts.add(ChatLogic.fmtMs(summary.totalMs))
+        if (summary.tokPerSec > 0) parts.add(String.format(java.util.Locale.US, "%.2f ток/с", summary.tokPerSec))
+        if (summary.promptTokens > 0) parts.add("▣ ${summary.promptTokens} ток")
+        if (summary.completionTokens > 0) parts.add("▣ ${summary.completionTokens} ток")
+        if (summary.cachedTokens > 0) parts.add("↻ ${summary.cachedTokens} кэш")
+        if (summary.rounds > 0) parts.add("↻ ${summary.rounds}")
+        if (summary.toolCalls > 0) parts.add("🔧 ${summary.toolCalls}")
+        return parts.joinToString(" · ")
     }
 
     /**
-     * Ответ на вопрос из выбранных вариантов и своего текста, через «, » (как в ui-mobile).
-     * null, если ничего не выбрано.
+     * Текст ответа на карточку вопроса: выбранное + непустой «свой вариант».
+     * Пусто (ничего не выбрано и свой вариант пуст) — null: отправлять нечего.
      */
-    fun composeAnswer(picked: List<String>, custom: String): String? {
-        val parts = picked.map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-        val own = custom.trim()
-        if (own.isNotEmpty()) parts.add(own)
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    fun composeAnswer(picks: List<String>, custom: String): String? {
+        val trimmed = custom.trim()
+        val parts = picks + if (trimmed.isNotEmpty()) listOf(trimmed) else emptyList()
+        return parts.joinToString(", ").takeIf { it.isNotEmpty() }
     }
 
-    /** Текст ошибки для пользователя по типу исключения моста. */
+    /** Текст ошибки для тоста: человекочитаемо, по типу исключения моста. */
     fun describeError(e: Throwable): String = when (e) {
         is MohException.Offline -> "Нет связи с ПК. Проверьте, что Moh запущен и телефон в той же сети."
         is MohException.Untrusted -> "Сертификат ПК не совпал с закреплённым. Сопрягите устройство заново."

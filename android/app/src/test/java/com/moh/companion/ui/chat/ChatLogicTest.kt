@@ -192,13 +192,126 @@ class ChatLogicTest {
         val waiting = ChatLogic.buildRows(timeline, LiveTurn(), running = true)
         assertTrue(waiting.last() is ChatItem.Thinking)
 
-        val streaming = LiveTurn(answer = "новое")
+        val streaming = LiveTurn(elements = listOf(LiveElement.Answer("answer-0", "новое")))
         val rows = ChatLogic.buildRows(timeline, streaming, running = true)
         assertFalse(rows.any { it is ChatItem.Thinking })
-        assertEquals("live-answer", rows.last().key)
+        assertEquals("answer-0", rows.last().key)
 
         val idle = ChatLogic.buildRows(timeline, LiveTurn(), running = false)
         assertEquals(timeline, idle)
+    }
+
+    @Test
+    fun elementsKeepEventOrderNotCategories() {
+        // тул, начатый между дельтами, стоит на своём месте: ответ не «висит» над тулами
+        var live = LiveTurn(startedAt = 0L)
+        live = reduce(live, MohEvent.Delta(text = "часть", sid = sid))
+        live = reduce(live, MohEvent.ToolStart(name = "exec", arguments = "{}", sid = sid))
+        live = reduce(live, MohEvent.Delta(text = "продолжение", sid = sid), now = 3000L)
+
+        val rows = ChatLogic.buildRows(emptyList(), live, running = true)
+        assertEquals(listOf("answer-0", "live-tool-0", "answer-1"), rows.map { it.key })
+        assertEquals("продолжение", (rows[2] as ChatItem.Answer).text)
+    }
+
+    @Test
+    fun reasoningRoundsBecomeSeparateBlocks() {
+        var live = LiveTurn()
+        live = reduce(live, MohEvent.Reasoning(text = "думаю", sid = sid))
+        live = reduce(live, MohEvent.Delta(text = "ответ", sid = sid))
+        live = reduce(live, MohEvent.Reasoning(text = "снова думаю", sid = sid))
+        live = reduce(live, MohEvent.ReasoningEnd(ms = 900, sid = sid))
+
+        assertEquals(2, live.elements.filterIsInstance<LiveElement.Reasoning>().size)
+        assertEquals(900L, live.reasoningMs)
+
+        val rows = ChatLogic.buildRows(emptyList(), live, running = true)
+        assertEquals(listOf("reasoning-0", "answer-0", "reasoning-1"), rows.map { it.key })
+    }
+
+    @Test
+    fun compactPendingStaysInPlaceAndTurnsIntoResult() {
+        var live = LiveTurn()
+        live = reduce(live, MohEvent.Delta(text = "текст", sid = sid))
+        live = reduce(live, MohEvent.CompactStart(messages = 5, sid = sid))
+        live = reduce(live, MohEvent.Delta(text = "после", sid = sid))
+        live = reduce(
+            live,
+            MohEvent.CompactEnd(messages = 5, freedTokens = 100, summaryTokens = 50, ms = 10, sid = sid),
+        )
+
+        val rows = ChatLogic.buildRows(emptyList(), live, running = true)
+        assertEquals(listOf("answer-0", "notice-1", "answer-1"), rows.map { it.key })
+        assertEquals("✓ контекст сжат: 5 → конспект ~50 ток.", (rows[1] as ChatItem.Notice).text)
+    }
+
+    @Test
+    fun reasoningPickerReadsModelSettings() {
+        val settings = buildJsonObject {
+            put("active_provider", "p1")
+            put(
+                "providers",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("id", "p1")
+                            put("selected_model", "m1")
+                            put(
+                                "models",
+                                JsonArray(
+                                    listOf(
+                                        buildJsonObject {
+                                            put("id", "m1")
+                                            put("reasoning_enabled", true)
+                                            put(
+                                                "reasoning_levels",
+                                                JsonArray(
+                                                    listOf(
+                                                        buildJsonObject {
+                                                            put("level", "Низкий")
+                                                            put("api_value", "low")
+                                                        },
+                                                        buildJsonObject {
+                                                            put("level", "Высокий")
+                                                            put("api_value", "high")
+                                                        },
+                                                    ),
+                                                ),
+                                            )
+                                        },
+                                    ),
+                                ),
+                            )
+                        },
+                    ),
+                ),
+            )
+        }
+
+        assertEquals("p1" to "m1", ChatLogic.reasoningTargets(settings, null, null))
+
+        val picker = ChatLogic.reasoningPicker(settings, null, null)
+        assertTrue(picker.enabled)
+        assertFalse(picker.boltOn)
+        assertTrue(picker.brainOn)
+        assertEquals(listOf("Низкий" to "low", "Высокий" to "high"), picker.levels)
+
+        // молния: явный «off» у модели и общий режим «off»
+        val off = ChatLogic.withReasoningSelected(settings, null, null, "off")
+        assertTrue(ChatLogic.reasoningPicker(off, null, null).boltOn)
+        val fallback = buildJsonObject { put("reasoning_mode", "off") }
+        assertTrue(ChatLogic.reasoningPicker(fallback, null, null).boltOn)
+
+        // «авто»: ключ убирается
+        val auto = ChatLogic.withReasoningSelected(off, "p1", "m1", null)
+        assertNull(ChatLogic.reasoningPicker(auto, "p1", "m1").selected)
+
+        // выключенные раздумии: молния неактивна как уровень
+        val disabled = ChatLogic.withReasoningEnabled(settings, "p1", "m1", false)
+        val dp = ChatLogic.reasoningPicker(disabled, "p1", "m1")
+        assertFalse(dp.enabled)
+        assertFalse(dp.boltOn)
+        assertFalse(dp.brainOn)
     }
 
     @Test

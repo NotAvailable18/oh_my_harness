@@ -29,6 +29,16 @@ internal val REASONING_MODES: List<Pair<String?, String>> = listOf(
     "off" to "Выключить",
 )
 
+/** Язык ответов (`language`): null — отвечать на языке обращения пользователя. */
+internal val ANSWER_LANGUAGES: List<Pair<String?, String>> = listOf(
+    null to "Отвечать на языке обращения",
+    "program" to "Отвечать на языке программы (русский)",
+)
+
+/** Нормализация `language`: null и "user" — один и тот же вариант (десктоп пишет null). */
+internal fun normalizeAnswerLanguage(language: String?): String? =
+    language?.takeUnless { it == "user" || it.isBlank() }
+
 /** Режим STT для записи голоса (`stt.mode`). */
 internal val STT_MODES: List<Pair<String, String>> = listOf(
     "off" to "Не трогать: аудио уходит модели, если она его слышит",

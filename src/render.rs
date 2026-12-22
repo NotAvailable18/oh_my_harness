@@ -225,6 +225,10 @@ impl Renderer {
                 out.push_str(&self.close_line());
                 out.push_str(&metrics_block(stats));
             }
+            StreamEvent::AgentMedia { .. } => {
+                // REPL: медиа уже видно в выводе attach_file; GUI рисует вложение
+                // под ответом по этому событию — в терминале дублировать нечего
+            }
         }
         out
     }

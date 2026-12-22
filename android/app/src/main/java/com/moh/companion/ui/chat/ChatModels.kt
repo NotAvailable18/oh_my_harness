@@ -8,7 +8,9 @@ import com.moh.companion.net.dto.Profile
 import com.moh.companion.net.dto.QuestionItem
 import com.moh.companion.net.dto.SessionMeta
 import com.moh.companion.net.dto.SessionMetrics
+import com.moh.companion.net.dto.Subagent
 import com.moh.companion.net.dto.Workspace
+import kotlinx.serialization.json.JsonObject
 
 /** Плитки нижней панели метрик. */
 enum class MetricTile { CONTEXT, TOKENS, RATE, SESSION }
@@ -66,25 +68,77 @@ data class LiveTool(
     val output: String = "",
 )
 
-/** Состояние живого хода: копится из moh://event с sid текущей сессии. */
+/**
+ * Элемент живого хода. Все блоки хранятся в порядке прихода событий:
+ * тул стоит на месте своего tool_start, результат сжатия — на месте compact_start,
+ * ответы разных раундов — отдельные блоки, а не одна склейка.
+ */
+sealed interface LiveElement {
+    /** Стабильный ключ для отрисовки списка: обновление элемента ключ не меняет. */
+    val key: String
+
+    /** Блок раздумья. [ms] — длительность, приходит с reasoning_end. */
+    data class Reasoning(override val key: String, val text: String, val ms: Long? = null) : LiveElement
+
+    /** Блок ответа: дельта дописывает в хвостовой блок, иначе начинается новый. */
+    data class Answer(override val key: String, val text: String) : LiveElement
+
+    /** Вызов инструмента: позиция — на месте своего tool_start. */
+    data class Tool(override val key: String, val tool: LiveTool) : LiveElement
+
+    /** Уведомление. [pendingCompact] — сжатие в процессе: compact_end заменяет элемент на месте. */
+    data class Notice(override val key: String, val text: String, val pendingCompact: Boolean = false) : LiveElement
+
+    /** Вопрос ask_user текущего хода. */
+    data class Question(override val key: String, val callId: String, val items: List<LiveQuestionItem>) : LiveElement
+
+    /** Строка итогов хода (turn_end). */
+    data class Turn(override val key: String, val summary: TurnSummary) : LiveElement
+}
+
+/**
+ * Состояние живого хода: копится из moh://event с sid текущей сессии.
+ * Единственный источник порядка — [elements]; прежние поля (answer, tools, notices…)
+ * остались как производные представления для ViewModel, метрик и тестов.
+ */
 data class LiveTurn(
     val startedAt: Long = 0,
-    val reasoning: String = "",
-    val reasoningMs: Long? = null,
-    val answer: String = "",
-    val tools: List<LiveTool> = emptyList(),
+    /** Живые блоки в порядке прихода событий. */
+    val elements: List<LiveElement> = emptyList(),
+    /** Счётчик ключей элементов (reasoning, answer, notice, turn). */
+    val nextElementKey: Int = 0,
     val nextToolKey: Int = 0,
-    val questions: List<LiveQuestion> = emptyList(),
-    val notices: List<String> = emptyList(),
     val round: Long? = null,
     val roundMax: Long? = null,
-    val turnStats: TurnSummary? = null,
     /** Оценка tok/с во время стрима (символы / 4 / секунды). 0, пока мало данных. */
     val rate: Double = 0.0,
 ) {
-    val hasContent: Boolean
-        get() = reasoning.isNotEmpty() || answer.isNotEmpty() || tools.isNotEmpty() ||
-            questions.isNotEmpty() || notices.isNotEmpty() || turnStats != null
+    val hasContent: Boolean get() = elements.isNotEmpty()
+
+    /** Весь текст раздумьев подряд (для старых проверок). */
+    val reasoning: String
+        get() = elements.filterIsInstance<LiveElement.Reasoning>().joinToString("") { it.text }
+
+    /** Длительность последнего блока раздумья. */
+    val reasoningMs: Long?
+        get() = elements.filterIsInstance<LiveElement.Reasoning>().lastOrNull()?.ms
+
+    /** Текущий (последний) блок ответа; "" — если блоков ещё нет. */
+    val answer: String
+        get() = elements.filterIsInstance<LiveElement.Answer>().lastOrNull()?.text.orEmpty()
+
+    val tools: List<LiveTool>
+        get() = elements.filterIsInstance<LiveElement.Tool>().map { it.tool }
+
+    val questions: List<LiveQuestion>
+        get() = elements.filterIsInstance<LiveElement.Question>().map { LiveQuestion(it.callId, it.items) }
+
+    val notices: List<String>
+        get() = elements.filterIsInstance<LiveElement.Notice>().map { it.text }
+
+    /** Итоги хода: из последнего элемента Turn. */
+    val turnStats: TurnSummary?
+        get() = elements.filterIsInstance<LiveElement.Turn>().lastOrNull()?.summary
 }
 
 /** Элемент ленты: история из load_session и живой ход в одном списке. */
@@ -152,10 +206,23 @@ data class ChatUiState(
     val settings: GuiSettings? = null,
     val settingsLoading: Boolean = false,
     val settingsError: String? = null,
+    /** Сырые настройки (`get_settings`): источник для пикера раздумий — правим reasoning_selected, не теряя поля. */
+    val settingsRaw: JsonObject? = null,
     val profiles: List<Profile> = emptyList(),
     val profilesLoading: Boolean = false,
     val profilesError: String? = null,
     val archived: List<SessionMeta> = emptyList(),
     val archivedLoading: Boolean = false,
+    /** Субагенты открытой сессии (породённые моделью): полоска под шапкой чата. */
+    val subagents: List<Subagent> = emptyList(),
     val plan: PlanLoad = PlanLoad(),
-)
+    /** Галка «командная работа» в черновике: применится после создания сессии. */
+    val draftTeamWork: Boolean = false,
+    /** Запись голоса с микрофона композера идёт. */
+    val recording: Boolean = false,
+    /** Секунд уже идёт запись голоса. */
+    val recordSeconds: Int = 0,
+) {
+    /** Состояние галки «командная работа»: мета-строка сессии, иначе локальное состояние черновика. */
+    val teamWorkOn: Boolean get() = meta?.subagents ?: draftTeamWork
+}

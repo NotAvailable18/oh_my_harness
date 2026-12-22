@@ -68,7 +68,7 @@ language: None,
 async fn wait_done(hub: &SubagentHub, id: &str) -> String {
     let t0 = Instant::now();
     loop {
-        let text = hub.wait(id, Some(Duration::from_secs(2))).await.unwrap();
+        let text = hub.wait(id, Some(Duration::from_secs(2)), None).await.unwrap();
         if !text.starts_with("TIMEOUT") {
             return text;
         }
@@ -190,6 +190,38 @@ async fn send_to_finished_and_unknown_ids_are_rejected() {
     assert!(!hub.stop(&info.id).unwrap());
     // пустая задача не запускается
     assert!(hub.spawn(&cfg, "   ".into(), None).is_err());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_is_interrupted_by_the_turn_stop_flag() {
+    let dir = scratch("sub-stop");
+    let hub = Arc::new(SubagentHub::new(dir.join("subagents")));
+    let cfg = cfg_for(&dir, vec!["write_file"]);
+
+    let info = hub.spawn(&cfg, "долгая задача".into(), None).unwrap();
+    // «стоп» главного хода поднят до ожидания: wait должен вернуть управление
+    // сразу, а не висеть до итога суб-агента, и погасить его же
+    let stop = harness::cancel::stop_ref();
+    stop.stop();
+    let text = hub.wait(&info.id, None, Some(&stop)).await.unwrap();
+    assert!(
+        text.contains("остановлено по запросу"),
+        "wait прерван стоп-флагом хода: {text}"
+    );
+
+    // суб-агент гасится тем же стопом: его цикл увидит флаг и остановится
+    let t0 = Instant::now();
+    loop {
+        let s = hub.get(&info.id).unwrap().status;
+        if s != ST_RUNNING {
+            assert_eq!(s, "stopped");
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(30), "суб-агент не остановился");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 
     std::fs::remove_dir_all(&dir).ok();
 }

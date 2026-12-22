@@ -596,10 +596,31 @@ impl SubagentHub {
 
     /// Дождаться итога: готовый статус — сразу, иначе сон до уведомления или
     /// таймаута. Возврат — текст для модели (статус + итог/ошибка/прогресс).
-    pub async fn wait(&self, id: &str, timeout: Option<Duration>) -> Result<String> {
+    ///
+    /// `stop` — стоп-флаг хода главной модели: пока wait висит, «стоп» из GUI
+    /// иначе не виден (цикл agent.rs проверяет флаг только между инструментами).
+    /// При остановке суб-агент гасится тем же флагом, а wait возвращает управление.
+    pub async fn wait(
+        &self,
+        id: &str,
+        timeout: Option<Duration>,
+        stop: Option<&crate::cancel::StopRef>,
+    ) -> Result<String> {
         let entry = self.entry(id)?;
         let deadline = timeout.map(|t| Instant::now() + t);
         loop {
+            if let Some(s) = stop {
+                if s.stopped() {
+                    // «стоп» главного хода: гасим и суб-агента, возвращаем ход
+                    entry.stop.stop();
+                    let info = entry.info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    return Ok(format!(
+                        "остановлено по запросу: суб-агент «{id}» тоже останавливается \
+                         (статус был: {}). Инструменты недоступны — подведи итог.",
+                        info.status
+                    ));
+                }
+            }
             {
                 let info = entry.info.lock().unwrap_or_else(|e| e.into_inner());
                 if info.status != ST_RUNNING {
@@ -703,7 +724,7 @@ impl SubagentHub {
                 } else {
                     let timeout_s = args.get("timeout_s").and_then(Value::as_u64);
                     let dur = timeout_s.map(|s| Duration::from_secs(s.max(1)));
-                    match self.wait(&id, dur).await {
+                    match self.wait(&id, dur, Some(&parent.stop)).await {
                         Ok(text) => text,
                         Err(e) => format!("ERROR: {e:#}"),
                     }

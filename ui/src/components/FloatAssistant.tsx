@@ -608,15 +608,19 @@ const FLOAT_CSS = `
 .float-btn.primary:disabled{opacity:.4;cursor:default}
 /* вид «Чат» */
 .float-body{flex:1 1 auto;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
-/* сообщения: аватар ассистента, пузырь, время; у пользователя — пузырь primary-контейнера с галочками */
-.float-msg{display:flex;gap:7px;align-items:flex-start;max-width:100%}
-.float-col{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:calc(100% - 31px)}
+/* сообщения: аватар ассистента, пузырь, время; у пользователя — пузырь primary-контейнера с галочками.
+   Ширина строки сообщения фиксирована (width:100%), а не shrink-to-fit через align-self:
+   процентные max-width у .float-col внутри fit-content родителя Blink считал от
+   неопределённой ширины и короткое сообщение у пользователя сжималось в «по букве в строке».
+   Ограничение под аватар (24+7=31px) — только у ассистента; у пользователя строка во всю ширину. */
+.float-msg{display:flex;gap:7px;align-items:flex-start;width:100%}
+.float-col{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:100%}
+.float-assistant .float-col{max-width:calc(100% - 31px)}
 .float-user .float-col{align-items:flex-end}
 .float-role{align-self:flex-start;padding:1px 9px;border-radius:999px;background:#4b40b3;color:#e6e0ff;font-size:10px;font-weight:500}
-.float-user{align-self:flex-end;flex-direction:row-reverse}
-.float-assistant{align-self:flex-start}
+.float-user{justify-content:flex-end}
 .float-ava{width:24px;height:24px;border-radius:8px;flex:0 0 auto;margin-top:1px;box-shadow:0 2px 6px rgba(6,4,14,.35)}
-.float-bubble{min-width:0;max-width:calc(100% - 31px);padding:7px 11px 5px;font-size:13px;line-height:1.5;word-break:break-word}
+.float-bubble{min-width:0;padding:7px 11px 5px;font-size:13px;line-height:1.5;word-break:break-word}
 .float-user .float-bubble{background:#4b40b3;color:#e6e0ff;border-radius:16px}
 .float-assistant .float-bubble{background:#2b2935;color:#e7e1ea;border-radius:16px}
 .float-text{white-space:pre-wrap}
