@@ -1,5 +1,19 @@
 
 
+## ⚠ САМОЕ ВАЖНОЕ — после КАЖДОЙ пересборки exe
+Линкер затирает метку целостности, поэтому после любой сборки (`cargo build`,
+в т.ч. `--release`) заново примени `icacls`:
+
+```
+icacls "target\release\moh-shell.exe" /setintegritylevel Medium
+icacls "target\release" /setintegritylevel "(OI)(CI)M"
+```
+
+(для debug-сборки — то же самое с `target\debug\moh-shell.exe`).
+Без метки Medium приложение работает только с админом, а трей-иконка не
+вылезает (UIPI). Кеш WebView2 лежит рядом с exe: `target\<профиль>\webview2-data\`
+(`appDirectoriesOverride.localData` в `src-tauri\tauri.conf.json`) — не трогать.
+
 ## Документация проекта
 - `Project_Docs/01_obzor.md` — обзор: о чём проект, задачи, пользователи.
 - `Project_Docs/02_stek.md` — стек: языки, фреймворки, зависимости и версии.
