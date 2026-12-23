@@ -9,40 +9,40 @@
 
 :root {
   /* ── тональные поверхности (роли M3 surface) ── */
-  --md-surface-dim: #131219;
-  --md-surface: #1a1820;
-  --md-surface-container-lowest: #0f0e15;
-  --md-surface-container-low: #1d1b24;
-  --md-surface-container: #232029;
-  --md-surface-container-high: #2c2935;
-  --md-surface-container-highest: #37343f;
+  --md-surface-dim: var(--surface-01);
+  --md-surface: var(--surface-02);
+  --md-surface-container-lowest: var(--surface-00);
+  --md-surface-container-low: var(--surface-03);
+  --md-surface-container: var(--surface-04);
+  --md-surface-container-high: var(--surface-05);
+  --md-surface-container-highest: var(--surface-06);
 
-  --md-on-surface: #e7e1ea;
-  --md-on-surface-variant: #c9c3d0;
-  --md-outline: #948f9c;
+  --md-on-surface: var(--text);
+  --md-on-surface-variant: var(--text-2);
+  --md-outline: var(--text-3);
   --md-outline-variant: #48454f;
 
   /* ── акценты ── */
-  --md-primary: #c7bfff;
+  --md-primary: var(--accent);
   --md-on-primary: #2a1d74;
   --md-primary-container: #4b40b3;
   --md-on-primary-container: #e6e0ff;
   --md-secondary-container: #3b3572;
   --md-on-secondary-container: #e4ddff;
-  --md-error: #ffb4ab;
+  --md-error: var(--err);
   --md-error-container: #6e1b18;
   --md-on-error-container: #ffdad6;
-  --md-success: #8fd9a8;
-  --md-warning: #f0c677;
-  --md-scrim: rgba(8, 7, 14, 0.56);
+  --md-success: var(--ok);
+  --md-warning: var(--warn);
+  --md-scrim: var(--scrim);
 
   /* ── формы (M3 shape scale) ── */
   --md-shape-xs: 0.25rem;
-  --md-shape-sm: 0.5rem;
-  --md-shape-md: 0.75rem;
-  --md-shape-lg: 1rem;
-  --md-shape-xl: 1.75rem;
-  --md-shape-full: 999px;
+  --md-shape-sm: var(--r-sm);
+  --md-shape-md: var(--r);
+  --md-shape-lg: var(--r-lg);
+  --md-shape-xl: var(--r-lg);
+  --md-shape-full: var(--r-full);
 
   /* ── высота (M3 elevation) ── */
   --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
@@ -53,32 +53,13 @@
   /* state layer: полупрозрачный слой поверх поверхности при hover */
   --md-state: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
 
-  /* ── маппинг старых токенов styles.css на M3: все старые правила разом ── */
-  --panel: var(--md-surface-container-low);
-  --panel-2: var(--md-surface-container);
-  --panel-3: var(--md-surface-container-high);
-  --hair: rgba(228, 224, 240, 0.1);
-  --hair-2: rgba(228, 224, 240, 0.18);
-  --text: var(--md-on-surface);
-  --text-2: var(--md-on-surface-variant);
-  --text-3: #938d9c;
-  --accent: var(--md-primary);
-  --accent-2: var(--md-primary);
-  --grad: var(--md-primary-container);
-  --ok: var(--md-success);
-  --err: var(--md-error);
-  --warn: var(--md-warning);
-  --shadow: var(--md-elev-2);
-  --r-sm: var(--md-shape-sm);
-  --r: var(--md-shape-md);
-  --r-md: var(--md-shape-lg);
-  --r-lg: var(--md-shape-xl);
-  --ui: "Roboto Flex", Roboto, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* Старые имена (--panel, --text, --accent, --r-*, --shadow, --ui…) живут в tokens.css
+     и больше здесь не переопределяются — один источник правды, никаких циклов var(). */
 }
 
 /* ── база ── */
 body {
-  background: var(--md-surface-dim);
+  background: var(--bg); /* индиго-градиент из styles.css поверх базы токена */
   color: var(--md-on-surface);
   letter-spacing: 0.01em;
 }

@@ -413,8 +413,30 @@ async fn create_float_window(app: &tauri::AppHandle, mode: &str) -> Result<(), S
 }
 
 /// Команда для UI: показать флоат панелью.
+/// Если флоат уже висит и уже в состоянии «open» — только фокус, без переезда:
+/// иначе каждый клик по кнопке дёргает окно в дефолтную позицию.
 #[tauri::command]
 async fn float_open(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = float_window(&app) {
+        if w.is_visible().unwrap_or(false) {
+            let mon = w.primary_monitor().ok().flatten();
+            let geo = float_geometry(&w, "open");
+            if let (Some(mon), Some((size, _))) = (mon, geo) {
+                let scale = mon.scale_factor();
+                let (ow, oh) = match size {
+                    tauri::Size::Logical(s) => (s.width as f64 * scale, s.height as f64 * scale),
+                    tauri::Size::Physical(s) => (s.width as f64, s.height as f64),
+                };
+                let cur = w.inner_size().ok().map(|c| (c.width as f64, c.height as f64));
+                if let Some((cw, ch)) = cur {
+                    if (cw - ow).abs() < 1.0 && (ch - oh).abs() < 1.0 {
+                        w.set_focus().ok();
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
     create_float_window(&app, "open").await
 }
 

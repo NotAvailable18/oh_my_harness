@@ -11,7 +11,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 harness = { path = "../" }
-tauri = { version = "2", features = ["tray-icon", "unstable", "webview-data-url"] }
+# custom-protocol: встраивает ui/dist в exe и раздаёт его по tauri-протоколу.
+# Без неё обычный `cargo build --release` печёт в окно devUrl (127.0.0.1:5173)
+# и WebView2 показывает ERR_CONNECTION_REFUSED. Её же добавляет `tauri build`.
+tauri = { version = "2", features = ["tray-icon", "unstable", "webview-data-url", "custom-protocol"] }
 tauri-plugin-dialog = "2"
 # системные уведомления Windows: тост, когда главное окно свёрнуто/скрыто
 tauri-plugin-notification = "2"

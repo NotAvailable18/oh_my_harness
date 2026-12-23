@@ -1562,6 +1562,7 @@ export default function App() {
         onDeleteSession={(id) => setConfirmDel(sessions.find((s) => s.id === id) ?? null)}
         onRestoreSession={(id) => void restoreSessionNow(id)}
         onOpenSettings={openSettings}
+        onOpenSkills={() => setSkillsOpen(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
         stt={sttDot(settings, sttStatus)}
@@ -1594,6 +1595,7 @@ export default function App() {
           tasks={tasks}
           sessions={sessions}
           settings={settings}
+          backend={backend}
           onNewProject={() => setShowProject(true)}
           onOpenSettings={openSettings}
           onOpenGlobal={(v) => {
@@ -1603,6 +1605,10 @@ export default function App() {
           onOpenWorkspace={(id) => {
             setDash(false);
             void selectWorkspace(id);
+          }}
+          onOpenSession={(id) => {
+            setDash(false);
+            void selectSession(id);
           }}
         />
       ) : globalView === "todo" && backend ? (

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import FloatAssistant from "./components/FloatAssistant";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
+import "./tokens.css";
 import "./styles.css";
 import "./material.css";
 

@@ -11,6 +11,7 @@ import {
   NotesIcon,
   TodoIcon,
 } from "./NavIcons";
+import { SkillIcon } from "./SkillIcon";
 
 /** статусы суб-агентов: подпись + тон бейджа (те же, что в панели «Суб-агенты») */
 const SUB_STATUS: Record<string, { label: string; tone: string }> = {
@@ -163,6 +164,8 @@ interface Props {
   onDeleteSession: (id: string) => void;
   onRestoreSession: (id: string) => void;
   onOpenSettings: () => void;
+  /** менеджер скилов: пункт левого меню «Скилы» (та же панель, что и кнопка в композере) */
+  onOpenSkills?: () => void;
   fake: boolean;
   tauri: boolean;
   /** класс точки STT: "" — живой, "warn" — включён, но сервер не отвечает, "off" — выключен */
@@ -279,6 +282,14 @@ export default function Sidebar(p: Props) {
           </span>
           <span>Суб-агенты</span>
         </div>
+        {p.onOpenSkills && (
+          <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSkills}>
+            <span className="ico" aria-hidden="true">
+              <SkillIcon />
+            </span>
+            <span>Скилы</span>
+          </div>
+        )}
         <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSettings}>
           <span className="ico" aria-hidden="true">
             <SettingsIcon />

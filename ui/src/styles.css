@@ -2,40 +2,8 @@
    поверх — стеклянные панельные слои с мягкими волосками и индиго-градиентами
    в активных состояниях. Вся раскладка на вьюпорте: vw/vh + rem + ch,
    никаких фиксированных пиксельных колонок — 1366, 1920, 2K, 4K, ultrawide одинаково живые. */
-:root {
-  color-scheme: dark; /* нативные контролы (чекбоксы, select, скроллбары, autofill) в Windows/WebView2
-                         без этого рисуются белыми */
-  --bg: #1c1c2a; /* fallback под native acrylic (в Tauri окно transparent) */
-  --panel: rgba(44, 44, 66, 0.78);
-  --panel-2: rgba(54, 54, 78, 0.82);
-  --panel-3: rgba(32, 32, 48, 0.88);
-  --hair: rgba(255, 255, 255, 0.1);
-  --hair-2: rgba(255, 255, 255, 0.18);
-  --text: #f2f1fa;
-  --text-2: #b6b4cc;
-  --text-3: #807e99;
-  --accent: #7c6cf0;
-  --accent-2: #9d8ffb;
-  --grad: linear-gradient(135deg, #5b4bd0 0%, #7c6cf0 55%, #9d8ffb 100%);
-  --ok: #59d98c;
-  --err: #ef6a6a;
-  --warn: #e0b352;
-  /* «отправить»: тот же стиль, что и остальные кнопки композера, но синим */
-  --blue: #4da3ff;
-  --blue-2: #7cc0ff;
-  --shadow: 0 10px 30px rgba(6, 6, 14, 0.4);
-
-  /* колонки: доля вьюпорта с разумными границами */
-  --sidebar: clamp(15rem, 18vw, 22rem);
-  --inspector: clamp(19rem, 24vw, 30rem);
-  --pad: clamp(1rem, 2.2vw, 2.25rem);
-
-  --r-sm: 0.625rem;
-  --r: 0.875rem;
-  --r-lg: 1.25rem;
-  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
-  --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-}
+/* Токены палитры/радиусов/типографики — в tokens.css (единый источник правды).
+   Здесь только правила поверх них; новых hex/px-констант не вводить. */
 
 * {
   box-sizing: border-box;
@@ -5352,23 +5320,27 @@ input[type="color"] {
 .sk-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
-  background: rgba(16, 10, 24, 0.45);
+  z-index: 40; /* тот же слой, что и .backdrop настроек */
+  background: rgba(16, 10, 24, 0.5);
+  backdrop-filter: blur(0.5rem);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2vh 2vw;
+  padding: var(--pad);
+  animation: backdrop-in 0.16s ease-out;
 }
 .sk-panel {
-  width: min(64rem, 96vw);
-  height: min(42rem, 92vh);
+  width: min(70rem, 95vw);
+  height: min(48rem, 92vh);
   display: flex;
   flex-direction: column;
-  background: var(--panel-2);
-  border: 1px solid var(--hair-2);
-  border-radius: var(--r-lg);
-  box-shadow: 0 1rem 3rem rgba(16, 10, 24, 0.55);
-  backdrop-filter: blur(18px);
+  /* тот же каскад, что и .modal.settings v2: плоская индиго-панель без стекла */
+  background: #26263c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1.1rem;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(1.25rem) saturate(140%);
+  animation: modal-in 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
   overflow: hidden;
 }
 .sk-head {
@@ -5376,16 +5348,17 @@ input[type="color"] {
   align-items: center;
   gap: 0.7rem;
   padding: 0.7rem 0.9rem;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 .sk-head b {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  color: #fff;
 }
 .sk-head .sub {
   flex: 1;
-  color: var(--text-3);
+  color: #aeaac9;
   font-size: 0.76rem;
 }
 .sk-body {
@@ -5397,14 +5370,15 @@ input[type="color"] {
 .sk-left {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--hair);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  background: #202032; /* колонка как .set-nav настроек */
   min-height: 0;
 }
 .sk-tools {
   display: flex;
   gap: 0.3rem;
   padding: 0.5rem;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 .sk-tools input {
   flex: 1;
@@ -5415,7 +5389,7 @@ input[type="color"] {
   flex-wrap: wrap;
   gap: 0.3rem;
   padding: 0.5rem;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 .sk-new input {
   flex: 1;
@@ -5441,18 +5415,22 @@ input[type="color"] {
   text-align: left;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
+  color: #aeaac9;
   font: inherit;
-  border-radius: var(--r-sm);
+  border-radius: 0.8rem;
   padding: 0.45rem 0.55rem;
   cursor: pointer;
 }
 .sk-item:hover {
-  background: rgba(216, 205, 255, 0.06);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
 }
 .sk-item.active {
-  background: rgba(139, 92, 246, 0.2);
-  border-color: rgba(139, 92, 246, 0.45);
+  /* сплошной индиго-пилюля как .set-nav button.on в настройках */
+  background: #6c5cd6;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 18px rgba(80, 60, 190, 0.35);
 }
 .sk-name {
   font-family: var(--mono);
@@ -5460,11 +5438,14 @@ input[type="color"] {
   font-size: 0.88rem;
 }
 .sk-desc {
-  color: var(--text-2);
+  color: #c9c5e4;
   font-size: 0.78rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sk-item.active .sk-desc {
+  color: rgba(255, 255, 255, 0.75);
 }
 .sk-badges {
   display: flex;
@@ -5474,10 +5455,10 @@ input[type="color"] {
 }
 .sk-badge {
   font-size: 0.66rem;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   padding: 0.05rem 0.45rem;
-  border: 1px solid var(--hair);
-  color: var(--text-2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #c9c5e4;
 }
 .sk-badge.trust {
   color: var(--ok);
@@ -6528,19 +6509,33 @@ button.danger-text:hover {
   flex-direction: column;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.8rem 0.4rem;
+  padding: 0.7rem 0.25rem;
   border-radius: 0.8rem;
   background: var(--panel-2);
   border: 1px solid var(--hair);
   color: var(--text-2);
   cursor: pointer;
   font-family: inherit;
-  font-size: 0.8rem;
+  /* подписи не должны вылезать за подложку плитки: центр, компактный кегль,
+     перенос только по пробелам — разрыв середины слова («Ассистен/т») запрещён */
+  font-size: 0.68rem;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: normal;
+  word-break: keep-all;
 }
 
 .dash-quick button:hover {
   color: var(--text);
   border-color: var(--hair-2);
+}
+
+/* строка результата живых проверок (прокси/скилы) под плитками */
+.dash-check {
+  margin-top: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--text-3);
+  font-family: var(--mono);
 }
 
 .dash-quick button i {
@@ -7082,14 +7077,7 @@ select {
 
 /* ─── глубина и стекло: карточки парят над фоном, как в мокапе,
        а не лежат плоскими материальными сурфесами ─── */
-:root {
-  /* стекло плотнее и светлее фона: карточки уверенно всплывают, как в мокапе */
-  --bg: #16161f;
-  --panel: rgba(47, 47, 70, 0.92);
-  --panel-2: rgba(57, 57, 82, 0.92);
-  --panel-3: rgba(33, 33, 47, 0.92);
-  --r-md: 1.05rem;
-}
+/* значения стекло-слоёв и --r-md живут в tokens.css */
 
 body,
 .app {

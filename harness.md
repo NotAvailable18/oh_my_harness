@@ -1,6 +1,14 @@
 
 
-## ⚠ САМОЕ ВАЖНОЕ — после КАЖДОЙ пересборки exe
+## ⚠ САМОЕ ВАЖНОЕ — сборка exe
+
+- В `src-tauri\Cargo.toml` у `tauri` MUST быть фича `custom-protocol`: именно она
+  встраивает `ui/dist` в exe. Без неё обычный `cargo build --release` печёт в окно
+  `devUrl` (`http://127.0.0.1:5173`) и WebView2 показывает ERR_CONNECTION_REFUSED.
+  Фичу автоматически добавляет только `npm run tauri build`.
+- После КАЖДОЙ пересборки exe линкер затирает метку целостности — см. ниже.
+
+## ⚠ Метка целостности после КАЖДОЙ пересборки exe
 Линкер затирает метку целостности, поэтому после любой сборки (`cargo build`,
 в т.ч. `--release`) заново примени `icacls`:
 
@@ -30,5 +38,5 @@ icacls "target\release" /setintegritylevel "(OI)(CI)M"
 - Переменные окружения: `.env.example` + `Project_Docs/04_zapusk.md#запуск`
 
 ## Отпечатки источников
-- `Cargo.toml`: 30748a15a383f3b2
+- `Cargo.toml`: 4ce3dede04d51bb0
 - `package.json`: 102e457e98c2c2c0
