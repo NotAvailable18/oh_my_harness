@@ -3045,6 +3045,7 @@ fn main() {
             api::phone_offer,
             api::phone_devices,
             api::phone_revoke,
+            api::phone_revoke_offer,
             api::phone_regenerate_cert
         ])
         .run(tauri::generate_context!())

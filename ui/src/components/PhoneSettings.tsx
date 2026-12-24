@@ -21,8 +21,6 @@ export default function PhoneSettings({ backend }: Props) {
   const [devices, setDevices] = useState<PhoneDevice[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  /** тик раз в секунду: счётчик кода и снятие QR по истечении */
-  const [now, setNow] = useState(() => Date.now());
 
   async function refresh() {
     try {
@@ -41,16 +39,6 @@ export default function PhoneSettings({ backend }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (!offer) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [offer]);
-
-  /** код истёк: QR и код снимаются — висеть с протухшим QR нельзя */
-  const expired = offer !== null && now >= offer.expires_at;
-  const left = offer ? Math.max(0, Math.round((offer.expires_at - now) / 1000)) : 0;
-
   async function newOffer() {
     setBusy(true);
     setMessage(null);
@@ -58,9 +46,23 @@ export default function PhoneSettings({ backend }: Props) {
       const o = await backend.phoneOffer();
       setOffer(o);
       setAddr(0);
-      setNow(Date.now());
     } catch (e) {
       setMessage(`не удалось создать код: ${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** код не истечёт по времени: снятие только вручную или при закрытии настроек */
+  async function revokeOffer() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await backend.phoneRevokeOffer();
+      setOffer(null);
+      setMessage("Код отозван.");
+    } catch (e) {
+      setMessage(`Ошибка отзыва кода: ${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -120,13 +122,21 @@ export default function PhoneSettings({ backend }: Props) {
       <div className="field field-stack">
         <label>Сопряжение телефона</label>
         <p className="hint-inline">
-          Отсканируйте QR-код в приложении Moh или введите код вручную. Код живёт 120 секунд, пять неверных
-          попыток сжигают код.
+          Отсканируйте QR-код в приложении Moh или введите код вручную. Код действует, пока телефон по нему не
+          подключится, пока ты не закроешь настройки или не нажмёшь «Отозвать код»; пять неверных попыток
+          сжигают код.
         </p>
-        <button className="btn" disabled={busy} onClick={newOffer}>
-          {offer ? "Новый код" : "Показать код"}
-        </button>
-        {offer && !expired && (
+        <div className="phone-offer-actions">
+          <button className="btn" disabled={busy} onClick={newOffer}>
+            {offer ? "Новый код" : "Показать код"}
+          </button>
+          {offer && (
+            <button className="btn" disabled={busy} onClick={revokeOffer}>
+              Отозвать код
+            </button>
+          )}
+        </div>
+        {offer && (
           <div className="phone-offer">
             <div
               className="phone-qr"
@@ -137,7 +147,7 @@ export default function PhoneSettings({ backend }: Props) {
               <p>
                 Код: <span className="phone-code">{offer.code}</span>
               </p>
-              <p className="hint-inline">Осталось секунд: {left}</p>
+              <p className="hint-inline">Код действует до подключения, отзыва или закрытия настроек.</p>
               {offer.addresses.length > 1 && (
                 <p>
                   Адрес ПК:{" "}
@@ -155,11 +165,6 @@ export default function PhoneSettings({ backend }: Props) {
               </p>
             </div>
           </div>
-        )}
-        {offer && expired && (
-          <p className="hint-inline">
-            Код истёк, QR снят. Нажмите «Новый код».
-          </p>
         )}
       </div>
 

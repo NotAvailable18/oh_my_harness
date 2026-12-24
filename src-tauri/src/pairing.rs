@@ -75,7 +75,8 @@ pub fn token_hash(token: &str) -> String {
     hex_lower(&Sha256::digest(token.as_bytes()))
 }
 
-/// Выданный admin-у код: сам код и момент истечения (мс).
+/// Выданный admin-у код: сам код; момент истечения — `u64::MAX`, код живёт,
+/// пока не погашен сопряжением, отзывом или закрытием настроек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfferView {
     pub code: String,
@@ -126,7 +127,6 @@ pub struct DeviceView {
 
 struct Offer {
     code: String,
-    expires_at: u64,
     attempts_left: u8,
 }
 
@@ -312,13 +312,19 @@ impl Pairing {
     /// Новый offer (admin). Предыдущий, если был, перестаёт действовать.
     pub fn new_offer(&self, now: u64) -> Result<OfferView> {
         let code = new_code()?;
-        let expires_at = now + CODE_TTL_MS;
         self.lock().offer = Some(Offer {
             code: code.clone(),
-            expires_at,
             attempts_left: MAX_ATTEMPTS,
         });
-        Ok(OfferView { code, expires_at })
+        Ok(OfferView {
+            code,
+            expires_at: u64::MAX,
+        })
+    }
+
+    /// Отозвать текущий код: телефон по нему больше не сопряжётся.
+    pub fn revoke_offer(&self) -> bool {
+        self.lock().offer.take().is_some()
     }
 
     /// Сопряжение по коду (`POST /api/pair/complete`).
@@ -330,14 +336,10 @@ impl Pairing {
         now: u64,
     ) -> Result<Paired, PairError> {
         let mut inner = self.lock();
-        let (expires_at, attempts_left, expected) = match &inner.offer {
-            Some(o) => (o.expires_at, o.attempts_left, o.code.clone()),
+        let (attempts_left, expected) = match &inner.offer {
+            Some(o) => (o.attempts_left, o.code.clone()),
             None => return Err(PairError::Expired),
         };
-        if now >= expires_at {
-            inner.offer = None;
-            return Err(PairError::Expired);
-        }
         if attempts_left == 0 {
             return Err(PairError::Locked);
         }
@@ -472,22 +474,24 @@ mod tests {
     }
 
     #[test]
-    fn offer_expires_after_ttl() {
+    fn offer_survives_until_revoked_or_consumed() {
         let p = Pairing::open(tmp_path("expire")).unwrap();
         let o = p.new_offer(1_000).unwrap();
-        assert_eq!(o.expires_at, 1_000 + CODE_TTL_MS);
-        // за секунду до истечения код ещё работает
-        let ok = p.complete(&o.code, "dev-1", "Phone", o.expires_at - 1);
+        // таймаута больше нет: код живёт, пока не погашен
+        assert_eq!(o.expires_at, u64::MAX);
+        let ok = p.complete(&o.code, "dev-1", "Phone", u64::MAX - 1);
         assert!(ok.is_ok());
-
-        let o2 = p.new_offer(1_000).unwrap();
+        // после успеха offer погашен
         assert_eq!(
-            p.complete(&o2.code, "dev-2", "Phone", o2.expires_at),
+            p.complete(&o.code, "dev-2", "Phone", 10),
             Err(PairError::Expired)
         );
-        // после истечения offer снят: дальше тоже expired
+
+        let o2 = p.new_offer(1_000).unwrap();
+        assert!(p.revoke_offer());
+        assert!(!p.revoke_offer());
         assert_eq!(
-            p.complete(&o2.code, "dev-2", "Phone", o2.expires_at - 1),
+            p.complete(&o2.code, "dev-2", "Phone", 10),
             Err(PairError::Expired)
         );
     }

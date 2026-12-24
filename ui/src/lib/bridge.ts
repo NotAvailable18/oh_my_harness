@@ -205,6 +205,7 @@ export interface Backend {
   phoneDevices(): Promise<PhoneDevice[]>;
   /** отозвать устройство: телефон потеряет доступ до повторного сопряжения */
   phoneRevoke(deviceId: string): Promise<boolean>;
+  phoneRevokeOffer(): Promise<boolean>;
   /** перевыпустить сертификат: новый отпечаток, все устройства отзываются */
   phoneRegenerateCert(): Promise<string>;
 }
@@ -378,6 +379,7 @@ async function tauriBridge(): Promise<Backend> {
     phoneOffer: () => invoke<PhoneOffer>("phone_offer"),
     phoneDevices: () => invoke<PhoneDevice[]>("phone_devices"),
     phoneRevoke: (deviceId) => invoke<boolean>("phone_revoke", { deviceId }),
+    phoneRevokeOffer: () => invoke<boolean>("phone_revoke_offer"),
     phoneRegenerateCert: () => invoke<string>("phone_regenerate_cert"),
   };
 }
@@ -1976,6 +1978,7 @@ export function mockBackend(): Backend {
       mockPhones.splice(i, 1);
       return true;
     },
+    phoneRevokeOffer: async () => true,
     phoneRegenerateCert: async () => {
       mockPhones = [];
       return MOCK_PHONE_FP;

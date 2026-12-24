@@ -32,8 +32,11 @@
     </div>
     <div class="col">
       <p>Код: <span id="code" class="code">------</span></p>
-      <p class="muted">Осталось секунд: <span id="left">--</span></p>
-      <p><button id="new-code" type="button">Новый код</button></p>
+      <p class="muted">Код действует, пока телефон по нему не подключится, пока страница/настройки не закрыты или пока не нажмёшь «Отозвать код».</p>
+      <p>
+        <button id="new-code" type="button">Новый код</button>
+        <button id="revoke-offer" type="button">Отозвать код</button>
+      </p>
       <p>
         <label>Адрес ПК в сети:
           <select id="addr"></select>
@@ -70,7 +73,6 @@
   // секрет admin-API: создаётся при старте процесса, в запросах уходит в заголовке X-Moh-Admin
   var SECRET = "__ADMIN_SECRET__";
   var offer = null;
-  var expired = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -92,35 +94,9 @@
 
   function fmt(ms) { return ms ? new Date(ms).toLocaleString("ru-RU") : "—"; }
 
-  /** Код истёк: снимаем и код, и QR с ним. Иначе QR с протухшим кодом остаётся висеть на экране. */
-  function markExpired() {
-    if (expired) { return; }
-    expired = true;
-    $("left").textContent = "истёк";
-    $("code").textContent = "------";
-    renderQr();
-    say("Код истёк. Нажмите «Новый код».");
-  }
-
-  function tick() {
-    if (!offer) { return; }
-    var s = Math.max(0, Math.round((offer.expires_at - Date.now()) / 1000));
-    if (s > 0) {
-      $("left").textContent = String(s);
-    } else {
-      markExpired();
-    }
-  }
-
   function renderQr() {
-    if (!offer) { return; }
-    if (expired) {
-      // QR содержит истёкший код: заглушка вместо устаревшей картинки
+    if (!offer) {
       $("qr").innerHTML = "";
-      var note = document.createElement("div");
-      note.className = "muted";
-      note.textContent = "QR-код больше не действителен — нажмите «Новый код».";
-      $("qr").appendChild(note);
       $("qr-url").textContent = "";
       return;
     }
@@ -132,7 +108,6 @@
 
   function showOffer(o) {
     offer = o;
-    expired = false;
     $("code").textContent = o.code;
     $("fp").textContent = o.fingerprint;
     $("port").textContent = String(o.port);
@@ -148,8 +123,19 @@
       say("Не найден ни один IPv4-адрес этого ПК в локальной сети.");
     }
     renderQr();
-    tick();
   }
+
+  function revokeOffer() {
+    say("");
+    return api("/admin/revoke_offer", {}).then(function (r) {
+      offer = null;
+      $("code").textContent = "------";
+      renderQr();
+      say(r.ok ? "Код отозван." : "Активного кода не было.");
+    }).catch(function (e) { say("Ошибка отзыва кода: " + e.message); });
+  }
+
+  $("revoke-offer").addEventListener("click", revokeOffer);
 
   function newOffer() {
     say("");
@@ -204,7 +190,6 @@
   $("regen").addEventListener("click", regenerate);
   newOffer();
   loadDevices();
-  setInterval(tick, 1000);
 })();
 </script>
 </body>

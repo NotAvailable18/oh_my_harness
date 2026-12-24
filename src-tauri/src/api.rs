@@ -633,6 +633,7 @@ async fn run_socket(
 fn admin_router(hub: Arc<Hub>) -> Router {
     let api = Router::new()
         .route("/admin/offer", post(admin_offer))
+        .route("/admin/revoke_offer", post(admin_revoke_offer))
         .route("/admin/devices", get(admin_devices))
         .route("/admin/revoke", post(admin_revoke))
         .route("/admin/regenerate_cert", post(admin_regenerate))
@@ -754,7 +755,7 @@ fn offer_json(h: &Hub) -> anyhow::Result<Value> {
     Ok(json!({
         "code": offer.code,
         "expires_at": offer.expires_at,
-        "ttl_s": pairing::CODE_TTL_MS / 1000,
+        "ttl_s": 0,
         "fingerprint": fingerprint,
         "port": h.lan_port,
         "addresses": addresses,
@@ -783,6 +784,11 @@ async fn admin_revoke(State(hub): State<Arc<Hub>>, body: Bytes) -> Response {
             .into_response(),
         Err(e) => bad(e).into_response(),
     }
+}
+
+/// `POST /admin/revoke_offer`: снять текущий код сопряжения без сопряжения.
+async fn admin_revoke_offer(State(hub): State<Arc<Hub>>) -> Json<Value> {
+    Json(json!({ "ok": hub.pairing.revoke_offer() }))
 }
 
 /// `POST /admin/regenerate_cert`: новый сертификат, живой конфиг обновляется, все устройства отозваны.
@@ -834,6 +840,13 @@ pub fn phone_devices() -> Result<Vec<crate::pairing::DeviceView>, String> {
 pub fn phone_revoke(device_id: String) -> Result<bool, String> {
     let h = hub().map_err(|e| format!("{e:#}"))?;
     h.pairing.revoke(&device_id).map_err(|e| format!("{e:#}"))
+}
+
+/// Отозвать текущий код сопряжения: GUI зовёт это при закрытии настроек.
+#[tauri::command]
+pub fn phone_revoke_offer() -> Result<bool, String> {
+    let h = hub().map_err(|e| format!("{e:#}"))?;
+    Ok(h.pairing.revoke_offer())
 }
 
 /// Перевыпуск сертификата: новый отпечаток, живой конфиг обновляется,

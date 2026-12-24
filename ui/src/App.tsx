@@ -1820,7 +1820,11 @@ export default function App() {
         <Settings
           settings={settings}
           backend={backend}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false);
+            // код сопряжения не должен жить после закрытия настроек
+            backend.phoneRevokeOffer().catch(() => {});
+          }}
           onSaved={(s) => setSettings(s)}
           appCfg={appCfg}
           onAppCfgSaved={setAppCfg}
