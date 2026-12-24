@@ -1,0 +1,20 @@
+{
+  "max_concurrent_tasks": 1,
+  "tts_enabled": true,
+  "tts_muted": false,
+  "stt_auto_stop_ms": 700,
+  "tts_base_url": "http://127.0.0.1:8080",
+  "tts_model": null,
+  "tts_voice": null,
+  "secretary_model": null,
+  "secretary_stt_mode": "auto",
+  "secretary_auto_send_voice": false,
+  "secretary_tools": null,
+  "auto_run_tasks": false,
+  "float_enabled": true,
+  "subagents": {
+    "max_concurrent": 3,
+    "reasoning_effort": null,
+    "model": null
+  }
+}

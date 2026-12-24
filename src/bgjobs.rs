@@ -16,6 +16,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::{Mutex, OnceLock};
 
 /// Статусы фоновой задачи в реестре.
@@ -124,6 +126,7 @@ fn pid_alive(pid: u32) -> bool {
     {
         let Ok(out) = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .creation_flags(0x0800_0000)
             .output()
         else {
             return false;
@@ -238,6 +241,8 @@ pub fn spawn(root: &Path, log_dir: &Path, command: &str, shell: Option<&str>) ->
     // легают в общий лог без взаимной перезаписи.
     cmd.stdout(Stdio::from(logf.try_clone()?));
     cmd.stderr(Stdio::from(logf.try_clone()?));
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: без моргающей консоли
     let child = cmd
         .spawn()
         .with_context(|| format!("spawn failed: {command} ({prog})"))?;
@@ -354,6 +359,7 @@ pub fn stop(id: &str) -> Result<bool> {
             // taskkill /T — дерево: pwsh → сервер → его дети
             let _ = Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x0800_0000)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();

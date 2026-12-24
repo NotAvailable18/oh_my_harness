@@ -945,6 +945,9 @@ pub async fn execute_in_out_session(
             cmd.stdout(std::process::Stdio::piped());
             cmd.stderr(std::process::Stdio::piped());
             cmd.kill_on_drop(true);
+            // консоль PowerShell/иначе не моргает перед агентом: окно не создаём
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
             // Потоковый читатель: храним максимум MAX_OUTPUT_BYTES на поток, остальное
             // дренируем и выбрасываем — дочерний процесс не блокируется на переполненном
             // пайпе и завершается штатно (таймаут — как раньше, через kill_on_drop).

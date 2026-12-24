@@ -55,6 +55,10 @@ mdns-sd = { version = "0.23", default-features = false }
 # src-tauri — отдельный workspace, поэтому override для ring нужно дублировать:
 # без него cl падает с D8050 на длинном пути (командная строка не влезает в запись
 # отладки, которую cc-rs добавляет только в debug-профиле).
+[profile.release]
+# символы в exe: краш-офсет из журнала событий можно отлатить llvm-objdump
+debug = true
+
 [profile.dev.package."ring"]
 debug = false
 

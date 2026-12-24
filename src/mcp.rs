@@ -279,6 +279,8 @@ fn command_for(server: &McpServer) -> tokio::process::Command {
             cmd.env(k, v);
         }
     }
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: npx/node не моргает консолью
     cmd
 }
 

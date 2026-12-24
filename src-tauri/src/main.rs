@@ -1393,10 +1393,13 @@ async fn run_text(
 ) -> Result<(), String> {
     // новый ход: прошлый «стоп» не должен переноситься на этот
     state.stop.reset();
+    eprintln!("[cmd] stop reset");
     let dirs = project(&state, &ws);
     let mut settings = providers::load_settings(&state.conf);
+    eprintln!("[cmd] settings loaded");
     let session_path = session_file(&dirs, &ws, &session_id);
     let mut session = Session::load(session_path.clone()).map_err(err)?;
+    eprintln!("[cmd] session loaded msgs={}", session.messages.len());
     // привязка сессии: модель/провайдер/профиль из мета-строки важнее глобальных настроек
     apply_session_binding(&mut settings, &session.messages);
     // явный выбор (сборка Project_Docs) перекрывает привязку этого хода
@@ -1413,6 +1416,7 @@ async fn run_text(
         &profiles,
         stop.unwrap_or_else(|| state.stop.clone()),
     );
+    eprintln!("[cmd] cfg built");
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
     // все файлы хода — в папке данных проекта рядом с exe
@@ -1429,6 +1433,7 @@ async fn run_text(
         .and_then(|s| s.to_str())
         .map(String::from);
     refresh_skills(&state, slug.as_deref());
+    eprintln!("[cmd] skills refreshed");
     cfg.skills = Some(state.skills.clone());
     // суб-агенты: «командная работа» — флаг в мета-строке сессии (чекбокс у
     // композера). Включено — хаб проекта (spawn_subagent/subagent_* + инструкция
@@ -1491,6 +1496,7 @@ async fn run_text(
     };
 
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
+    eprintln!("[cmd] before run_turn");
     let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
     // ход закончился (ответили или остановили): открытые вопросы этой сессии закрыты
     state
@@ -1584,6 +1590,7 @@ async fn run_turn(
     attachments: Vec<harness::attachments::Attachment>,
     max_rounds: Option<usize>,
 ) -> Result<(), String> {
+    eprintln!("[cmd] dispatch run_turn ws={workspace_id} sid={session_id} text={:?}", text.chars().take(20).collect::<String>());
     let ws = find_ws(&state, &workspace_id)?;
     run_text(
         app,
@@ -2625,7 +2632,14 @@ fn main() {
     }
     // реестр скилов: стартовый скан (глобальные; активный проект подставится при первом ходе)
     let skills = std::sync::Arc::new(std::sync::RwLock::new(SkillRegistry::scan(&data, None)));
-    tauri::Builder::default()
+    // главный поток Tauri/WebView2 живёт в отдельном потоке с запасом стека:
+    // рекурсия на пути отправки сообщения (прокси → SSE → события) в релизе
+    // переполняла дефолтный 1 МБ стек главного потока
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || {
+            let _h = tauri::Builder::default()
+                .any_thread()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState {
@@ -3035,6 +3049,10 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Moh shell");
+        })
+        .expect("поток Moh shell не поднялся")
+        .join()
+        .ok();
 }
 
 #[cfg(test)]

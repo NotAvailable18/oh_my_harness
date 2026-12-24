@@ -132,6 +132,7 @@ pub async fn run_turn(
     // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
     // ведёт команду сюда: единая точка для REPL и оболочки).
     let trimmed = user_text.trim();
+    eprintln!("[turn] start model={} profile={} text={}", cfg.model, cfg.profile_id, trimmed.chars().take(40).collect::<String>());
     if trimmed == "/skill" || trimmed.starts_with("/skill ") {
         let name = trimmed.trim_start_matches("/skill").trim().to_string();
         return skill_command(cfg, session, &name, sink).await;
@@ -230,6 +231,7 @@ pub async fn run_turn(
         sink(StreamEvent::Notice(&note));
     }
     let system = build_system_prompt(cfg);
+    eprintln!("[turn] user pushed, system={} симв.", system.chars().count());
     let turn_started = Instant::now();
     // номер хода в сессии: частичные строки метрик принадлежат ему же
     let turn_id = crate::session::completed_turns(&session.messages) + 1;
@@ -303,7 +305,10 @@ pub async fn run_turn(
     // Порог мог превысить только фиксированный оверхед (система + схемы) — тогда
     // сжимать нечего и CompactStart не показываем.
     let existing = crate::session::read_summary(&session.messages);
-    if crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages)
+    let should = crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages);
+    let can_cut = crate::compact::can_cut(cfg, &session.messages, existing.as_ref());
+    eprintln!("[turn] compact should={should} can_cut={can_cut}");
+    if should
         && crate::compact::can_cut(cfg, &session.messages, existing.as_ref())
     {
         let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
@@ -371,7 +376,9 @@ pub async fn run_turn(
             crate::session::read_summary(&session.messages).as_ref(),
         );
 
+        eprintln!("[turn] round {round} start history={}", history.len());
         let res = stream_round(cfg, &system, &history, sink, true).await?;
+        eprintln!("[turn] round {round} done finish={}", res.finish);
         if res.finish == "length" {
             sink(StreamEvent::Notice(
                 "model response hit max tokens (finish=length)",
