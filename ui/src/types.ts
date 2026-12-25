@@ -661,6 +661,24 @@ export interface PendingApproval {
   reason: string;
 }
 
+/** Событие журнала решений (этап 7): запись audit.jsonl.
+ *  `event`: policy_decision | approval_request | approval_result |
+ *  secret_substitution | exec_start | exec_end | file_write |
+ *  mcp_server_added | config_changed. */
+export interface AuditEvent {
+  event: string;
+  ts: number;
+  session_id: string;
+  actor: string;
+  action: string;
+  target?: string | null;
+  args?: unknown;
+  result?: string;
+  reason?: string;
+  /** длительность в мс (exec_end) */
+  ms?: number;
+}
+
 /** Один вопрос `ask_user` с вариантами; answered — текст ответа, когда он пришёл. */
 export interface QuestionItem {
   id: string;

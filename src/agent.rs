@@ -441,7 +441,13 @@ pub async fn run_turn(
             let call_started = Instant::now();
             // профиль может запрещать инструменты: отказ вместо исполнения
             let outcome = if crate::mcp::split_tool(&call.name).is_some() {
-                // MCP-инструмент: сервер берётся из включённых в профиль
+                // MCP-инструмент: сервер берётся из включённых в профиль.
+                // Этап 7: MCP-вызовы не проходят через decide, поэтому решение
+                // и сам факт вызова фиксируются здесь — по событию на операцию.
+                let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
+                let target = crate::audit::target_of(&call.name, &args);
+                audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "allow", "");
                 match crate::mcp::call_by_name(&cfg.mcp_servers, &call.name, &args).await {
                     Ok(text) => tools::ToolOutcome {
                         text,
@@ -613,7 +619,14 @@ pub async fn run_turn(
                         truncated: false,
                     }
                 } else {
-                    match tools::execute_in_out_session(
+                    // Этап 7: по одному событию на операцию — exec_start/exec_end
+                    // для команд, file_write для записи файлов.
+                    let is_exec = matches!(call.name.as_str(), "exec" | "bg_exec");
+                    let is_write = matches!(call.name.as_str(), "write_file" | "edit_file");
+                    if is_exec {
+                        audit.exec_start(&actor, &call.name, target.as_deref());
+                    }
+                    let outcome = match tools::execute_in_out_session(
                         &cfg.workspace,
                         &cfg.temp_dir,
                         &cfg.media_dir,
@@ -634,7 +647,20 @@ pub async fn run_turn(
                             text: format!("ERROR: {e:#}"),
                             truncated: false,
                         },
+                    };
+                    let op_ok = !outcome.text.starts_with("ERROR:");
+                    if is_exec {
+                        audit.exec_end(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            op_ok,
+                            elapsed_ms(call_started),
+                        );
+                    } else if is_write {
+                        audit.file_write(&actor, &call.name, target.as_deref(), op_ok);
                     }
+                    outcome
                 }
             };
             let out = outcome.text;

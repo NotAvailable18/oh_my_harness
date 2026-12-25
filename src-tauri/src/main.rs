@@ -970,7 +970,12 @@ fn set_session_subagents(
 
 #[tauri::command]
 fn save_profile(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
-    profiles::upsert_profile(&state.conf, profile).map_err(err)
+    // Этап 7: изменение конфигурации — в глобальный журнал решений.
+    let target = format!("profile:{}", profile.id);
+    let saved = profiles::upsert_profile(&state.conf, profile).map_err(err)?;
+    harness::audit::AuditLog::near(&state.conf.join("global.jsonl"))
+        .config_changed("gui:profile", &target);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1000,7 +1005,12 @@ fn save_mcp(
     state: State<AppState>,
     server: harness::mcp::McpServer,
 ) -> Result<harness::mcp::McpServer, String> {
-    harness::mcp::upsert_server(&state.conf, server).map_err(err)
+    // Этап 7: добавление/обновление MCP-сервера — в глобальный журнал решений.
+    let target = server.name.clone();
+    let saved = harness::mcp::upsert_server(&state.conf, server).map_err(err)?;
+    harness::audit::AuditLog::near(&state.conf.join("global.jsonl"))
+        .mcp_server_added("gui:mcp", &target);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1188,7 +1198,51 @@ fn get_settings(state: State<AppState>) -> GuiSettings {
 
 #[tauri::command]
 fn save_settings(state: State<AppState>, settings: GuiSettings) -> Result<(), String> {
-    providers::save_settings(&state.conf, &settings).map_err(err)
+    providers::save_settings(&state.conf, &settings).map_err(err)?;
+    // Этап 7: изменение конфигурации — в глобальный журнал решений.
+    harness::audit::AuditLog::near(&state.conf.join("global.jsonl"))
+        .config_changed("gui:settings", "settings.json");
+    Ok(())
+}
+
+/// Этап 7: «Журнал решений» — события глобального журнала (`<conf>/audit.jsonl`,
+/// session_id "global") и, при указании пары (проект, сессия), журнала сессии.
+/// Фильтр `event` — по типу события; пустой — все. Сортировка: свежие первыми.
+/// Общая логика для Tauri-команды и HTTP-роута `/api/audit_events`.
+pub(crate) fn audit_events_for(
+    state: &AppState,
+    workspace_id: Option<String>,
+    session_id: Option<String>,
+    event: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let mut out: Vec<Value> = Vec::new();
+    out.extend(harness::audit::AuditLog::near(&state.conf.join("global.jsonl")).events());
+    if let (Some(ws_id), Some(sid)) = (workspace_id, session_id) {
+        let ws = find_ws(state, &ws_id)?;
+        let dirs = project(state, &ws);
+        let sp = session_file(&dirs, &ws, &sid);
+        out.extend(harness::audit::AuditLog::near(&sp).events());
+    }
+    if let Some(ev) = event.filter(|e| !e.is_empty()) {
+        out.retain(|v| v["event"].as_str() == Some(ev.as_str()));
+    }
+    out.sort_by(|a, b| {
+        b["ts"]
+            .as_i64()
+            .unwrap_or(0)
+            .cmp(&a["ts"].as_i64().unwrap_or(0))
+    });
+    Ok(out)
+}
+
+#[tauri::command]
+fn audit_events(
+    state: State<AppState>,
+    workspace_id: Option<String>,
+    session_id: Option<String>,
+    event: Option<String>,
+) -> Result<Vec<Value>, String> {
+    audit_events_for(&state, workspace_id, session_id, event)
 }
 
 /// Live model discovery: GET {base_url}/models, results stored back into settings.
@@ -3201,6 +3255,7 @@ fn main() {
             create_session,
             get_settings,
             save_settings,
+            audit_events,
             list_profiles,
             set_session_profile,
             set_session_model,

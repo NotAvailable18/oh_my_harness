@@ -309,6 +309,27 @@ HTTP). Тесты: `tests/policy.rs` (4 — ask→approve, deny до испол�
 **Критерии приёмки.** Тест: прогон с exec + write_file + MCP-вызовом оставляет
 в audit.jsonl по одному событию на операцию с корректным actor.
 
+**Статус: реализовано 26.12.2026.** Журнал — тот же `audit::AuditLog`
+(`audit.jsonl` рядом с сессией + глобальный `<conf>/audit.jsonl`), без БД.
+События: `policy_decision` (allow/ask/deny, args после redaction),
+`approval_request/approval_result`, `secret_substitution` (пишется до
+redaction-записи, если redact изменил args), `exec_start/exec_end` (поле
+`ms` — длительность; result "ok"/"error"), `file_write`, `mcp_server_added`,
+`config_changed`. Запись: `agent.rs` — exec-ветка (start/end вокруг
+`execute_in_out_session`), MCP-ветка (policy_decision до вызова; у MCP-
+инструментов нет start/end-пар), `subagents.rs` — exec_end; GUI:
+`save_profile`/`save_settings` → `config_changed`, `save_mcp` →
+`mcp_server_added` (actor `gui:*`). Чтение: команда `audit_events`
+(глобальный журнал + сессионный при паре проект+сессия, фильтр по событию,
+свежие первыми) и HTTP `POST /api/audit_events`. UI: вкладка «Журнал
+решений» в настройках (`AuditLog.tsx`) — фильтр по типу события и чекбокс
+«только текущая сессия». Тесты: `tests/audit.rs` (2 — по событию на
+операцию с actor `chat:{sid}` и redaction секретов с `secret_substitution`),
+юнит-тесты в `audit.rs`. Отклонение: `exec_end` использует поле `ms`
+(кратко), а не `duration_ms`; MCP-субагенты не логируют отдельного
+policy_decision (у суб-агентов нет собственной MCP-ветки — идут через
+реестр хаба).
+
 ## Этап 8. Файловая безопасность и rollback (P2)
 
 **Текущее состояние.** `tools.rs` защищён (canonicalize + symlink-проверка +

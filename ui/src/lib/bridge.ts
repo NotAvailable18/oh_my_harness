@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, BgJob, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PendingApproval, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, AuditEvent, BgJob, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PendingApproval, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -119,6 +119,9 @@ export interface Backend {
   answerApproval(id: string, allow: boolean): Promise<boolean>;
   /** открытые подтверждения сессии: перерисовать карточки при входе в сессию */
   pendingApprovals(sessionId: string): Promise<PendingApproval[]>;
+  /** журнал решений (этап 7): глобальный + журнал сессии (нужны обе пары),
+      фильтр `event` — по типу события; свежие первыми */
+  auditEvents(workspaceId?: string | null, sessionId?: string | null, event?: string | null): Promise<AuditEvent[]>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** подписка на именованные события ядра (plan_updated/task_updated/queue_updated/
       task_started/secretary://event/tts_audio/mic_auto_stopped) */
@@ -308,6 +311,8 @@ async function tauriBridge(): Promise<Backend> {
     pendingQuestions: (sessionId) => invoke<PendingAsk[]>("pending_questions", { sessionId }),
     answerApproval: (id, allow) => invoke<boolean>("answer_approval", { id, allow }),
     pendingApprovals: (sessionId) => invoke<PendingApproval[]>("pending_approvals", { sessionId }),
+    auditEvents: (workspaceId, sessionId, event) =>
+      invoke<AuditEvent[]>("audit_events", { workspaceId: workspaceId ?? null, sessionId: sessionId ?? null, event: event ?? null }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -1665,6 +1670,28 @@ export function mockBackend(): Backend {
       return true;
     },
     pendingApprovals: async () => [],
+    auditEvents: async () => [
+      {
+        event: "exec_end",
+        ts: Date.now() - 55_000,
+        session_id: "s1",
+        actor: "chat:s1",
+        action: "exec",
+        target: "echo hi",
+        result: "ok",
+        ms: 123,
+      },
+      {
+        event: "policy_decision",
+        ts: Date.now() - 60_000,
+        session_id: "s1",
+        actor: "chat:s1",
+        action: "exec",
+        target: "echo hi",
+        result: "allow",
+        reason: "",
+      },
+    ],
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

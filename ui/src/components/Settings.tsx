@@ -6,6 +6,7 @@ import { applyUiPrefs, DEFAULT_UI } from "../lib/ui";
 import { orderedProviders, defaultModelId } from "./ModelPicker";
 import PetSettings from "./PetSettings";
 import PhoneSettings from "./PhoneSettings";
+import AuditLog from "./AuditLog";
 
 interface Props {
   settings: GuiSettings;
@@ -17,12 +18,14 @@ interface Props {
   onAppCfgSaved: (cfg: AppCfg) => void;
   /** вкладка, которая откроется сразу (например, «Ассистент» из панели ассистента) */
   initialTab?: SettingsTab;
+  /** открытый проект/сессия: журнал решений умеет фильтровать по текущей сессии */
+  auditScope?: { workspaceId: string | null; sessionId: string | null };
 }
 
-export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "subagents" | "tts" | "ui" | "mcp" | "web" | "genui" | "character" | "phone";
+export type SettingsTab = "providers" | "profiles" | "tokens" | "stt" | "secretary" | "subagents" | "tts" | "ui" | "mcp" | "web" | "genui" | "character" | "phone" | "audit";
 type Tab = SettingsTab;
 
-const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", subagents: "Суб-агенты", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки", character: "Персонаж", phone: "Телефон" };
+const TITLES: Record<Tab, string> = { providers: "Провайдеры", profiles: "Профили", tokens: "Агент", stt: "STT", secretary: "Ассистент", subagents: "Суб-агенты", tts: "TTS", ui: "Интерфейс", mcp: "MCP-серверы", web: "Поиск в сети", genui: "Карточки", character: "Персонаж", phone: "Телефон", audit: "Журнал решений" };
 /* пресеты фона в индиго-гамме редизайна (мокап UI_Plan) */
 const SWATCHES = ["#2a2a40", "#232336", "#31314a", "#262639", "#2e2e44"];
 
@@ -289,6 +292,9 @@ export default function Settings(p: Props) {
           </button>
           <button className={tab === "phone" ? "on" : ""} onClick={() => setTab("phone")}>
             <span className="nico" aria-hidden="true">📱</span> Телефон
+          </button>
+          <button className={tab === "audit" ? "on" : ""} onClick={() => setTab("audit")}>
+            <span className="nico" aria-hidden="true">📜</span> Журнал решений
           </button>
         </nav>
 
@@ -1118,6 +1124,7 @@ export default function Settings(p: Props) {
           )}
 
           {tab === "mcp" && <Mcp backend={p.backend} busy={busy} setBusy={setBusy} />}
+          {tab === "audit" && <AuditLog backend={p.backend} scope={p.auditScope} />}
 
           {message && <div className="warn-note" style={{ marginTop: 10 }}>⚠ {message}</div>}
 

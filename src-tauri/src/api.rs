@@ -279,6 +279,7 @@ fn protected_routes() -> Router<Ctx> {
         .route("/api/answer_question", post(h_answer_question))
         .route("/api/answer_approval", post(h_answer_approval))
         .route("/api/pending_approvals", post(h_pending_approvals))
+        .route("/api/audit_events", post(h_audit_events))
         .route("/api/context_report", post(h_context_report))
         .route("/api/session_stats", post(h_session_stats))
         .route("/api/compact_now", post(h_compact_now))
@@ -483,6 +484,22 @@ async fn h_pending_asks(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app()?.state::<AppState>();
     let map = state.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
     Ok(ok(map.get(&sid).cloned().unwrap_or_default()))
+}
+
+/// `POST /api/audit_events {workspace_id?, session_id?, event?}` (Bearer):
+/// журнал решений (этап 7). Без пары (проект, сессия) — только глобальный журнал.
+async fn h_audit_events(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let state = ctx.app()?.state::<AppState>();
+    let b = body_json(body);
+    let opt = |k: &str| {
+        b.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    crate::audit_events_for(&state, opt("workspace_id"), opt("session_id"), opt("event"))
+        .map_err(bad)
+        .map(ok)
 }
 
 // ── WebSocket: шина событий → клиент ──────────────────────────────────────────

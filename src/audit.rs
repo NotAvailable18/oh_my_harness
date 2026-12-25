@@ -1,8 +1,8 @@
 //! Журнал решений (audit log) — этап 6 `GPT_Audit/11_security_foundation.md`:
 //! каждое решение policy-движка и каждое подтверждение пишутся в `audit.jsonl` рядом
-//! с сессией (JSON Lines). Этап 7 расширит журнал событиями secret_substitution,
-//! exec_start/exec_end, file_write, mcp_server_added, config_changed и добавит
-//! UI-панель с фильтрами.
+//! с сессией (JSON Lines). Этап 7 расширил журнал событиями secret_substitution,
+//! exec_start/exec_end, file_write, mcp_server_added, config_changed; UI-панель
+//! «Журнал решений» с фильтрами — во вкладке настроек.
 //!
 //! Аргументы пишутся ПОСЛЕ redaction (секреты не попадают в журнал).
 //! Запись под глобальным мьютексом: несколько потоков (чат, суб-агенты) пишут
@@ -69,6 +69,8 @@ impl AuditLog {
     }
 
     /// Решение policy-движка: result = "allow" | "ask" | "deny".
+    /// Если в аргументах есть секреты (redact их маскирует), перед решением
+    /// пишется событие `secret_substitution` (этап 7).
     pub fn policy_decision(
         &self,
         actor: &str,
@@ -78,12 +80,22 @@ impl AuditLog {
         result: &str,
         reason: &str,
     ) {
+        let redacted = crate::redact::redact_value(args);
+        if redacted != *args {
+            self.record(json!({
+                "event": "secret_substitution",
+                "actor": actor,
+                "action": action,
+                "target": target,
+                "result": "substituted",
+            }));
+        }
         self.record(json!({
             "event": "policy_decision",
             "actor": actor,
             "action": action,
             "target": target,
-            "args": crate::redact::redact_value(args),
+            "args": redacted,
             "result": result,
             "reason": reason,
         }));
@@ -118,6 +130,71 @@ impl AuditLog {
             "result": result,
             "reason": reason,
         }));
+    }
+
+    // --- Этап 7: operational-события. Каждое — по одному на операцию,
+    // аргументы (target) уже извлечены и не содержат секретов (redact выше).
+
+    /// Начало исполнения команды (exec/bg_exec).
+    pub fn exec_start(&self, actor: &str, action: &str, target: Option<&str>) {
+        self.record(json!({
+            "event": "exec_start",
+            "actor": actor,
+            "action": action,
+            "target": target,
+        }));
+    }
+
+    /// Завершение исполнения команды: result = "ok" | "error", ms — длительность.
+    pub fn exec_end(&self, actor: &str, action: &str, target: Option<&str>, ok: bool, ms: u128) {
+        self.record(json!({
+            "event": "exec_end",
+            "actor": actor,
+            "action": action,
+            "target": target,
+            "result": if ok { "ok" } else { "error" },
+            "ms": ms,
+        }));
+    }
+
+    /// Запись файла (write_file/edit_file): result = "ok" | "error".
+    pub fn file_write(&self, actor: &str, action: &str, target: Option<&str>, ok: bool) {
+        self.record(json!({
+            "event": "file_write",
+            "actor": actor,
+            "action": action,
+            "target": target,
+            "result": if ok { "ok" } else { "error" },
+        }));
+    }
+
+    /// Добавлен/обновлён MCP-сервер (глобальный журнал, session_id "global").
+    pub fn mcp_server_added(&self, actor: &str, target: &str) {
+        self.record(json!({
+            "event": "mcp_server_added",
+            "actor": actor,
+            "target": target,
+        }));
+    }
+
+    /// Изменена конфигурация (настройки/профиль; глобальный журнал).
+    pub fn config_changed(&self, actor: &str, target: &str) {
+        self.record(json!({
+            "event": "config_changed",
+            "actor": actor,
+            "target": target,
+        }));
+    }
+
+    /// Все события журнала в порядке записи (для UI-панели «Журнал решений»).
+    pub fn events(&self) -> Vec<Value> {
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
     }
 }
 

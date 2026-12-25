@@ -1892,6 +1892,7 @@ export default function App() {
           appCfg={appCfg}
           onAppCfgSaved={setAppCfg}
           initialTab={settingsTab}
+          auditScope={{ workspaceId: wsId, sessionId }}
         />
       )}
       {showProject && backend && (

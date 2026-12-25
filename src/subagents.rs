@@ -922,6 +922,7 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                 interrupted = true;
                 break;
             }
+            let call_started = Instant::now();
             let args: Value = serde_json::from_str(&call.arguments).unwrap_or(json!({}));
             let outcome = if !tools::is_allowed(&cfg.allowed_tools, &call.name) {
                 ToolOutcome {
@@ -996,7 +997,13 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                         truncated: false,
                     }
                 } else {
-                    match tools::execute_in_out_session(
+                    // Этап 7: те же operational-события, actor — суб-агент.
+                    let is_exec = matches!(call.name.as_str(), "exec" | "bg_exec");
+                    let is_write = matches!(call.name.as_str(), "write_file" | "edit_file");
+                    if is_exec {
+                        audit.exec_start(&actor, &call.name, target.as_deref());
+                    }
+                    let outcome = match tools::execute_in_out_session(
                         &cfg.workspace,
                         &cfg.temp_dir,
                         &cfg.media_dir,
@@ -1016,7 +1023,20 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                             text: format!("ERROR: {e:#}"),
                             truncated: false,
                         },
+                    };
+                    let op_ok = !outcome.text.starts_with("ERROR:");
+                    if is_exec {
+                        audit.exec_end(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            op_ok,
+                            call_started.elapsed().as_millis(),
+                        );
+                    } else if is_write {
+                        audit.file_write(&actor, &call.name, target.as_deref(), op_ok);
                     }
+                    outcome
                 }
             };
             let out = outcome.text;

@@ -176,6 +176,14 @@ pub async fn chat_fake(
             .is_some_and(|c| c.contains("policy-deny"))
     });
 
+    // Этап 7: «audit-run» — за один ход модель вызывает exec + write_file +
+    // MCP-инструмент; тест проверяет, что в журнале по событию на операцию.
+    let audit_run = history.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.contains("audit-run"))
+    });
+
     if round == 0 || looping {
         let parts: [&str; 3] = if looping {
             ["Тот же вызов ", "с тем же ", "результатом."]
@@ -187,23 +195,34 @@ pub async fn chat_fake(
         drip(on_delta, LlmDelta::Reasoning, &parts).await;
         reasoning = parts.concat();
         // tool_calls arrive without a content delta
-        let (name, args) = if asking {
-            (
+        let scripted: Vec<(&str, &str)> = if audit_run {
+            vec![
+                ("exec", "{\"command\":\"echo hi\"}"),
+                (
+                    "write_file",
+                    "{\"path\":\"audit-note.txt\",\"content\":\"этап 7\"}",
+                ),
+                ("mcp__fs__read_file", "{\"path\":\"note.txt\"}"),
+            ]
+        } else if asking {
+            vec![(
                 "ask_user",
                 "{\"questions\":[{\"question\":\"Какой вариант?\",\"options\":[\"первый\",\"второй\"],\"multi\":true},{\"question\":\"Что доработать?\",\"options\":[\"карточку\",\"сайдбар\"]}]}",
-            )
+            )]
         } else if policy_exec {
-            ("exec", "{\"command\":\"echo hi\"}")
+            vec![("exec", "{\"command\":\"echo hi\"}")]
         } else if policy_deny {
-            ("exec", "{\"command\":\"format c:\"}")
+            vec![("exec", "{\"command\":\"format c:\"}")]
         } else {
-            ("read_file", "{\"path\":\"README.md\",\"limit\":6}")
+            vec![("read_file", "{\"path\":\"README.md\",\"limit\":6}")]
         };
-        calls.push(ToolCall {
-            id: format!("fake-call-{}", round + 1),
-            name: name.into(),
-            arguments: args.into(),
-        });
+        for (i, (name, args)) in scripted.iter().enumerate() {
+            calls.push(ToolCall {
+                id: format!("fake-call-{}-{}", round + 1, i + 1),
+                name: name.to_string(),
+                arguments: args.to_string(),
+            });
+        }
         finish = "tool_calls";
     } else {
         let parts = [
