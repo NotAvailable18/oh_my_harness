@@ -236,9 +236,12 @@ fn subagent_model(
     })
 }
 
-fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
-    app.get_webview_window("main")
-        .ok_or_else(|| "no window named `main`".to_string())
+/// Главное окно через реестр ОКОН, не webview-ов: после `add_child`
+/// (встроенный браузер, feature unstable) у окна «main» два webview, и
+/// `is_webview_window()` даёт false — `get_webview_window("main")` молча
+/// возвращает None, и все команды/трей остаются без ответа (баг 25.12).
+fn main_window(app: &tauri::AppHandle) -> Result<tauri::Window, String> {
+    app.get_window("main").ok_or_else(|| "no window named `main`".to_string())
 }
 
 /// свернуть / развернуть (нативные кнопки в заголовке); команды оставлены для UI и тестов
@@ -2702,13 +2705,15 @@ fn main() {
                 .icon(icon)
                 .menu(&menu)
                 .tooltip("Moh — harness")
-                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                .on_menu_event(|app, ev| {
+                    eprintln!("[tray] menu event: {}", ev.id.as_ref());
+                    match ev.id.as_ref() {
                     "quit" => {
                         // WebView2 печатает «Failed to unregister class Chrome_WidgetWin_0
                         // (error 1412)», если процесс выходит при живых webview:
                         // сначала гасим окна, потом выходим.
-                        let wins: Vec<tauri::WebviewWindow> =
-                            app.webview_windows().values().cloned().collect();
+                        let wins: Vec<tauri::Window> =
+                            app.windows().values().cloned().collect();
                         for w in &wins {
                             w.hide().ok();
                         }
@@ -2725,25 +2730,35 @@ fn main() {
                     "pair" => {
                         // отдельного окна сопряжения больше нет: показываем главное
                         // окно и просим веб-морду открыть настройки на вкладке «Телефон»
-                        if let Some(w) = app.get_webview_window("main") {
+                        if let Some(w) = app.get_window("main") {
                             w.show().ok();
                             w.set_focus().ok();
                         }
                         let _ = app.emit("moh://open_phone_settings", ());
                     }
                     "toggle" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            if w.is_visible().unwrap_or(false) {
+                        if let Some(w) = app.get_window("main") {
+                            let vis = w.is_visible().unwrap_or(false);
+                            let min = w.is_minimized().unwrap_or(false);
+                            eprintln!("[tray] toggle: visible={vis} minimized={min}");
+                            if vis && !min {
                                 w.hide().ok();
                             } else {
+                                // unminimize первым: если окно свёрнуто, show()
+                                // само не снимает minimize
+                                w.unminimize().ok();
                                 w.show().ok();
                                 w.set_focus().ok();
                             }
+                        } else {
+                            eprintln!("[tray] toggle: no main window");
                         }
                     }
                     _ => {}
+                    }
                 })
                 .build(app)?;
+
 
             // Задача 41226: ядро шлёт события GUI (plan_updated/task_updated/
             // queue_updated/task_started/mic_auto_stopped) через общий мост.

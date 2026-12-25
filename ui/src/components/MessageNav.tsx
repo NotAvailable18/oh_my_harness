@@ -38,9 +38,13 @@ export function snippet(text: string): string {
 export default function MessageNav({
   entries,
   scroller,
+  onRequest,
 }: {
   entries: NavEntry[];
   scroller: RefObject<HTMLDivElement | null>;
+  /** якоря вне DOM (оконный рендеринг в Чате): хост расширяет окно под
+   *  целевой блок и сам скроллит к якорю; без колбэка — как раньше */
+  onRequest?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<string | null>(null);
@@ -70,10 +74,16 @@ export default function MessageNav({
   if (entries.length === 0) return null;
 
   function jump(id: string) {
-    document.getElementById(navAnchorId(id))?.scrollIntoView?.({
-      behavior: "smooth",
-      block: "start",
-    });
+    const anchor = document.getElementById(navAnchorId(id));
+    if (anchor) {
+      anchor.scrollIntoView?.({
+        behavior: "smooth",
+        block: "start",
+      });
+    } else {
+      // блока нет в DOM: просим хост отрендерить его (расширить окно)
+      onRequest?.(id);
+    }
     activeRef.current = id;
     setActive(id);
   }

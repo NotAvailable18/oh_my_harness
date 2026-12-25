@@ -9,10 +9,11 @@ Cargo.toml        — корневой crate `harness` (агентное ядр�
 harness.json      — конфиг агента: base_url, model, api_key_env, бюджет контекста
 README.md         — подробное описание архитектуры и команд запуска
 STATUS.md         — статус проекта/задач
-31226.md, 41226.md — описания исторических задач
+archive/          — исторические сменные отчёты (31226.md, 41226.md), старые
+                    снапшоты статусов и материалы редизайна MD3
 package.json      — npm-обвязка: скрипты-прокси (tauri, ui:*, mobile:*, core:test)
 UI_Plan/          — дизайн-план glass-стиля GUI
-assets/           — ассеты (harness.json, harness_old.md — старые версии промпта)
+assets/           — ассеты (harness.json); старая версия промпта — archive/harness_old.md
 refs/, probe/, .mcp-test/ — вспомогательные материалы/проверки
 ```
 

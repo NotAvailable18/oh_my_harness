@@ -657,3 +657,111 @@ describe("пикеры экрана «новый чат»: стрелка про
     expect(wsMenus()).toBe(0);
   });
 });
+
+describe("оконный рендеринг длинной ленты", () => {
+  /** минимальный набор пропсов Чата: лента длинная, колбэки игнорируем */
+  const base = {
+    blocks: [] as Block[],
+    running: false,
+    settings: null,
+    error: null,
+    workspaceName: "Проект",
+    workspacePath: null,
+    workspaceIcon: null,
+    sessionTitle: "тестовый чат",
+    panelOpen: false,
+    workspaces: [],
+    activeWorkspaceId: null,
+    profiles: [],
+    profileId: null,
+    profileLocked: false,
+    onSend: () => {},
+    queue: [],
+    onEnqueue: () => {},
+    onQueueRemove: () => {},
+    onQueueForce: () => {},
+    onAbort: () => {},
+    onOpenSettings: () => {},
+    onTogglePanel: () => {},
+    onReasoningMode: () => {},
+    onReasoningLevel: () => {},
+    onReasoningEnabled: () => {},
+    onToggleShowReasoning: () => {},
+    onPickWorkspace: () => {},
+    onPickProfile: () => {},
+    onPickModel: () => {},
+    mic: null,
+    readImage: null,
+    metrics: null,
+    report: null,
+    onReport: () => {},
+    onCompact: () => {},
+  };
+
+  /** n сообщений, чередующихся user/answer — все годятся для навигатора */
+  const mkBlocks = (n: number): Block[] =>
+    Array.from({ length: n }, (_, i) => ({
+      kind: i % 2 === 0 ? ("user" as const) : ("answer" as const),
+      id: i + 1,
+      text: `сообщение ${i + 1}`,
+    }));
+
+  it("первоначальный рендер: в DOM только хвост, старые блоки выгружены", () => {
+    const { container } = render(<Chat {...base} blocks={mkBlocks(200)} />);
+    const inner = container.querySelector(".tl-inner")!;
+    // хвост (последние 80 блоков) на месте, самое начало — уже нет
+    expect(inner.textContent).toContain("сообщение 200");
+    expect(inner.textContent).toContain("сообщение 121");
+    expect(inner.textContent).not.toContain("сообщение 120");
+    expect(inner.textContent).not.toContain("сообщение 100");
+    // сентинель подгрузку старых блоков есть
+    expect(inner.querySelector(".tl-sentinel")).not.toBeNull();
+  });
+
+  it("прокрутка к верху подгружает старые блоки порциями", () => {
+    const { container } = render(<Chat {...base} blocks={mkBlocks(200)} />);
+    const inner = container.querySelector(".tl-inner")!;
+    const tl = container.querySelector(".tl")!;
+    expect(inner.textContent).not.toContain("сообщение 40");
+    // jsdom без IntersectionObserver: подгрузку запускает порог scrollTop
+    fireEvent.scroll(tl);
+    expect(inner.textContent).toContain("сообщение 41");
+    expect(inner.textContent).not.toContain("сообщение 40");
+    // ещё две порции — и лента целиком, сентинель исчез
+    fireEvent.scroll(tl);
+    fireEvent.scroll(tl);
+    expect(inner.textContent).toContain("сообщение 1");
+    expect(inner.querySelector(".tl-sentinel")).toBeNull();
+  });
+
+  it("MessageNav: переход к блоку вне окна расширляет окно и рендерит цель", () => {
+    const { container } = render(<Chat {...base} blocks={mkBlocks(200)} />);
+    const inner = container.querySelector(".tl-inner")!;
+    expect(inner.textContent).not.toContain("сообщение 5");
+    const dots = container.querySelectorAll(".mnav-dot");
+    expect(dots.length).toBe(200); // точка на каждое сообщение сессии
+    fireEvent.click(dots[4]); // сообщение 5 — далеко вне окна
+    expect(inner.textContent).toContain("сообщение 5");
+    expect(container.querySelector("#nav-a-5")).not.toBeNull();
+  });
+
+  it("смена сессии сбрасывает окно на хвост", () => {
+    const { container, rerender } = render(<Chat {...base} blocks={mkBlocks(200)} />);
+    const tl = container.querySelector(".tl")!;
+    fireEvent.scroll(tl);
+    expect(container.querySelector(".tl-inner")!.textContent).toContain("сообщение 41");
+    // открыли другую сессию: окно снова только с хвостом
+    rerender(<Chat {...base} sessionTitle="другой чат" blocks={mkBlocks(200)} />);
+    const inner = container.querySelector(".tl-inner")!;
+    expect(inner.textContent).toContain("сообщение 121");
+    expect(inner.textContent).not.toContain("сообщение 41");
+  });
+
+  it("короткая лента рендерится целиком, без сентинеля", () => {
+    const { container } = render(<Chat {...base} blocks={mkBlocks(10)} />);
+    const inner = container.querySelector(".tl-inner")!;
+    expect(inner.textContent).toContain("сообщение 1");
+    expect(inner.textContent).toContain("сообщение 10");
+    expect(inner.querySelector(".tl-sentinel")).toBeNull();
+  });
+});

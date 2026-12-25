@@ -5915,6 +5915,13 @@ button.danger-text:hover {
   height: 0;
   overflow: hidden;
 }
+/* сентинель оконного рендеринга в начале ленты: нулевой высоты, IntersectionObserver
+   ловит его с запасом и подгружает старые блоки до самого верха */
+.tl-sentinel {
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
 .sec-panel {
   position: relative;
 }

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Attachment, Block, ContextReport, FileHit, GenUISettings, GuiSettings, ModelInfo, PlanStep, PlanSummary, Profile, QueuedMsg, QuestionItem, SessionMetrics, SkillEntry, SttTranscript, TurnStats, Workspace } from "../types";
 import { GenuiCard } from "./Genui";
 import { splitSegments } from "../lib/genui";
@@ -171,6 +171,12 @@ const HINTS = [
   "Напиши обработчик ошибок для async fn",
   "Найди в README места, где нужна проверка",
 ];
+
+/** оконный рендеринг ленты: сколько последних блоков держим в DOM — остальное
+ *  подгружается при прокрутке к верху, чтобы длинная история не тормозила UI */
+const BLOCK_WINDOW = 80;
+/** порог от верха ленты (px): раньше этого места старые блоки не грузим */
+const PRELOAD_TOP = 400;
 
 export default function Chat(p: Props) {
   const width = useChatWidth("moh.chatWidth");
@@ -382,6 +388,11 @@ export default function Chat(p: Props) {
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     stick.current = near;
     setAway((v) => (v === !near ? v : !near));
+    // без IntersectionObserver (jsdom/старые браузеры) порог scrollTop грузит
+    // старые блоки задолго до самого верха ленты
+    if (typeof IntersectionObserver === "undefined" && el.scrollTop < PRELOAD_TOP) {
+      loadOlderRef.current();
+    }
   });
   const bindScroller = (el: HTMLDivElement | null) => {
     if (scroller.current === el) return;
@@ -389,6 +400,81 @@ export default function Chat(p: Props) {
     scroller.current = el;
     if (el) el.addEventListener("scroll", onScroll.current, { passive: true });
   };
+
+  // ── Оконный рендеринг длинной истории ──
+  // В DOM живёт только «хвост» ленты: последние BLOCK_WINDOW блоков. Старые
+  // подгружаются, когда пользователь прокручивает к верху: сентинель в начале
+  // ленты + IntersectionObserver, а без IO — порог scrollTop (см. onScroll).
+  // MessageNav может попросить расширить окно под конкретный блок (navTarget).
+  const [winCount, setWinCount] = useState(BLOCK_WINDOW);
+  /** id блока, к которому попросил перейти MessageNav (блока нет в DOM) */
+  const [navTarget, setNavTarget] = useState<string | null>(null);
+  /** высота ленты до подстановки старых блоков: компенсируем scrollTop потом */
+  const pendingScroll = useRef<number | null>(null);
+  const blocksLen = p.blocks.length;
+  const blocksLenRef = useRef(blocksLen);
+  blocksLenRef.current = blocksLen;
+  const winStart = Math.max(0, blocksLen - winCount);
+  const hiddenOlder = winStart > 0;
+
+  /** подставить старые блоки: сначала запоминаем высоту, потом расширяем окно */
+  function loadOlder() {
+    const el = scroller.current;
+    if (el) pendingScroll.current = el.scrollHeight;
+    setWinCount((n) => Math.min(blocksLenRef.current, n + BLOCK_WINDOW));
+  }
+  // onScroll — ref с функцией от первого рендера: loadOlder берём через ref,
+  // чтобы обработчик всегда звал свежую версию с актуальной длиной блоков
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+
+  // сентинель в начале ленты: попал в поле зрения (с запасом) — грузим старые блоки
+  const topSentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!hiddenOlder || typeof IntersectionObserver === "undefined") return;
+    const root = scroller.current;
+    const node = topSentinel.current;
+    if (!root || !node) return;
+    const io = new IntersectionObserver(
+      (ents) => {
+        if (ents.some((e) => e.isIntersecting)) loadOlderRef.current();
+      },
+      { root, rootMargin: "300px 0px" },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [hiddenOlder, winCount]);
+
+  // старые блоки встали в начало: scrollTop += разница высот — вьюпорт
+  // остаётся на том же сообщении, лента не прыгает
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const prev = pendingScroll.current;
+    if (el && prev !== null) {
+      pendingScroll.current = null;
+      const delta = el.scrollHeight - prev;
+      if (delta > 0) el.scrollTop += delta;
+    }
+  });
+
+  // MessageNav попросил перейти к блоку вне окна: окно расширено, якорь
+  // отрендерился — скроллим к нему и отпускаем «прилипание» к низу
+  useLayoutEffect(() => {
+    if (navTarget === null) return;
+    const anchor = scroller.current ? document.getElementById(`nav-a-${navTarget}`) : null;
+    if (anchor) {
+      anchor.scrollIntoView?.({ block: "start" });
+      stick.current = false;
+    }
+    setNavTarget(null);
+  }, [navTarget]);
+
+  // смена сессии / новый чат: окно возвращается на хвост ленты
+  useEffect(() => {
+    setWinCount(BLOCK_WINDOW);
+    setNavTarget(null);
+    pendingScroll.current = null;
+  }, [p.sessionTitle]);
 
   // новый чат / новый ход — снова внизу
   useEffect(() => {
@@ -737,10 +823,13 @@ export default function Chat(p: Props) {
           {p.error && <div className="warn-note">⚠ {p.error}</div>}
         </div>
       ) : (
-        <div className="tlwrap">
+          <div className="tlwrap">
           <div className="tl" ref={bindScroller}>
           <div className="tl-inner">
-            {p.blocks.map((b) => (
+            {/* оконный рендеринг: в DOM только хвост ленты; сентинель в начале
+                подгружает старые блоки при прокрутке к верху */}
+            {hiddenOlder && <div className="tl-sentinel" ref={topSentinel} aria-hidden="true" />}
+            {p.blocks.slice(winStart).map((b) => (
               <Fragment key={b.id}>
                 {/* якорь для навигатора: нулевая высота, скролл идёт к нему */}
                 {navIds.has(b.id) && <div className="nav-a" id={`nav-a-${b.id}`} aria-hidden="true" />}
@@ -782,7 +871,18 @@ export default function Chat(p: Props) {
             ↓ ниже
           </button>
         )}
-        <MessageNav entries={navEntries} scroller={scroller} />
+        {/* навигатор по сообщениям: если якорь блока вне окна — просим Чат
+            расширить окно под целевой блок, потом он сам проскроллит к якорю */}
+        <MessageNav
+          entries={navEntries}
+          scroller={scroller}
+          onRequest={(id) => {
+            const idx = p.blocks.findIndex((b) => String(b.id) === id);
+            if (idx < 0) return;
+            setWinCount((n) => Math.max(n, blocksLen - idx));
+            setNavTarget(id);
+          }}
+        />
         </div>
       ))}
 

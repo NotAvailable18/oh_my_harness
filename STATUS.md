@@ -773,3 +773,48 @@ cargo run -p moh-shell                         # нативное окно (ну
 - Живая проверка MCP: `MCP_REAL=1 cargo test real_server_round_trip` — реальный сервер
   `@modelcontextprotocol/server-filesystem`, `tools/list` + `tools/call read_file`, прочитали
   файл, который сами записали. Проходит за ~0.7 с на уже установленном пакете.
+
+## Трей: окно из трея стало возвращаться (25.12)
+
+Жалоба пользователя: иконка в трее есть, меню открывается, но «Показать / скрыть окно»
+не делает ничего; «Подключить телефон» открывает настройки, а само окно не возвращается.
+
+- Причина: после `embedded_browser::create` (child-webview «browser-panel» через
+  `Window::add_child`, feature unstable) у главного окна два webview, и предикат tauri
+  `Window::is_webview_window()` («все webview окна несут его label») для «main» даёт
+  false. `get_webview_window("main")` и `webview_windows()` фильтруют именно по нему —
+  молча возвращают None и теряют окно. Под этим тихо умирали трей-toggle и pair,
+  команды win_minimize / win_toggle_maximize / win_hide и логика тостов. Само окно
+  живое и события получает — поэтому «Подключить телефон» выглядел рабочим: настройки
+  открываются через `app.emit`, а show() просто не выполнялся.
+- Правка: `main_window()` и трей-хендлеры переведены на реестр окон
+  (`app.get_window("main")`, `app.windows()`) — его child-webview не пугает. В toggle
+  добавлен `unminimize()` перед `show()` (свёрнутое окно show() сам не поднимает) и
+  строка лога `[tray] toggle: visible=… minimized=…` вместо глухих `.ok()`.
+- Проверено живьём на сборке 25.12: ЛКМ открывает меню трея; первый пункт прячет окно
+  (IsWindowVisible true→false), второй возвращает (false→true); «Подключить телефон»
+  из скрытого состояния показывает окно и открывает вкладку «Телефон».
+- В ловушке оставлен комментарий у `main_window()`; отладочные логи и таймлайн-поток
+  убраны после проверки.
+
+### Консольные окна и отрисовка чата
+
+- `self_test_browser.rs`: taskkill с `CREATE_NO_WINDOW` (0x0800_0000) — раньше убийство
+  headless-браузера мигало консольным окном.
+- Чат: оконный рендеринг (BLOCK_WINDOW=80, предзагрузка 400, сентинел через
+  IntersectionObserver, расширение окна по запросу MessageNav) — лаги на длинной
+  сессии ушли; Vitest 257/257.
+
+### Чистка документации
+
+- В `archive/`: сменные отчёты (31226.md, 41226.md), старые снапшоты
+  (STATUS_2026-12-11.md, UNFINISHED_2026-12-12.md, harness_old.md), материалы редизайна
+  MD3 (REDESIGN_*, MATERIAL_DESIGN_GUIDE.md, MD3_QUICK_REFERENCE.md, COMPONENT_*)
+  и FILES_MANIFEST.md.
+- `00_START_HERE.md` переписан: карта актуальных документов вместо редизайн-эры;
+  карта папок в `Project_Docs/03_karta.md` поправлена.
+
+### Проверки
+- `cargo build --release` в src-tauri — ok; живой тест трея и окна на новом exe;
+  `icacls … /setintegritylevel Medium` применён к exe и каталогу release.
+- `npm test` — 257/257; `npx tsc --noEmit` — ok; `npm run build` в `ui/` — ok.

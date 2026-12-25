@@ -17,6 +17,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,7 @@ fn terminate_tree(pid: u32) {
     {
         let _ = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: без мигания консоли
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
