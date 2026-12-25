@@ -32,7 +32,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
 rmcp = { version = "3.12.1", features = ["client", "transport-child-process"] }
 # Задача 41226: глобальный Todo — SQLite рядом с exe (todo.db), bundled (без системного sqlite).
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 # D8050 был не свойством ring, а длиной командной строки в debug-профиле: cl не может
 # сохранить её в запись отладки (-Z7). Debuginfo выключена только для ring — cc-rs
