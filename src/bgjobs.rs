@@ -195,6 +195,18 @@ fn load_into(path: &Path) {
 /// `root` — рабочая директория процесса, `log_dir` — папка данных проекта (temp/).
 /// Проверка безопасности та же, что у exec: стоп-лист деструктивных команд общий.
 pub fn spawn(root: &Path, log_dir: &Path, command: &str, shell: Option<&str>) -> Result<BgJobInfo> {
+    spawn_with_env(root, log_dir, command, shell, None)
+}
+
+/// Этап 2 (redact): `env` — секреты через окружение, а не в командной строке
+/// (argv виден в списке процессов; значения в истории маскируются).
+pub fn spawn_with_env(
+    root: &Path,
+    log_dir: &Path,
+    command: &str,
+    shell: Option<&str>,
+    env: Option<&Value>,
+) -> Result<BgJobInfo> {
     let command = command.trim().to_string();
     if command.is_empty() {
         return Err(anyhow!("пустая команда"));
@@ -235,6 +247,13 @@ pub fn spawn(root: &Path, log_dir: &Path, command: &str, shell: Option<&str>) ->
         command.clone()
     };
     cmd.arg(&command);
+    if let Some(map) = env.and_then(Value::as_object) {
+        for (k, v) in map {
+            if let Some(v) = v.as_str() {
+                cmd.env(k.as_str(), v);
+            }
+        }
+    }
     cmd.current_dir(root);
     cmd.stdin(Stdio::null());
     // Один файл на stdout+stderr: клонированные хендлы делят смещение, строки
@@ -474,7 +493,8 @@ pub fn exec_tool(name: &str, args: &Value, root: &Path, log_dir: &Path) -> Resul
             } else {
                 Some(shell_arg)
             };
-            match spawn(root, log_dir, &command, shell.as_deref()) {
+            let env_map = args.get("env");
+            match spawn_with_env(root, log_dir, &command, shell.as_deref(), env_map) {
                 Ok(info) => Ok(format!(
                     "Фоновая задача запущена: id={} (pid {}). Ход не ждёт её завершения.\n\
                      Вывод: bg_output(id='{}', tail_lines?); список: bg_list; \

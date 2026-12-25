@@ -379,8 +379,10 @@ pub fn list_text_with(conf: &Path) -> Result<String> {
                 "id": s.id,
                 "name": s.name,
                 "command": s.command,
-                "args": s.args,
-                "env": s.env,
+                // Этап 2 (redact): модель видит имена с маскированными значениями,
+                // не сами секреты. Полные значения нужны только при spawn (command_for).
+                "args": crate::redact::redact_args(&s.args),
+                "env": crate::redact::mask_env(&s.env),
                 "tools": s.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
             })
         })
@@ -784,6 +786,34 @@ mod tests {
         assert_eq!(servers[0].tools.len(), 3);
         let listing = list_text_with(&root).unwrap();
         assert!(listing.contains("\"demo\"") && listing.contains("echo"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Этап 2 (redact): `mcp_list` отдаёт модели имена env с маскированными
+    /// значениями — полное значение секрета в список не попадает.
+    #[test]
+    fn list_text_masks_env_values() {
+        let root = tmp("mcp-list-mask");
+        upsert_server(
+            &root,
+            McpServer {
+                id: "gh".into(),
+                name: "GitHub".into(),
+                command: "node".into(),
+                args: vec!["--token".into(), "supersecret123".into()],
+                env: vec!["GITHUB_TOKEN=***".into(), "NODE_ENV=prod".into()],
+                tools: vec![],
+            },
+        )
+        .unwrap();
+        let listing = list_text_with(&root).unwrap();
+        assert!(!listing.contains("supersecret123"), "{listing}");
+        assert!(listing.contains("GITHUB_TOKEN=***"), "{listing}");
+        // args — отдельные JSON-строки: проверяем имя флага и маску значения
+        assert!(listing.contains("\"--token\"") && listing.contains("***14 симв."), "{listing}");
+        // не-секретные значения не тронуты
+        assert!(listing.contains("NODE_ENV=prod"), "{listing}");
+        assert!(listing.contains("\"gh\""), "{listing}");
         std::fs::remove_dir_all(root).ok();
     }
 }

@@ -394,7 +394,7 @@ async fn http_stream(
     }
     let client = builder.build()?;
     let url = format!("{}/chat/completions", cfg.base_url);
-    eprintln!("[llm] POST {url}");
+    eprintln!("[llm] POST {}", crate::redact::redact(&url));
     let resp = client
         .post(&url)
         .bearer_auth(&cfg.api_key)

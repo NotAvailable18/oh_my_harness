@@ -42,7 +42,8 @@ pub fn schemas() -> Value {
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"},
                 "shell": {"type": "string", "enum": ["powershell", "cmd"]},
-                "timeout_s": {"type": "integer"}
+                "timeout_s": {"type": "integer"},
+                "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment variables for the command. Pass secrets here instead of embedding them in `command` — argv and history are visible to the model, env values are not (reference them as $env:NAME in PowerShell or %NAME% in cmd)."}
             }, "required": ["command"]}
         }},
         {"type": "function", "function": {
@@ -54,7 +55,8 @@ pub fn schemas() -> Value {
      Те же проверки безопасности, что у exec; shell — как у exec.",
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"},
-                "shell": {"type": "string", "enum": ["powershell", "cmd"]}
+                "shell": {"type": "string", "enum": ["powershell", "cmd"]},
+                "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment variables for the command; pass secrets here instead of in `command` (same as exec)."}
             }, "required": ["command"]}
         }},
         {"type": "function", "function": {
@@ -940,6 +942,9 @@ pub async fn execute_in_out_session(
                 command.to_string()
             };
             cmd.arg(&command);
+            // Этап 2 (redact): секреты — через env, не в командной строке (argv виден
+            // в списке процессов и в истории модели; значения env маскируются в истории).
+            apply_env_vars(&mut cmd, args);
             cmd.current_dir(root);
             cmd.stdin(std::process::Stdio::null());
             cmd.stdout(std::process::Stdio::piped());
@@ -1541,6 +1546,18 @@ fn trim_partial_utf8(mut bytes: Vec<u8>, truncated: bool) -> Vec<u8> {
     bytes
 }
 
+/// Этап 2 (redact): перенести `env` из аргументов инструмента в окружение
+/// процесса. Секреты так не попадают ни в argv (список процессов), ни в историю.
+pub fn apply_env_vars(cmd: &mut Command, args: &Value) {
+    if let Some(map) = args.get("env").and_then(Value::as_object) {
+        for (k, v) in map {
+            if let Some(v) = v.as_str() {
+                cmd.env(k.as_str(), v);
+            }
+        }
+    }
+}
+
 /// Стоп-лист деструктивных команд (заглушка до approval-flow; проверка по подстрокам
 /// и токенам, регистронезависимая). Переборщить с блокировкой лучше, чем недоблокать.
 pub fn check_exec_safety(cmd: &str) -> Result<(), String> {
@@ -1982,6 +1999,25 @@ mod tests {
             "{out}"
         );
         assert!(out.chars().count() < 100_000, "ответ модели не раздувается");
+    }
+
+    /// Этап 2 (redact): секреты exec передаются через env, а не в командной строке.
+    #[tokio::test]
+    async fn exec_passes_env_secrets() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/exec-env");
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = execute(
+            &dir,
+            "exec",
+            &json!({
+                "command": "Write-Output $env:MY_SECRET",
+                "env": {"MY_SECRET": "s3cret-value"}
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("s3cret-value"), "{out}");
     }
 
     #[tokio::test]

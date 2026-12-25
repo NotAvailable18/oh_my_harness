@@ -1,4 +1,4 @@
-# 11 — Security Foundation: техническая спецификация первого этапа
+﻿# 11 — Security Foundation: техническая спецификация первого этапа
 
 Статус: черновик контрактов на согласование. Документы `00–09` остаются
 исходной архитектурной концепцией; `10_verification.md` — фактический аудит
@@ -74,6 +74,28 @@ allowlist хостов из конфигурации — отложено.
 - Ручная проверка: пользовательские вкладки работают как прежде.
 
 ## Этап 2. Secret Manager и Redaction (P1)
+
+**Статус: реализовано 25.12.2026.** Единая `redact()` в `src/redact.rs`
+(эвристика SECRET_WORDS: token/key/secret/password/api_key/authorization;
+формы A `KEY=value`, B `--key value`/`--key=value`, C `key: value`,
+D `Bearer <токен>`; маскировка `***N симв.` с сохранением имени).
+Применение в трёх точках контракта:
+- session.jsonl: `session::tool_call_line` (аргументы tool_call) и результаты
+  инструментов через `redact` в `agent.rs`;
+- eprintln-логи: `agent.rs` (вывод инструментов), `llm.rs` (URL);
+- `mcp_list` → `list_text_with`: env через `mask_env` (имена + маскированные
+  значения), аргументы через `redact_args`;
+- exec: секреты через env (поле `env` в схеме инструмента, `apply_env_vars` →
+  `bgjobs::spawn_with_env`), а не в командной строке.
+Отклонения от буквального контракта: ссылки вида `secret:mcp.github.token`
+не реализованы — `secret:`-значения в mcp.json сводятся к маскированию в
+`mcp_list` (модель видит имя и `***N симв.`); `mcp.json` остаётся открытым
+(осознанный риск, зафиксирован контрактом); UI-панель MCP (`Mcp.tsx`) не
+менялась — маскирование выполняется на backend до отправки в UI/модель.
+Тесты: `redact::tests::*` (формы A–D, JSON-структуры, `mask_env`,
+`redact_args`, ложные срабатывания), `session::tests` (tool_call_line),
+`mcp::tests` (`list_text_with_masks_secrets`), `tools` (exec через env).
+Итог: lib 210/210, src-tauri 62/62, ui tsc чисто, vitest 257/257.
 
 **Текущее состояние.** Конкретные каналы утечки (не предположения):
 - `mcp_list` отдаёт модели env целиком: `"env": s.env` (`mcp.rs:383`);

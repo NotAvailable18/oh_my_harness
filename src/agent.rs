@@ -132,7 +132,7 @@ pub async fn run_turn(
     // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
     // ведёт команду сюда: единая точка для REPL и оболочки).
     let trimmed = user_text.trim();
-    eprintln!("[turn] start model={} profile={} text={}", cfg.model, cfg.profile_id, trimmed.chars().take(40).collect::<String>());
+    eprintln!("[turn] start model={} profile={} text={}", cfg.model, cfg.profile_id, crate::redact::redact(trimmed).chars().take(40).collect::<String>());
     if trimmed == "/skill" || trimmed.starts_with("/skill ") {
         let name = trimmed.trim_start_matches("/skill").trim().to_string();
         return skill_command(cfg, session, &name, sink).await;
@@ -551,11 +551,15 @@ pub async fn run_turn(
             if !ok {
                 stats.tool_errors += 1;
             }
+            // Этап 2 (redact): секреты не попадают ни в таймлайн UI, ни в сессию —
+            // представление и запись проходят через маскировку. loopguard ниже
+            // сравнивает сырой результат: чистка не должна ломать детект повторов.
+            let out_disp = crate::redact::redact(&out);
             sink(StreamEvent::ToolEnd {
                 name: &call.name,
                 ok,
                 ms,
-                output: &out,
+                output: &out_disp,
             });
             // Observability: каждый вызов инструмента — служебной JSONL-строкой
             // (модель её не увидит; GUI игнорирует неизвестный тип в таймлайне).
@@ -586,7 +590,7 @@ pub async fn run_turn(
             session.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
-                "content": out
+                "content": out_disp
             }))?;
             match verdict {
                 crate::loopguard::Verdict::First => {}

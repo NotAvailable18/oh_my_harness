@@ -29,6 +29,7 @@ pub mod profiles;
 pub mod projectinfo;
 pub mod prompt;
 pub mod providers;
+pub mod redact;
 pub mod render;
 pub mod screenshots;
 pub mod session;

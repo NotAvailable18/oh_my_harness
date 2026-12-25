@@ -298,8 +298,9 @@ pub fn skills_loaded(messages: &[Value]) -> Vec<String> {
 }
 
 /// Observability: одна JSONL-строка на вызов инструмента. Сервисная (её `type`
-/// excluded из запроса модели через `is_service`), args как есть (без секретной
-/// чистки), при ошибке — `ok:false` + краткий `error`.
+/// excluded из запроса модели через `is_service`), args и error — после секретной
+/// чистки `redact` (этап 2): модель не видит значений секретов в истории.
+/// При ошибке — `ok:false` + краткий `error`.
 pub fn tool_call_line(
     name: &str,
     args: Value,
@@ -312,13 +313,13 @@ pub fn tool_call_line(
         "type": "tool_call",
         "ts": chrono::Utc::now().to_rfc3339(),
         "name": name,
-        "args": args,
+        "args": crate::redact::redact_value(&args),
         "ok": ok,
         "duration_ms": duration_ms,
         "truncated": truncated,
     });
     if let Some(e) = error {
-        line["error"] = json!(e);
+        line["error"] = json!(crate::redact::redact(e));
     }
     line
 }
@@ -661,6 +662,33 @@ pub fn mime_of_ext(ext: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Этап 2 (redact): секреты в аргументах и ошибках не попадают в session.jsonl.
+    #[test]
+    fn tool_call_line_redacts_secrets() {
+        let line = tool_call_line(
+            "mcp_add_server",
+            json!({
+                "command": "gh api --token *** repo",
+                "env": ["TOKEN=***", "NODE_ENV=prod"]
+            }),
+            true,
+            5,
+            false,
+            Some("failed: TOKEN=***"),
+        );
+        let s = serde_json::to_string(&line).unwrap();
+        assert!(!s.contains("supersecret123"), "{s}");
+        assert!(!s.contains("abc123"), "{s}");
+        // контракт приёмки: в линии есть `TOKEN=***`
+        assert!(s.contains("TOKEN=***"), "{s}");
+        assert!(s.contains("--token ***"), "{s}");
+        // не-секретное не тронуто
+        assert!(s.contains("NODE_ENV=prod"), "{s}");
+        assert!(s.contains("gh api"), "{s}");
+        assert!(line["ok"] == json!(true));
+        assert!(line["error"].as_str().unwrap().contains("TOKEN=***"));
+    }
 
     #[test]
     fn meta_bool_reads_first_meta_line() {

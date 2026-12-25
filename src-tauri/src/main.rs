@@ -903,9 +903,20 @@ fn delete_profile(state: State<AppState>, id: String) -> Result<bool, String> {
 }
 
 /// Реестр MCP-серверов (`<conf>/mcp.json`): список, добавление, удаление.
+/// Этап 2 (redact): UI получает env/args с маскированными значениями; mcp.json
+/// остаётся открытым (локальный конфиг — осознанный риск контракта этапа 2),
+/// а настоящие значения подставляются только при spawn сервера (command_for).
 #[tauri::command]
 fn list_mcp(state: State<AppState>) -> Vec<harness::mcp::McpServer> {
-    harness::mcp::load_servers(&state.conf).unwrap_or_default()
+    harness::mcp::load_servers(&state.conf)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut s| {
+            s.env = harness::redact::mask_env(&s.env);
+            s.args = harness::redact::redact_args(&s.args);
+            s
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -1628,7 +1639,7 @@ async fn run_turn(
     attachments: Vec<harness::attachments::Attachment>,
     max_rounds: Option<usize>,
 ) -> Result<(), String> {
-    eprintln!("[cmd] dispatch run_turn ws={workspace_id} sid={session_id} text={:?}", text.chars().take(20).collect::<String>());
+    eprintln!("[cmd] dispatch run_turn ws={workspace_id} sid={session_id} text={:?}", harness::redact::redact(&text).chars().take(20).collect::<String>());
     let ws = find_ws(&state, &workspace_id)?;
     run_text(
         app,
@@ -2982,7 +2993,7 @@ fn main() {
                     )
                     .await
                     {
-                        eprintln!("ход задачи Todo: {e}");
+                        eprintln!("ход задачи Todo: {}", harness::redact::redact(&format!("{e}")));
                         // ошибка хода видна и в GUI: баннер сверху, не только в консоли
                         harness::events::emit(
                             "task_error",
