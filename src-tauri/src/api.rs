@@ -35,7 +35,7 @@ use tauri::Manager;
 use tokio::sync::{broadcast, mpsc};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::pairing::{self, now_ms, PairError, Pairing, Revoke};
+use crate::pairing::{now_ms, PairError, Pairing, Revoke};
 use crate::tls::{self, TlsIdentity};
 use crate::AppState;
 
@@ -233,6 +233,8 @@ fn lan_router(ctx: Ctx, dist: Option<PathBuf>) -> Router {
     let r = Router::new()
         .route("/api/health", get(h_health))
         .route("/api/pair/complete", post(h_pair_complete))
+        // страница сопряжения доступна и с LAN-порт: телефон открывает её в браузере и сканирует QR
+        .route("/pair", get(lan_pair_page))
         .route("/ws", get(ws_upgrade))
         .merge(protected)
         .with_state(ctx);
@@ -684,6 +686,11 @@ async fn admin_secret_guard(State(hub): State<Arc<Hub>>, req: Request, next: Nex
 
 async fn admin_pair_page(State(hub): State<Arc<Hub>>) -> Html<String> {
     Html(include_str!("pair_page.html").replace("__ADMIN_SECRET__", &hub.admin_secret))
+}
+
+/// Та же страница на LAN-порту: состояние роутера — `Ctx`, не `Arc<Hub>`.
+async fn lan_pair_page(State(ctx): State<Ctx>) -> Html<String> {
+    Html(include_str!("pair_page.html").replace("__ADMIN_SECRET__", &ctx.hub.admin_secret))
 }
 
 /// Пары `moh://pair?v=1&h=<ip>&p=<порт>&c=<код>&fp=<отпечаток>` для каждого LAN-адреса.

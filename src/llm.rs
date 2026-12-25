@@ -393,12 +393,15 @@ async fn http_stream(
         builder = builder.pool_idle_timeout(Duration::from_secs(secs));
     }
     let client = builder.build()?;
+    let url = format!("{}/chat/completions", cfg.base_url);
+    eprintln!("[llm] POST {url}");
     let resp = client
-        .post(format!("{}/chat/completions", cfg.base_url))
+        .post(&url)
         .bearer_auth(&cfg.api_key)
         .json(&body)
         .send()
         .await?;
+    eprintln!("[llm] status {}", resp.status());
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -433,6 +436,7 @@ async fn http_stream(
             on_delta(&delta);
         }
     }
+    eprintln!("[llm] stream done cancelled={cancelled}");
     if let Some(msg) = parser.error.clone() {
         return Err(anyhow!("сервер: {msg}"));
     }
