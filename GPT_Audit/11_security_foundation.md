@@ -440,6 +440,73 @@ task_id }`: `tools.rs` передаёт сессию вызывающего ча
 (click/type через Policy Engine и Action Verifier) — после foundation, по
 контракту.
 
+## Этап 10b. Computer Use: действия (click/type/key/scroll) через Policy Engine и Action Verifier
+
+**Текущее состояние.** Только perception: инструмент `screenshot` (xcap,
+PER_MONITOR_AWARE_V2, ресайз до 1568 px для модели); координатных действий и
+UIA-дерева нет. Foundation закрыт (этап 10); контракт этапа 10 оставил закладку:
+новые действия обязаны проходить через Policy Engine (этап 6) и Action Verifier.
+
+**Референсы (изучены 26.12.2026).**
+- DSH CUA (`@deepseek-ai/dsh-cua`, `dsh-cua-windows` внутри app.asar): строгие
+  zod-схемы операций; координатный ввод привязан к последнему снимку окна
+  (ошибки `SCREENSHOT_REQUIRED`, `STALE_SNAPSHOT`); результат — dispatch
+  evidence (`dispatched`, `foregroundChanged`), а не «успех»; held-inputs между
+  вызовами; typed-ошибки. Нативный слой — отдельный C#/.NET-хелпер (named pipe,
+  Job Object) — не берём.
+- DeskDive (lymvista/DeskDive, MIT/Apache-2.0, чистый Rust, крит `windows`
+  0.62): SendInput-батчи с маркером мыши `dwExtraInfo=0x44445645`
+  (Synthetic/External/Physical через LL-хуки), суррогатные пары, семантика
+  CRLF/Shift+Return, «никогда не переигрывать частичный префикс», exact-HWND
+  проверка foreground, UIA под Job Object-хелпером, `Unavailable`≠`Protected`.
+- Решение (пользователь, 26.12.2026): портировать модули DeskDive (win32-ввод и
+  UIA-паттерны) в наш крейт; скриншоты оставляем на xcap.
+
+**Контракт (минимум этапа).**
+1. `src/computer_use.rs` — слой окон и координат: перечисление окон
+   (EnumWindows), видимые границы через `DWMWA_EXTENDED_FRAME_BOUNDS` (не тень),
+   PID окна; маппинг координат «пиксели изображения, которое видит модель →
+   пиксели окна → экран»; инвалидация при смене размера/положения окна или
+   нового снимка — ошибки `SCREENSHOT_REQUIRED` (абсолютные координаты без
+   снимка) и `STALE_SNAPSHOT`.
+2. Ввод (SendInput): `move`, `click` (1/2), `scroll`, `drag`, `type_text`
+   (UTF-16 суррогатные пары; CRLF/LF/CR → Enter; многострочный текст только в
+   проверенный редактор), `press_key` (VK). Маркер мыши в `dwExtraInfo`; на пути
+   ошибки — отпускание удержанных кнопок/клавиш (held-inputs).
+3. UIA-дерево (`tree`): крит `windows` (фичи `Win32_UI_Accessibility`,
+   `Win32_System_Com`, `Win32_System_Variant`); лимиты maxElements/maxDepth
+   (по умолчанию 2000/25, как в DSH); обход в `spawn_blocking` с таймаутом;
+   element id — непрозрачная строка (UIA RuntimeId); текст из дерева —
+   недоверенные данные, политику не меняет.
+4. Инструмент `computer` (один инструмент, enum действий
+   move/click/scroll/drag/type/key/tree/focus/window_list); схема строго
+   валидируется; `screenshot` остаётся отдельным инструментом.
+5. Policy: `tree`/`window_list`/`focus`/`move` → Allow; `click`/`type`/`key`/
+   `scroll`/`drag` → Ask по умолчанию (как `exec`), профиль может расширять
+   через `levels.ask`; deny-список проверяется первым (как на этапе 6).
+6. Action Verifier (правило 4): после ввода — точная проверка exact-HWND
+   целевого окна (foreground ушёл → `failed`); результат пишется в audit log
+   новым методом `audit.computer_action(actor, action, target, result, detail)`;
+   результаты `dispatched | verified | failed | uncertain`; uncertain не
+   выдаётся за успех (04 §G).
+7. Безопасность: таймаут UIA; автоматический fallback с UIA на координаты без
+   перепроверки окна/цели запрещён (04 §C); отмена/стоп — отпускание удержанного
+   ввода.
+
+**Критерии приёмки.**
+- Юнит-тесты: маппинг координат (image→screen; STALE после resize;
+  SCREENSHOT_REQUIRED); policy (`click`→Ask, `tree`→Allow, deny-случаи);
+  отпускание held-ввода на пути ошибки.
+- Audit: `computer_action` пишет строку с результатом; `events()` её возвращает.
+- Live (вручную, фиксируется в статусе): фокус окна, ввод текста, проверка
+  foreground и строки audit.
+- Гейт `check.ps1` зелёный; UI-тесты не затронуты.
+
+**Вне объёма этапа (фиксируется как ограничения):** LL-хуки физического ввода
+и авто-пауза (follow-up); UIA-хелпер вне процесса под Job Object (follow-up при
+зависаниях COM); разделение `Unavailable`/`Protected` для приватности; HUD/
+карточки Confirm; Auto mode (04 §C) — после tree+actions.
+
 ---
 
 ## Порядок работ (зафиксирован)
@@ -456,6 +523,7 @@ task_id }`: `tools.rs` передаёт сессию вызывающего ча
 | 8 | Файловая безопасность и rollback | P2 |
 | 9 | API, Origin, rate limits, WebSocket | P2 |
 | 10 | Process Manager и Computer Use | P2/P3 |
+| 10b | Computer Use: действия через Policy Engine и Action Verifier | P3 |
 
 Правило ведения: контракт этапа фиксируется в этом документе ДО кода;
 изменение контракта — только по явной просьбе пользователя, не по ходу
