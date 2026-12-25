@@ -22,6 +22,16 @@ icacls "target\release" /setintegritylevel "(OI)(CI)M"
 вылезает (UIPI). Кеш WebView2 лежит рядом с exe: `target\<профиль>\webview2-data\`
 (`appDirectoriesOverride.localData` в `src-tauri\tauri.conf.json`) — не трогать.
 
+## ⚠ Реестр окон: `get_window`, а не `get_webview_window`
+Встроенный браузер добавляет в главное окно child-webview (`embedded_browser.rs`,
+`Window::add_child`, feature unstable). После этого у окна «main» несколько webview,
+и предикат tauri `Window::is_webview_window()` («все webview окна несут его label»)
+даёт false — а `get_webview_window("main")` и `webview_windows()` фильтруют по нему
+и молча возвращают None. Так в декабре отвалились трей-toggle, «Подключить телефон»
+и команды сворачивания/разворачивания: окно живое, события получает, а хендлеры его
+«не видят». Для управления окном использовать реестр окон: `app.get_window("main")`
+и `app.windows()` (см. `main_window()` в `src-tauri/src/main.rs`).
+
 ## Документация проекта
 - `Project_Docs/01_obzor.md` — обзор: о чём проект, задачи, пользователи.
 - `Project_Docs/02_stek.md` — стек: языки, фреймворки, зависимости и версии.

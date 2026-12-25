@@ -22,7 +22,7 @@ use tokio::sync::broadcast;
 use crate::tls::hex_lower;
 
 /// Срок жизни offer.
-pub const CODE_TTL_MS: u64 = 120_000;
+
 /// Неверных попыток до сгорания offer.
 pub const MAX_ATTEMPTS: u8 = 5;
 /// `last_seen_at` записывается не чаще раза в минуту.
@@ -310,7 +310,7 @@ impl Pairing {
     }
 
     /// Новый offer (admin). Предыдущий, если был, перестаёт действовать.
-    pub fn new_offer(&self, now: u64) -> Result<OfferView> {
+    pub fn new_offer(&self, _now: u64) -> Result<OfferView> {
         let code = new_code()?;
         self.lock().offer = Some(Offer {
             code: code.clone(),
