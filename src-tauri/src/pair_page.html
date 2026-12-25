@@ -70,8 +70,10 @@
 <script>
 (function () {
   "use strict";
-  // секрет admin-API: создаётся при старте процесса, в запросах уходит в заголовке X-Moh-Admin
+  // секрет admin-API: создаётся при старте процесса, в запросах уходит в заголовке X-Moh-Admin.
+  // На LAN-порт секрет не вшивается — там SECRET пустой и admin-действия отключены.
   var SECRET = "__ADMIN_SECRET__";
+  var ADMIN_PORT = "__ADMIN_PORT__";
   var offer = null;
 
   function $(id) { return document.getElementById(id); }
@@ -188,8 +190,18 @@
   $("new-code").addEventListener("click", newOffer);
   $("addr").addEventListener("change", renderQr);
   $("regen").addEventListener("click", regenerate);
-  newOffer();
-  loadDevices();
+  if (SECRET) {
+    newOffer();
+    loadDevices();
+  } else {
+    // LAN-копия страницы: секрета нет — admin-действия доступны только на самом ПК
+    say("Секрет admin-API есть только на этом компьютере — откройте http://127.0.0.1:"
+      + (ADMIN_PORT || "8788") + "/pair на ПК.");
+    ["new-code", "revoke-offer", "regen"].forEach(function (id) {
+      var el = $(id);
+      if (el) { el.disabled = true; }
+    });
+  }
 })();
 </script>
 </body>

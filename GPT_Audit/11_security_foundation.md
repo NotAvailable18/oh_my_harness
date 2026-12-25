@@ -399,6 +399,16 @@ workspace; open-with-flags (CREATE_NEW) не вводился — backup дос�
 **Критерии приёмки.** Тест: WS-соединение с чужим Origin отклоняется; тест:
 61-й запрос за минуту получает 429; `/pair` на LAN-порту без admin-секрета в HTML.
 
+**Статус: реализовано 26.12.2026.** `lan_router`: слой `origin_guard` на всём
+роутере — нет Origin (нативный клиент, его гейтит Bearer), same-origin и
+localhost проходят; `MOH_ALLOW_LAN_ORIGINS=1` разрешает LAN-ориджины; иначе
+403. Плюс явный `DefaultBodyLimit` 2 MiB. `require_bearer`: token bucket
+60 запросов/мин на устройство, 61-й получает 429. `/pair` на LAN-порту
+отдаёт HTML без admin-секрета — страница отключает admin-кнопки и
+подсказывает открыть `http://127.0.0.1:<port>/pair` на самом ПК. Тесты:
+`ws_origin_guard_rejects_foreign_origin`, `rate_limit_61st_request_gets_429`,
+`lan_pair_page_hides_admin_secret_and_origin_guard`.
+
 ## Этап 10. Process Manager и Computer Use (P2/P3)
 
 **Текущее состояние.** Computer Use — только perception (screenshot; UIA нет);

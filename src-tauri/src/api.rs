@@ -1,14 +1,19 @@
 //! HTTP/WS-мост для мобильного фронтенда (`ui-mobile`) и Android-приложения.
 //!
 //! Два слушателя (раздел 2.1 плана):
-//! - **LAN**: HTTPS на `MOH_API_HOST:MOH_API_PORT` (по умолчанию `0.0.0.0:8787`). Маршруты
-//!   `/api/*`, `/ws` и раздача `ui-mobile/dist`. Все `/api/*`, кроме `health` и `pair/complete`,
-//!   требуют `Authorization: Bearer`; `/ws` принимает тот же токен в `?access_token=`.
+//! - **LAN**: HTTPS на `MOH_API_HOST:MOH_API_PORT` (по умолчанию `0.0.0.0:8787`) — сознательное
+//!   решение дизайна (часть Android-компаньона). Маршруты `/api/*`, `/ws` и раздача `ui-mobile/dist`.
+//!   Все `/api/*`, кроме `health` и `pair/complete`, требуют `Authorization: Bearer`; за Bearer-
+//!   проверкой — per-device rate limit (token bucket, 60 запросов/мин, 61-й → 429). Заголовок
+//!   `Origin` проверяется (`origin_guard`): localhost-origin и same-origin разрешены, чужой → 403;
+//!   Origin отсутствует — нативный клиент (его гейтит Bearer); флаг `MOH_ALLOW_LAN_ORIGINS=1`
+//!   разрешает любые origin. Тело запроса ограничено 2 MiB (`DefaultBodyLimit`).
 //!   Host на этом слушателе не проверяется: сервер доступен по IP, по `10.0.2.2` из эмулятора и по
 //!   любым именам LAN, защита — токен.
 //! - **Admin**: HTTP на `127.0.0.1:MOH_ADMIN_PORT` (по умолчанию 8788). Только loopback. Страница
 //!   `/pair` и `/admin/*`; каждый admin-запрос несёт `X-Moh-Admin` и Host `localhost:<порт>` или
-//!   `127.0.0.1:<порт>`. Admin-маршруты в LAN-роутер не монтируются.
+//!   `127.0.0.1:<порт>`. Admin-маршруты в LAN-роутер не монтируются. Секрет admin-API вшит только
+//!   в localhost-копию `/pair`; LAN-копия отдаёт ту же страницу без секрета.
 //!
 //! Команды (`POST /api/<cmd>`, JSON) и события (`moh://event`, `secretary://event`, …) — те же, что у
 //! Tauri invoke/emit. События уходят по WS кадрами `{seq, ts, name, payload}`.
@@ -26,9 +31,10 @@ use axum_server::tls_rustls::RustlsConfig;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tauri::Manager;
@@ -235,6 +241,10 @@ fn lan_router(ctx: Ctx, dist: Option<PathBuf>) -> Router {
         .route("/pair", get(lan_pair_page))
         .route("/ws", get(ws_upgrade))
         .merge(protected)
+        // этап 9: Origin-check всего LAN-роутера (чужой origin → 403; без Origin —
+        // нативный клиент, его гейтит Bearer) и явный лимит тела запроса
+        .layer(middleware::from_fn(origin_guard))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(ctx);
     // собранный мобильный UI (если есть) — в корне; остальное — index.html (SPA)
     match dist {
@@ -394,10 +404,86 @@ fn unauthorized() -> Response {
 async fn require_bearer(State(ctx): State<Ctx>, mut req: Request, next: Next) -> Response {
     match bearer_of(req.headers()).and_then(|t| ctx.hub.pairing.authenticate(&t, now_ms())) {
         Some(device_id) => {
+            // этап 9: per-device rate limit (token bucket) — до входа в обработчик
+            if !rate_allow(&device_id) {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "error": "rate_limited" })),
+                )
+                    .into_response();
+            }
             req.extensions_mut().insert(Caller { device_id });
             next.run(req).await
         }
         None => unauthorized(),
+    }
+}
+
+// ── Origin-check и rate limit (этап 9) ─────────────────────────────────────────
+
+/// Явный лимит тела запроса: 2 MiB (дефолт axum снимается, значение зафиксировано).
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Токен-бакет: ёмкость 60, пополнение 1/сек → 60 запросов в минуту на устройство.
+const RATE_CAPACITY: f64 = 60.0;
+const RATE_REFILL_PER_SEC: f64 = 1.0;
+/// device_id → (токены, момент последней сверки).
+static RATE_BUCKETS: LazyLock<Mutex<HashMap<String, (f64, Instant)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Токен-бакет на устройство: true — запрос разрешён (списан 1 токен), false — 429.
+fn rate_allow(device_id: &str) -> bool {
+    let mut map = RATE_BUCKETS.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let (tokens, last) = map.get(device_id).copied().unwrap_or((RATE_CAPACITY, now));
+    let elapsed = now.saturating_duration_since(last).as_secs_f64();
+    let tokens = (tokens + elapsed * RATE_REFILL_PER_SEC).min(RATE_CAPACITY);
+    if tokens < 1.0 {
+        map.insert(device_id.to_string(), (tokens, now));
+        return false;
+    }
+    map.insert(device_id.to_string(), (tokens - 1.0, now));
+    true
+}
+
+/// Origin-проверка LAN-роутера. Нет `Origin` — нативный клиент (его гейтит Bearer);
+/// `MOH_ALLOW_LAN_ORIGINS=1` — разрешить все; иначе allowlist: localhost-origin и
+/// same-origin (мобильный UI раздаётся этим же слушателем). Чужой origin → 403.
+async fn origin_guard(req: Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if origin.is_empty()
+        || std::env::var("MOH_ALLOW_LAN_ORIGINS")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+    {
+        return next.run(req).await;
+    }
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let same_origin = origin == format!("https://{host}") || origin == format!("http://{host}");
+    let origin_host = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(origin)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    let local = origin_host == "localhost" || origin_host == "127.0.0.1" || origin_host == "[::1]";
+    if same_origin || local {
+        next.run(req).await
+    } else {
+        (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "bad_origin" })),
+        )
+            .into_response()
     }
 }
 
@@ -516,7 +602,10 @@ struct WsQuery {
     access_token: Option<String>,
 }
 
-/// `GET /ws`: Bearer-заголовок или `?access_token=`. Токен в лог не пишется.
+/// `GET /ws`: токен — `Authorization: Bearer` (предпочтительно) или `?access_token=`
+/// (оставлено для совместимости со старыми клиентами, в т.ч. Android-компаньоном).
+/// Токен в лог не пишется: у слушателя нет журнала запросов, `eprintln` печатает
+/// только отпечаток сертификата. Origin проверяет `origin_guard` (слой LAN-роутера).
 async fn ws_upgrade(
     State(ctx): State<Ctx>,
     headers: HeaderMap,
@@ -660,6 +749,7 @@ fn admin_router(hub: Arc<Hub>) -> Router {
             hub.clone(),
             admin_host_guard,
         ))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(hub)
 }
 
@@ -697,12 +787,22 @@ async fn admin_secret_guard(State(hub): State<Arc<Hub>>, req: Request, next: Nex
 }
 
 async fn admin_pair_page(State(hub): State<Arc<Hub>>) -> Html<String> {
-    Html(include_str!("pair_page.html").replace("__ADMIN_SECRET__", &hub.admin_secret))
+    Html(
+        include_str!("pair_page.html")
+            .replace("__ADMIN_SECRET__", &hub.admin_secret)
+            .replace("__ADMIN_PORT__", &hub.admin_port.to_string()),
+    )
 }
 
-/// Та же страница на LAN-порту: состояние роутера — `Ctx`, не `Arc<Hub>`.
+/// Та же страница на LAN-порту. Секрет admin-API сюда НЕ вшивается (этап 9):
+/// admin-действия доступны только localhost-слушателю; страница без секрета
+/// отключает кнопки и подсказывает открыть `/pair` на самом ПК.
 async fn lan_pair_page(State(ctx): State<Ctx>) -> Html<String> {
-    Html(include_str!("pair_page.html").replace("__ADMIN_SECRET__", &ctx.hub.admin_secret))
+    Html(
+        include_str!("pair_page.html")
+            .replace("__ADMIN_SECRET__", "")
+            .replace("__ADMIN_PORT__", &ctx.hub.admin_port.to_string()),
+    )
 }
 
 /// Пары `moh://pair?v=1&h=<ip>&p=<порт>&c=<код>&fp=<отпечаток>` для каждого LAN-адреса.
@@ -2409,13 +2509,16 @@ mod tests {
         rustls::StreamOwned::new(conn, sock)
     }
 
-    fn ws_request(host: &str, path: &str, bearer: Option<&str>) -> String {
+    fn ws_request(host: &str, path: &str, bearer: Option<&str>, origin: Option<&str>) -> String {
         let auth = bearer
             .map(|t| format!("Authorization: Bearer {t}\r\n"))
             .unwrap_or_default();
+        let origin = origin
+            .map(|o| format!("Origin: {o}\r\n"))
+            .unwrap_or_default();
         format!(
             "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
-             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{auth}\r\n"
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{auth}{origin}\r\n"
         )
     }
 
@@ -2503,7 +2606,7 @@ mod tests {
         let result = tokio::task::spawn_blocking(move || {
             // 1) без токена: TLS проходит, апгрейд отклонён 401
             let mut s = tls_connect(addr, &fp);
-            s.write_all(ws_request("evil.example:8787", "/ws", None).as_bytes())
+            s.write_all(ws_request("evil.example:8787", "/ws", None, None).as_bytes())
                 .unwrap();
             let head = read_head(&mut s);
             assert!(head.starts_with("HTTP/1.1 401"), "без токена: {head}");
@@ -2511,7 +2614,7 @@ mod tests {
 
             // 2) Bearer-заголовок, Host произвольный (IP эмулятора, чужое имя): 101
             let mut s = tls_connect(addr, &fp);
-            s.write_all(ws_request("10.0.2.2:8787", "/ws", Some(&bearer_token)).as_bytes())
+            s.write_all(ws_request("10.0.2.2:8787", "/ws", Some(&bearer_token), None).as_bytes())
                 .unwrap();
             let head = read_head(&mut s);
             assert!(
@@ -2532,7 +2635,7 @@ mod tests {
             // 3) браузерный вариант: токен в ?access_token=, Host без порта: 101
             let path = format!("/ws?access_token={query_token}");
             let mut s = tls_connect(addr, &fp);
-            s.write_all(ws_request("pc.lan", &path, None).as_bytes())
+            s.write_all(ws_request("pc.lan", &path, None, None).as_bytes())
                 .unwrap();
             let head = read_head(&mut s);
             assert!(head.starts_with("HTTP/1.1 101"), "?access_token: {head}");
@@ -2540,6 +2643,255 @@ mod tests {
         .await;
         server.abort();
         result.expect("сценарий WS по TLS");
+    }
+
+    /// Этап 9: чужой Origin отклоняется до апгрейда; same-origin и localhost-origin — проходят.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ws_origin_guard_rejects_foreign_origin() {
+        let dir = tmp_dir("wsg");
+        let ident = tls::regenerate(&dir.join("tls")).unwrap();
+        let cfg = RustlsConfig::from_config(tls::server_config(&ident).unwrap());
+        let hub = Arc::new(Hub {
+            pairing: Pairing::open(dir.join("devices.json")).unwrap(),
+            admin_secret: "test-admin-secret".to_string(),
+            lan_port: 8787,
+            admin_port: 8788,
+            tls_dir: dir.join("tls"),
+            tls: Some(cfg.clone()),
+            fingerprint: RwLock::new(ident.fingerprint.clone()),
+            computer_name: "test-pc".to_string(),
+        });
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let token = hub
+            .pairing
+            .complete(&offer.code, "dev-origin", "Pixel", now_ms())
+            .unwrap()
+            .token;
+
+        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let addr = std_listener.local_addr().unwrap();
+        let app = lan_router(
+            Ctx {
+                app: None,
+                hub: hub.clone(),
+            },
+            None,
+        );
+        let server = tokio::spawn(
+            axum_server::from_tcp_rustls(std_listener, cfg).serve(app.into_make_service()),
+        );
+
+        let fp = ident.fingerprint.clone();
+        let tk = token.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // 1) чужой origin + валидный токен: 403 до апгрейда
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(
+                ws_request(
+                    "pc.lan:8787",
+                    "/ws",
+                    Some(&tk),
+                    Some("https://evil.example"),
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 403"), "чужой origin: {head}");
+            drop(s);
+
+            // 2) same-origin (мобильный UI раздаётся этим же слушателем): 101
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(
+                ws_request("pc.lan:8787", "/ws", Some(&tk), Some("https://pc.lan:8787")).as_bytes(),
+            )
+            .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 101"), "same-origin: {head}");
+            drop(s);
+
+            // 3) localhost-origin (локальный dev-сервер): 101
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(
+                ws_request(
+                    "pc.lan:8787",
+                    "/ws",
+                    Some(&tk),
+                    Some("http://localhost:5173"),
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 101"), "localhost origin: {head}");
+        })
+        .await;
+        server.abort();
+        result.expect("сценарий Origin-check");
+    }
+
+    /// Этап 9: per-device token bucket — 60 запросов проходят, 61-й за минуту получает 429.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rate_limit_61st_request_gets_429() {
+        let dir = tmp_dir("rl");
+        let ident = tls::regenerate(&dir.join("tls")).unwrap();
+        let cfg = RustlsConfig::from_config(tls::server_config(&ident).unwrap());
+        let hub = Arc::new(Hub {
+            pairing: Pairing::open(dir.join("devices.json")).unwrap(),
+            admin_secret: "test-admin-secret".to_string(),
+            lan_port: 8787,
+            admin_port: 8788,
+            tls_dir: dir.join("tls"),
+            tls: Some(cfg.clone()),
+            fingerprint: RwLock::new(ident.fingerprint.clone()),
+            computer_name: "test-pc".to_string(),
+        });
+        let offer = hub.pairing.new_offer(now_ms()).unwrap();
+        let token = hub
+            .pairing
+            .complete(&offer.code, "dev-rate", "Pixel", now_ms())
+            .unwrap()
+            .token;
+
+        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let addr = std_listener.local_addr().unwrap();
+        let app = lan_router(
+            Ctx {
+                app: None,
+                hub: hub.clone(),
+            },
+            None,
+        );
+        let server = tokio::spawn(
+            axum_server::from_tcp_rustls(std_listener, cfg).serve(app.into_make_service()),
+        );
+
+        let fp = ident.fingerprint.clone();
+        let tk = token.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // 61 POST на защищённый маршрут по одному keep-alive соединению
+            let mut s = tls_connect(addr, &fp);
+            let req = format!(
+                "POST /api/notes_list HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\
+                 Authorization: Bearer {tk}\r\nContent-Type: application/json\r\n\
+                 Content-Length: 2\r\nConnection: keep-alive\r\n\r\n{{}}"
+            );
+            let mut codes = Vec::new();
+            for _ in 0..61 {
+                s.write_all(req.as_bytes()).unwrap();
+                let head = read_head(&mut s);
+                codes.push(
+                    head.split_whitespace()
+                        .nth(1)
+                        .and_then(|c| c.parse::<u16>().ok())
+                        .unwrap_or(0),
+                );
+                // тело по Content-Length, иначе keep-alive рассинхронизируется
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                if len > 0 {
+                    let mut body = vec![0u8; len];
+                    s.read_exact(&mut body).unwrap();
+                }
+            }
+            assert!(
+                codes[..60].iter().all(|c| *c != 429),
+                "первые 60 запросов: {codes:?}"
+            );
+            assert_eq!(codes[60], 429, "61-й запрос: {codes:?}");
+        })
+        .await;
+        server.abort();
+        result.expect("сценарий rate limit");
+    }
+
+    /// Этап 9: LAN-копия `/pair` отдаёт HTML без admin-секрета; чужой Origin → 403.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lan_pair_page_hides_admin_secret_and_origin_guard() {
+        let dir = tmp_dir("pair");
+        let ident = tls::regenerate(&dir.join("tls")).unwrap();
+        let cfg = RustlsConfig::from_config(tls::server_config(&ident).unwrap());
+        let hub = Arc::new(Hub {
+            pairing: Pairing::open(dir.join("devices.json")).unwrap(),
+            admin_secret: "test-admin-secret".to_string(),
+            lan_port: 8787,
+            admin_port: 8788,
+            tls_dir: dir.join("tls"),
+            tls: Some(cfg.clone()),
+            fingerprint: RwLock::new(ident.fingerprint.clone()),
+            computer_name: "test-pc".to_string(),
+        });
+        let app = lan_router(
+            Ctx {
+                app: None,
+                hub: hub.clone(),
+            },
+            None,
+        );
+        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let addr = std_listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            axum_server::from_tcp_rustls(std_listener, cfg).serve(app.into_make_service()),
+        );
+
+        let fp = ident.fingerprint.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // 1) LAN /pair: 200, секрета в HTML нет, подсказка про admin-порт есть
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(b"GET /pair HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 200"), "GET /pair: {head}");
+            let len = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            let mut body = vec![0u8; len];
+            if len > 0 {
+                s.read_exact(&mut body).unwrap();
+            }
+            let body = String::from_utf8_lossy(&body);
+            assert!(
+                !body.contains("test-admin-secret"),
+                "секрет не должен попадать в LAN-копию /pair"
+            );
+            assert!(
+                body.contains("ADMIN_PORT = \"8788\""),
+                "admin-порт подставлен в страницу"
+            );
+            assert!(
+                body.contains("откройте http://127.0.0.1:"),
+                "подсказка про admin-порт на ПК"
+            );
+            drop(s);
+
+            // 2) чужой Origin на публичном маршруте тоже отклоняется (слой на всём роутере)
+            let mut s = tls_connect(addr, &fp);
+            s.write_all(
+                b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\
+                  Origin: https://evil.example\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+            let head = read_head(&mut s);
+            assert!(head.starts_with("HTTP/1.1 403"), "чужой origin: {head}");
+            drop(s);
+        })
+        .await;
+        server.abort();
+        result.expect("сценарий LAN /pair");
     }
 
     #[test]
