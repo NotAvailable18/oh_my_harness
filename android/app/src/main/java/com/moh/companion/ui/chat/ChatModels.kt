@@ -147,7 +147,7 @@ sealed interface ChatItem {
 
     data class User(override val key: String, val text: String, val attachments: List<Attachment>) : ChatItem
 
-    data class Answer(override val key: String, val text: String) : ChatItem
+    data class Answer(override val key: String, val text: String, val attachments: List<Attachment> = emptyList()) : ChatItem
 
     data class Reasoning(override val key: String, val text: String, val ms: Long?, val live: Boolean) : ChatItem
 
@@ -222,7 +222,16 @@ data class ChatUiState(
     val recording: Boolean = false,
     /** Секунд уже идёт запись голоса. */
     val recordSeconds: Int = 0,
+    /** Очередь сообщений, отправленных во время хода: уходят после его завершения. */
+    val queue: List<QueuedMessage> = emptyList(),
 ) {
     /** Состояние галки «командная работа»: мета-строка сессии, иначе локальное состояние черновика. */
     val teamWorkOn: Boolean get() = meta?.subagents ?: draftTeamWork
 }
+
+/** Сообщение в очереди: текст и вложения на момент постановки. */
+data class QueuedMessage(
+    val id: String,
+    val text: String,
+    val attachments: List<Attachment> = emptyList(),
+)

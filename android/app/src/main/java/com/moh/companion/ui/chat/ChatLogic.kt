@@ -226,7 +226,7 @@ object ChatLogic {
             val meta = block.meta
             when (block.kind) {
                 "user" -> out.add(ChatItem.User(key, block.text.orEmpty(), attachmentsFrom(meta, json)))
-                "answer" -> out.add(ChatItem.Answer(key, block.text.orEmpty()))
+                "answer" -> out.add(ChatItem.Answer(key, block.text.orEmpty(), attachmentsFrom(meta, json)))
                 "reasoning" -> out.add(ChatItem.Reasoning(key, block.text.orEmpty(), ms = null, live = false))
                 "tool" -> out.add(
                     ChatItem.Tool(

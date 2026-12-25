@@ -288,15 +288,67 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun send() {
         val s = _state.value
         val ws = s.workspace ?: return
-        if (s.running || (s.sid == null && !s.draft)) return
+        if (s.sid == null && !s.draft) return
         val text = s.input.trim()
         if (text.isEmpty() && s.attachments.isEmpty()) return
-        val attachments = s.attachments
+        // ход занят — сообщение встаёт в очередь и уходит после его завершения
+        if (s.running) {
+            enqueueCurrent()
+            return
+        }
+        startTurn(ws, text, s.attachments, s.sid, s.draftProfile, s.draftModel, s.draftTeamWork)
+    }
+
+    /** Ставит текущий ввод в очередь (во время хода). */
+    fun enqueueCurrent() {
+        val s = _state.value
+        val text = s.input.trim()
+        if (text.isEmpty() && s.attachments.isEmpty()) return
+        _state.update { st ->
+            st.copy(
+                queue = st.queue + QueuedMessage(
+                    id = "q-${System.currentTimeMillis()}-${st.queue.size}",
+                    text = text,
+                    attachments = s.attachments,
+                ),
+                input = "",
+                attachments = emptyList(),
+            )
+        }
+    }
+
+    /** Убирает сообщение из очереди. */
+    fun removeQueued(id: String) {
+        _state.update { st -> st.copy(queue = st.queue.filter { it.id != id }) }
+    }
+
+    /** Отправляет сообщение из очереди немедленно (вне очереди), не дожидаясь конца хода. */
+    fun sendNow(item: QueuedMessage) {
+        _state.update { st -> st.copy(queue = st.queue.filter { it.id != item.id }) }
+        val s = _state.value
+        val ws = s.workspace ?: return
+        if (s.sid == null && !s.draft) return
+        // если ход занят — сначала стоп, потом запуск вне очереди
+        if (s.running) {
+            viewModelScope.launch {
+                try { call { chat.stop() } } catch (_: Exception) {}
+                startTurn(ws, item.text, item.attachments, s.sid, s.draftProfile, s.draftModel, s.draftTeamWork)
+            }
+        } else {
+            startTurn(ws, item.text, item.attachments, s.sid, s.draftProfile, s.draftModel, s.draftTeamWork)
+        }
+    }
+
+    private fun startTurn(
+        ws: Workspace,
+        text: String,
+        attachments: List<Attachment>,
+        existingSid: String?,
+        draftProfile: String?,
+        draftModel: DraftModel?,
+        draftTeamWork: Boolean,
+    ) {
         val now = System.currentTimeMillis()
-        val existingSid = s.sid
-        val draftProfile = s.draftProfile
-        val draftModel = s.draftModel
-        val draftTeamWork = s.draftTeamWork
         _state.update {
             it.copy(
                 input = "",
@@ -424,6 +476,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val wsId = _state.value.workspace?.id ?: return
             reloadSession(wsId, sid, fresh = true)
             refreshSubagents(wsId, sid)
+            // очередь: следующее сообщение уходит сразу после завершения хода
+            viewModelScope.launch {
+                val item = _state.value.queue.firstOrNull() ?: return@launch
+                _state.update { st -> st.copy(queue = st.queue.drop(1)) }
+                val cur = _state.value
+                val ws = cur.workspace ?: return@launch
+                if (cur.running) return@launch
+                startTurn(ws, item.text, item.attachments, cur.sid, cur.draftProfile, cur.draftModel, cur.draftTeamWork)
+            }
             return
         }
         val now = System.currentTimeMillis()

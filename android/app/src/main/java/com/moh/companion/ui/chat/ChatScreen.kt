@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -203,8 +207,13 @@ private fun ChatScaffold(
 
     // Фолловер: пока stick, хвост ленты прижат к низу — в том числе когда дельта ответа
     // растёт внутри последней карточки (размер списка при этом не меняется).
+    // высота клавиатуры: rootWindowInsets обновляется при смене инсетов
+    val imeBottom = LocalView.current.rootWindowInsets
+        ?.let { androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(it) }
+        ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
     LaunchedEffect(stick.value) {
         if (!stick.value) return@LaunchedEffect
+        val ime = imeBottom
         snapshotFlow {
             val info = listState.layoutInfo
             if (info.totalItemsCount == 0) return@snapshotFlow 0
@@ -215,6 +224,8 @@ private fun ChatScaffold(
                 (last.offset + last.size) - info.viewportEndOffset
             }
         }.collect { delta ->
+            // пока клавиатура открыта, вьюпорт сжимается — автоподкрутка только дёргает ленту
+            if (imeBottom > 0) return@collect
             if (!stick.value || listState.isScrollInProgress) return@collect
             if (delta < 0) {
                 val total = listState.layoutInfo.totalItemsCount
@@ -259,17 +270,13 @@ private fun ChatScaffold(
             }
         },
         bottomBar = {
-            Column(Modifier.imePadding()) {
-                val metrics = state.metrics
-                if (hasSession && state.sid != null && metrics != null && metrics.turns > 0) {
-                    ChatMetricsBar(
-                        metrics = metrics,
-                        report = state.report,
-                        running = state.running,
-                        liveRate = state.live.rate,
-                        onTile = { vm.openMetric(it) },
-                    )
-                }
+            // нижняя панель: композер сразу над клавиатурой, метрики под ним —
+            // всё вместе встаёт над клавиатурой штатными инсетами Scaffold
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
                 if (hasSession) {
                     ChatComposer(
                         input = state.input,
@@ -310,6 +317,19 @@ private fun ChatScaffold(
                                 if (granted) vm.startRecording() else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
+                        queue = state.queue,
+                        onRemoveQueued = { vm.removeQueued(it) },
+                        onSendNow = { vm.sendNow(it) },
+                    )
+                }
+                val metrics = state.metrics
+                if (hasSession && state.sid != null && metrics != null && metrics.turns > 0) {
+                    ChatMetricsBar(
+                        metrics = metrics,
+                        report = state.report,
+                        running = state.running,
+                        liveRate = state.live.rate,
+                        onTile = { vm.openMetric(it) },
                     )
                 }
             }

@@ -39,6 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import com.moh.companion.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moh.companion.net.dto.Attachment
@@ -77,6 +79,9 @@ fun ChatComposer(
     recording: Boolean = false,
     recordSeconds: Int = 0,
     onMic: (() -> Unit)? = null,
+    queue: List<QueuedMessage> = emptyList(),
+    onRemoveQueued: (String) -> Unit = {},
+    onSendNow: (QueuedMessage) -> Unit = {},
 ) {
     val canSend = enabled && (input.isNotBlank() || attachments.isNotEmpty())
     val showButtonRow = teamWorkOn != null || reasoning != null || onMic != null || recording
@@ -86,6 +91,38 @@ fun ChatComposer(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            if (queue.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    queue.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = item.text.ifBlank { item.attachments.firstOrNull()?.name ?: "…" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(120.dp).padding(start = 8.dp),
+                                )
+                                IconButton(onClick = { onSendNow(item) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(painterResource(R.drawable.ic_composer_zap), contentDescription = "Отправить сейчас", modifier = Modifier.size(14.dp))
+                                }
+                                IconButton(onClick = { onRemoveQueued(item.id) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Убрать из очереди", modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (attachments.isNotEmpty()) {
                 Row(
                     Modifier
@@ -104,7 +141,7 @@ fun ChatComposer(
                     if (teamWorkOn != null && onToggleTeamWork != null) {
                         IconButton(onClick = onToggleTeamWork, enabled = enabled) {
                             Icon(
-                                Icons.Filled.Group,
+                                painterResource(R.drawable.ic_composer_usergroup),
                                 contentDescription = if (teamWorkOn) "Командная работа: включена" else "Командная работа: выключена",
                                 tint = if (teamWorkOn) {
                                     MaterialTheme.colorScheme.primary
@@ -121,7 +158,7 @@ fun ChatComposer(
                             enabled = enabled && reasoning.enabled,
                         ) {
                             Icon(
-                                Icons.Filled.Bolt,
+                                painterResource(R.drawable.ic_composer_zap),
                                 contentDescription = "Без раздумий",
                                 tint = if (reasoning.boltOn) {
                                     MaterialTheme.colorScheme.primary
@@ -144,7 +181,7 @@ fun ChatComposer(
                     if (onMic != null) {
                         IconButton(onClick = onMic, enabled = enabled || recording) {
                             Icon(
-                                if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
+                                if (recording) painterResource(R.drawable.ic_composer_stop) else painterResource(R.drawable.ic_composer_mic),
                                 contentDescription = if (recording) "Остановить запись" else "Записать голосовое сообщение",
                                 tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -165,11 +202,11 @@ fun ChatComposer(
                 )
                 if (running) {
                     IconButton(onClick = onStop) {
-                        Icon(Icons.Filled.Stop, contentDescription = "Остановить ход")
+                        Icon(painterResource(R.drawable.ic_composer_stop), contentDescription = "Остановить ход")
                     }
                 } else {
                     IconButton(onClick = onSend, enabled = canSend) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
+                        Icon(painterResource(R.drawable.ic_composer_send), contentDescription = "Отправить")
                     }
                 }
             }
@@ -205,7 +242,7 @@ private fun ReasoningBrain(
             enabled = enabled,
         ) {
             Icon(
-                Icons.Filled.Psychology,
+                painterResource(R.drawable.ic_composer_brain),
                 contentDescription = "Раздумья: ${if (reasoning.brainOn) "включены" else "выключены"}",
                 tint = if (reasoning.brainOn) {
                     MaterialTheme.colorScheme.primary
@@ -245,7 +282,7 @@ private fun AttachMenu(pickers: AttachmentPickers, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, enabled = enabled) {
-            Icon(Icons.Filled.AttachFile, contentDescription = "Прикрепить файл")
+            Icon(painterResource(R.drawable.ic_composer_paperclip), contentDescription = "Прикрепить файл")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
