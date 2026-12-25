@@ -774,7 +774,9 @@ pub async fn execute_in_out_session(
     }
     // Фоновые задачи (bg_*): долгоживущие процессы в фоне, лог в temp/bg.
     if name.starts_with("bg_") {
-        let text = crate::bgjobs::exec_tool(name, args, root, out_dir)?;
+        // Этап 10: session_id уходит в BgJobInfo.source — видно, из какого
+        // чата запущен процесс (GUI показывает источник).
+        let text = crate::bgjobs::exec_tool(name, args, root, out_dir, session_id)?;
         return Ok(ok_out(text));
     }
     match name {

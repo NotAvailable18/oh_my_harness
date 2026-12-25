@@ -4,7 +4,7 @@ import { answerRate, fmtBytes, fmtMs, fmtRate, group } from "../lib/format";
 import { activeModel } from "../lib/attachments";
 import { contextBudget, contextSource } from "../lib/context";
 import { highlight, tooBig } from "../lib/highlight";
-import { STATE_LABEL, useBgJobs, type BgApi } from "./BgJobs";
+import { STATE_LABEL, fmtSource, srcTitle, useBgJobs, type BgApi } from "./BgJobs";
 
 interface Props {
   stats: TurnStats | null;
@@ -143,11 +143,12 @@ function ProcFolder({ bg }: { bg: BgApi | null }) {
         <div className={`procrow ${j.status}`} key={j.id}>
           <button
             className="procrow-main"
-            title={`${j.command}\nлог: ${j.log_path}`}
+            title={`${j.command}${srcTitle(j.source) ? `\nисточник: ${srcTitle(j.source)}` : ""}\nлог: ${j.log_path}`}
             onClick={() => setOpenId(openId === j.id ? null : j.id)}
           >
             <span className={`procdot ${j.status}`} aria-hidden="true" />
             <span className="bgcmd">{j.command}</span>
+            {fmtSource(j.source) && <span className="bgsrc">{fmtSource(j.source)}</span>}
             <span className="bgestate">
               {STATE_LABEL[j.status] ?? j.status}
               {j.exit_code != null ? ` (${j.exit_code})` : ""}

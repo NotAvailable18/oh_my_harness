@@ -284,6 +284,7 @@ describe("Inspector: панель вкладками", () => {
           finished_at: new Date().toISOString(),
           exit_code: null,
           log_path: "D:/logs/bg-9.log",
+          source: { session_id: null, task_id: 9 },
         },
         {
           id: "bg-8",
@@ -294,6 +295,7 @@ describe("Inspector: панель вкладками", () => {
           finished_at: null,
           exit_code: null,
           log_path: "D:/logs/bg-8.log",
+          source: { session_id: null, task_id: null },
         },
       ],
       stop: async () => true,
@@ -304,6 +306,8 @@ describe("Inspector: панель вкладками", () => {
     fireEvent.click(procTab);
     await waitFor(() => expect(container.textContent).toContain("python -m http.server 8712"));
     expect(container.textContent).toContain("остановлена");
+    // этап 10: источник задачи виден и во вкладке «Процессы»
+    expect(container.textContent).toContain("задача #9");
     // исполняющаяся задача в «Процессы» не показывается (она в кнопке «Фон»)
     expect(container.textContent).not.toContain("cargo build --release");
     // клик по строке раскрывает лог

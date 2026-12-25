@@ -595,6 +595,7 @@ let mockBgJobs: BgJob[] = [
     finished_at: null,
     exit_code: null,
     log_path: "<temp>/bg/bg-mock-server.log",
+    source: { session_id: "s-mock-dev", task_id: 42 },
   },
   {
     id: "bg-mock-build",
@@ -605,6 +606,7 @@ let mockBgJobs: BgJob[] = [
     finished_at: new Date(Date.now() - 720_000).toISOString(),
     exit_code: 0,
     log_path: "<temp>/bg/bg-mock-build.log",
+    source: { session_id: null, task_id: null },
   },
 ];
 const mockBgLogs = new Map<string, string>([

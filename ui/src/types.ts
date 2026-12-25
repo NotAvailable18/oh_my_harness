@@ -634,6 +634,8 @@ export interface BgJob {
   finished_at: string | null;
   exit_code: number | null;
   log_path: string;
+  /** происхождение задачи (этап 10): чат/сессия и номер GUI-задачи (tasks.session_id) */
+  source: { session_id: string | null; task_id: number | null };
 }
 
 export interface ToolCallView {

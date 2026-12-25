@@ -179,6 +179,12 @@ fn conn() -> &'static Mutex<Connection> {
         .expect("todo.db не инициализирован: вызови db::init при старте")
 }
 
+/// Инициализирован ли todo.db: защитные вызовы из bgjobs (этап 10 —
+/// source фоновых задач), где db::init к моменту вызова не гарантирован.
+pub fn is_ready() -> bool {
+    DB.get().is_some()
+}
+
 fn now() -> String {
     Utc::now().to_rfc3339()
 }

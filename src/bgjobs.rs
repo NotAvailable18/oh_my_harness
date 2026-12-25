@@ -26,6 +26,16 @@ pub const ST_DONE: &str = "done";
 pub const ST_FAILED: &str = "failed";
 pub const ST_STOPPED: &str = "stopped";
 
+/// Происхождение задачи (этап 10): из какого чата (сессии) запущен процесс и
+/// какой GUI-задаче он принадлежит (tasks.session_id). Хранится в реестре и
+/// показывается в UI: список «Фон» и вкладка «Процессы». Старые реестры без
+/// поля читаются пустым значением (#[serde(default)]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JobSource {
+    pub session_id: Option<String>,
+    pub task_id: Option<i64>,
+}
+
 /// Потолок вывода в ответе: логи серверов могут быть мегабайтами, модели
 /// достаточно хвоста. `bg_output(tail_lines)` режет по строкам, этот потолок —
 /// по символам, когда tail не задан.
@@ -47,6 +57,9 @@ pub struct BgJobInfo {
     /// код возврата после завершения (у stopped — обычно null)
     pub exit_code: Option<i32>,
     pub log_path: String,
+    /// происхождение процесса: чат/сессия и номер GUI-задачи (этап 10)
+    #[serde(default)]
+    pub source: JobSource,
 }
 
 struct Rec {
@@ -207,7 +220,7 @@ fn load_into(path: &Path) {
 /// `root` — рабочая директория процесса, `log_dir` — папка данных проекта (temp/).
 /// Проверка безопасности та же, что у exec: стоп-лист деструктивных команд общий.
 pub fn spawn(root: &Path, log_dir: &Path, command: &str, shell: Option<&str>) -> Result<BgJobInfo> {
-    spawn_with_env(root, log_dir, command, shell, None)
+    spawn_with_env(root, log_dir, command, shell, None, &JobSource::default())
 }
 
 /// Этап 2 (redact): `env` — секреты через окружение, а не в командной строке
@@ -218,6 +231,7 @@ pub fn spawn_with_env(
     command: &str,
     shell: Option<&str>,
     env: Option<&Value>,
+    source: &JobSource,
 ) -> Result<BgJobInfo> {
     let command = command.trim().to_string();
     if command.is_empty() {
@@ -290,6 +304,7 @@ pub fn spawn_with_env(
         finished_at: None,
         exit_code: None,
         log_path: log.to_string_lossy().into_owned(),
+        source: source.clone(),
     };
     {
         let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
@@ -520,7 +535,15 @@ fn clip(s: &str, max: usize) -> String {
 
 /// Диспетчер инструментов `bg_*` из цикла главной модели (tools.rs) и REPL.
 /// `root` — workspace процесса, `log_dir` — папка данных проекта (temp/).
-pub fn exec_tool(name: &str, args: &Value, root: &Path, log_dir: &Path) -> Result<String> {
+/// `session_id` — чат, из которого вызван инструмент: происходит в
+/// `BgJobInfo.source` (этап 10), вместе с номером GUI-задачи по сессии.
+pub fn exec_tool(
+    name: &str,
+    args: &Value,
+    root: &Path,
+    log_dir: &Path,
+    session_id: Option<&str>,
+) -> Result<String> {
     let arg = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)
@@ -538,7 +561,17 @@ pub fn exec_tool(name: &str, args: &Value, root: &Path, log_dir: &Path) -> Resul
                 Some(shell_arg)
             };
             let env_map = args.get("env");
-            match spawn_with_env(root, log_dir, &command, shell.as_deref(), env_map) {
+            // Этап 10: происхождение процесса — сессия и GUI-задача (по
+            // tasks.session_id). db может быть не инициализирован (тесты) —
+            // тогда task_id остаётся пустым, сессия пишется всегда.
+            let source = JobSource {
+                session_id: session_id.map(str::to_string),
+                task_id: session_id
+                    .filter(|_| crate::db::is_ready())
+                    .and_then(|s| crate::db::by_session(s).ok().flatten())
+                    .map(|t| t.id),
+            };
+            match spawn_with_env(root, log_dir, &command, shell.as_deref(), env_map, &source) {
                 Ok(info) => Ok(format!(
                     "Фоновая задача запущена: id={} (pid {}). Ход не ждёт её завершения.\n\
                      Вывод: bg_output(id='{}', tail_lines?); список: bg_list; \
@@ -762,6 +795,7 @@ mod tests {
             &json!({"command": "echo dispatch-ok"}),
             &dir,
             &dir,
+            None,
         )
         .unwrap();
         assert!(t.contains("Фоновая задача запущена"), "{t}");
@@ -771,22 +805,81 @@ mod tests {
             .and_then(|s| s.split(' ').next())
             .unwrap()
             .to_string();
-        let l = exec_tool("bg_list", &json!({}), &dir, &dir).unwrap();
+        let l = exec_tool("bg_list", &json!({}), &dir, &dir, None).unwrap();
         assert!(l.contains(&id) && l.contains("dispatch-ok"), "{l}");
-        let o = exec_tool("bg_output", &json!({"id": id}), &dir, &dir).unwrap();
+        let o = exec_tool("bg_output", &json!({"id": id}), &dir, &dir, None).unwrap();
         assert!(o.contains("dispatch-ok") || o.contains(ST_RUNNING), "{o}");
-        let s = exec_tool("bg_stop", &json!({"id": id}), &dir, &dir).unwrap();
+        let s = exec_tool("bg_stop", &json!({"id": id}), &dir, &dir, None).unwrap();
         assert!(
             s.contains("остановлена") || s.contains("уже не исполняется"),
             "{s}"
         );
-        let e = exec_tool("bg_output", &json!({"id": "bg-x"}), &dir, &dir).unwrap();
+        let e = exec_tool("bg_output", &json!({"id": "bg-x"}), &dir, &dir, None).unwrap();
         assert!(
             e.contains("ERROR"),
             "неизвестный id — ERROR, не паника: {e}"
         );
-        let e2 = exec_tool("bg_чепуха", &json!({}), &dir, &dir).unwrap_err();
+        let e2 = exec_tool("bg_чепуха", &json!({}), &dir, &dir, None).unwrap_err();
         assert!(format!("{e2:#}").contains("неизвестный инструмент"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Этап 10: происхождение задачи. bg-задача из чата «chat-a» помечена
+    /// source.session_id = "chat-a"; source доезжает до JSON (его получает
+    /// GUI), а старый реестр без поля читается пустым значением.
+    #[test]
+    fn exec_tool_records_source_of_chat() {
+        let dir = scratch("source");
+        let t = exec_tool(
+            "bg_exec",
+            &json!({"command": "echo source-test"}),
+            &dir,
+            &dir,
+            Some("chat-a"),
+        )
+        .unwrap();
+        let id = t
+            .split("id=")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .expect("id в ответе")
+            .to_string();
+        let info = get(&id).expect("задача в реестре");
+        assert_eq!(
+            info.source.session_id.as_deref(),
+            Some("chat-a"),
+            "источник — чат, запустивший задачу"
+        );
+        // db в тесте не инициализирован — task_id пуст, это ожидаемо
+        assert_eq!(info.source.task_id, None);
+        // source доезжает до JSON (GUI получает его через bg_list)
+        let v = serde_json::to_value(&info).unwrap();
+        assert_eq!(v["source"]["session_id"], json!("chat-a"));
+        // без сессии источник пуст, но задача работает
+        let t2 = exec_tool(
+            "bg_exec",
+            &json!({"command": "echo no-source"}),
+            &dir,
+            &dir,
+            None,
+        )
+        .unwrap();
+        let id2 = t2
+            .split("id=")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .expect("id в ответе")
+            .to_string();
+        let info2 = get(&id2).expect("задача в реестре");
+        assert_eq!(info2.source, JobSource::default());
+        // старый реестр без поля source читается пустым значением
+        let old: BgJobInfo = serde_json::from_str(
+            r#"{"id":"bg-old","command":"c","status":"done","pid":null,"started_at":"","finished_at":null,"exit_code":null,"log_path":"l"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.source, JobSource::default());
+        stop(&id).ok();
+        stop(&id2).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
 

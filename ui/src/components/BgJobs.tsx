@@ -30,6 +30,22 @@ export const STATE_LABEL: Record<string, string> = {
   stopped: "остановлена",
 };
 
+/** Как выглядит источник задачи (этап 10): номер GUI-задачи или короткий id
+ *  чата. Пустая строка — источник неизвестен (старые задачи или вызов без
+ *  сессии). */
+export function fmtSource(s: BgJob["source"] | undefined): string {
+  if (s?.task_id != null) return `задача #${s.task_id}`;
+  if (s?.session_id) return `чат ${s.session_id.slice(0, 4)}`;
+  return "";
+}
+
+/** Полная подсказка источника для title-атрибута строки. */
+export function srcTitle(s: BgJob["source"] | undefined): string {
+  if (s?.task_id != null) return `GUI-задача #${s.task_id}`;
+  if (s?.session_id) return `чат ${s.session_id}`;
+  return "";
+}
+
 /** Живой опрос списка фоновых задач (раз в 3 секунды). Общий хук: им пользуются
  *  и кнопка с флоат-списком (только исполняющиеся), и вкладка «Процессы»
  *  правой панели (только завершившиеся). */
@@ -149,11 +165,12 @@ export default function BgJobs({ bg }: { bg: BgApi | null }) {
             <div className={`bgpop-row${openId === j.id ? " open" : ""}`} key={j.id}>
               <button
                 className="bgpop-main"
-                title={`${j.command}\nлог: ${j.log_path}`}
+                title={`${j.command}${srcTitle(j.source) ? `\nисточник: ${srcTitle(j.source)}` : ""}\nлог: ${j.log_path}`}
                 onClick={() => setOpenId(openId === j.id ? null : j.id)}
               >
                 <span className="bgdot" aria-hidden="true" />
                 <span className="bgcmd">{j.command}</span>
+                {fmtSource(j.source) && <span className="bgsrc">{fmtSource(j.source)}</span>}
                 <span className="bgestate">{fmtElapsed(j.started_at, now)}</span>
               </button>
               <button className="bgchip-stop" title="остановить задачу" onClick={() => stop(j.id)}>

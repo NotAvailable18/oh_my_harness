@@ -425,6 +425,21 @@ localhost проходят; `MOH_ALLOW_LAN_ORIGINS=1` разрешает LAN-о�
 **Критерии приёмки.** Тест: bg-задача из чата A помечена source A; UI показывает
 источник; остановка убивает дерево (проверка через Get-Process).
 
+**Статус: реализовано 26.12.2026.** `BgJobInfo.source: JobSource { session_id,
+task_id }`: `tools.rs` передаёт сессию вызывающего чата в
+`bgjobs::exec_tool`, номер GUI-задачи берётся из `tasks.session_id`
+(`db::by_session`; защитный `db::is_ready()` — в тестах db может быть не
+инициализирован). Старые реестры `bgjobs.json` без поля читаются пустым
+значением (`#[serde(default)]`). UI: список «Фон» и вкладка «Процессы»
+показывают чип источника — `задача #N` или `чат XXXX`, полный id сессии в
+подсказке строки. Остановка — реальный kill дерева (этап 3:
+`stop_kills_running_job`, `stop_kills_grandchildren_via_job`; pid-проверка
+через tasklist — аналог Get-Process). Тесты: `exec_tool_records_source_of_chat`
+(источник чата, доезд до JSON, обратная совместимость реестра), UI-тесты
+«показывает источник задачи» (BgJobs) и «задача #9» (Inspector). Computer Use
+(click/type через Policy Engine и Action Verifier) — после foundation, по
+контракту.
+
 ---
 
 ## Порядок работ (зафиксирован)

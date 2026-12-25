@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import BgJobs, { fmtElapsed } from "./BgJobs";
+import BgJobs, { fmtElapsed, fmtSource, srcTitle } from "./BgJobs";
 import type { BgApi } from "./BgJobs";
 import type { BgJob } from "../types";
 
@@ -12,6 +12,7 @@ function job(p: Partial<BgJob> & { id: string; command: string; status: BgJob["s
     finished_at: null,
     exit_code: null,
     log_path: `D:/proj/logs/bg/${p.id}.log`,
+    source: { session_id: null, task_id: null },
     ...p,
   };
 }
@@ -116,6 +117,34 @@ describe("кнопка «Фон» и флоат-список (BgJobs)", () => {
     fireEvent.mouseDown(document.body);
     await waitFor(() => expect(container.querySelector(".bgpop")).toBeNull());
   });
+
+  it("показывает источник задачи: чат или номер GUI-задачи (этап 10)", async () => {
+    const fromChat = job({
+      id: "bg-src",
+      command: "ping 127.0.0.1 -t",
+      status: "running",
+      source: { session_id: "abcd1234ef56", task_id: null },
+    });
+    const fromTask = job({
+      id: "bg-task",
+      command: "npm run dev",
+      status: "running",
+      source: { session_id: null, task_id: 42 },
+    });
+    const { api } = fakeApi([fromChat, fromTask]);
+    const { container } = render(<BgJobs bg={api} />);
+    await waitFor(() => expect(container.querySelector(".bgbtn")).toBeTruthy());
+    fireEvent.click(container.querySelector(".bgbtn")!);
+    await waitFor(() => expect(container.querySelector(".bgpop")).toBeTruthy());
+    // источник виден в строке; у полной сессии — в подсказке
+    expect(container.querySelector(".bgpop")!.textContent).toContain("чат abcd");
+    expect(container.querySelector(".bgpop")!.textContent).toContain("задача #42");
+    // полная подсказка — на строке: там весь id сессии
+    const row = Array.from(container.querySelectorAll(".bgpop-main")).find((r) =>
+      r.textContent?.includes("abcd"),
+    )!;
+    expect(row.getAttribute("title")).toContain("abcd1234ef56");
+  });
 });
 
 describe("fmtElapsed", () => {
@@ -125,5 +154,19 @@ describe("fmtElapsed", () => {
     expect(fmtElapsed(ago(83), now)).toBe("1:23");
     expect(fmtElapsed(ago(5 * 3600 + 2 * 60 + 3), now)).toBe("5:02:03");
     expect(fmtElapsed("мусор", now)).toBe("");
+  });
+});
+
+describe("fmtSource / srcTitle (этап 10)", () => {
+  it("номер GUI-задачи, короткий id чата и пустой источник", () => {
+    expect(fmtSource({ session_id: null, task_id: 7 })).toBe("задача #7");
+    expect(fmtSource({ session_id: "abcd1234", task_id: null })).toBe("чат abcd");
+    expect(fmtSource({ session_id: null, task_id: null })).toBe("");
+    expect(fmtSource(undefined)).toBe("");
+    // номер задачи важнее сессии: он конкретнее
+    expect(fmtSource({ session_id: "abcd1234", task_id: 7 })).toBe("задача #7");
+    expect(srcTitle({ session_id: "abcd1234ef56", task_id: null })).toBe("чат abcd1234ef56");
+    expect(srcTitle({ session_id: null, task_id: 7 })).toBe("GUI-задача #7");
+    expect(srcTitle(undefined)).toBe("");
   });
 });
