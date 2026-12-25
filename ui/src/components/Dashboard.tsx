@@ -115,7 +115,7 @@ export default function Dashboard(p: Props) {
               onClick={async () => {
                 const ws = p.workspaces[0];
                 if (!ws || !p.backend) return;
-                await p.backend.revealInExplorer(ws.path);
+                await p.backend.revealInExplorer(ws.path, ws.id);
               }}
               disabled={!p.workspaces.length}
               title="открыть папку первого проекта в проводнике"

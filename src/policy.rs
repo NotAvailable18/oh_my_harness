@@ -22,8 +22,9 @@
 //!
 //! Проверка «внутри рабочей папки» ЛЕКСИЧЕСКАЯ (нормализация `.`/`..`,
 //! регистронезависимая): symlink-побег она не поймает — каноническая защита
-//! (resolve_inside) добавляется этапом 8, здесь достаточно уровня «модель не
-//! соврёт про путь, но обещает Besedku рядом».
+//! живёт в `tools::resolve()` (все файловые инструменты, этап 8) и в
+//! `check_ipc_path` (IPC, этап 8); здесь достаточно уровня «модель не соврёт
+//! про путь, но обещает Besedku рядом».
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -151,7 +152,7 @@ pub fn decide(tool: &str, args: &Value, workspace: &Path, levels: &PolicyLevels)
         "exec" | "bg_exec" => Verdict::Ask {
             reason: "команда вне списка always_allow".into(),
         },
-        "write_file" | "edit_file" => {
+        "write_file" | "edit_file" | "restore_file" => {
             let outside = args
                 .get("path")
                 .and_then(Value::as_str)

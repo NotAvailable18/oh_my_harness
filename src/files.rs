@@ -75,17 +75,12 @@ pub fn name_of(rel: &str) -> String {
         .unwrap_or_else(|| rel.to_lowercase())
 }
 
-/// путь внутри проекта: наружу не выпускаем
+/// Путь внутри проекта: тот же механизм, что у `tools::resolve()` —
+/// нормализация + канонализация ближайшего существующего предка. `..` не
+/// схлопывается молча, а отклоняется; симлинк внутри workspace, ведущий
+/// наружу, не проходит (этап 8 `GPT_Audit/11`).
 pub fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf> {
-    let joined = root.join(rel);
-    let clean = joined
-        .components()
-        .filter(|c| c.as_os_str() != "..")
-        .collect::<PathBuf>();
-    if !clean.starts_with(root) {
-        return Err(anyhow!("файл вне папки проекта: {rel}"));
-    }
-    Ok(clean)
+    crate::tools::resolve(root, rel)
 }
 
 pub fn list(root: &Path, max: usize) -> Vec<FileEntry> {
@@ -189,10 +184,38 @@ mod tests {
     fn reading_stays_inside_the_project() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert!(resolve_inside(root, "README.md").unwrap().starts_with(root));
-        // ".." вычищается: наружу не выпускаем, путь остаётся внутри проекта
-        let inside = resolve_inside(root, "../outside.md").unwrap();
-        assert!(inside.starts_with(root), "{inside:?}");
-        assert_eq!(inside, root.join("outside.md"));
+        // ".." больше не схлопывается молча — отклоняется (этап 8)
+        assert!(resolve_inside(root, "../outside.md").is_err());
+        // абсолютный путь внутри корня — ок, снаружи — отказ
+        assert!(resolve_inside(root, &root.join("STATUS.md").to_string_lossy()).is_ok());
+        assert!(
+            resolve_inside(root, &root.join("..").join("outside.md").to_string_lossy()).is_err()
+        );
+    }
+
+    #[test]
+    fn resolve_inside_blocks_symlink_escape() {
+        // Этап 8: симлинк внутри workspace, ведущий наружу, отклоняется.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-tmp/files-sym-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = dir.join("outside-target");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside").unwrap();
+        let link = dir.join("link");
+        std::fs::remove_dir(&link).ok();
+        std::fs::remove_file(&link).ok();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&outside, &link).ok();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).ok();
+        if !link.is_symlink() {
+            eprintln!("symlink() недоступна (нет dev-mode/прав) — тест пропущен");
+            return;
+        }
+        let err =
+            resolve_inside(&dir, "link/secret.txt").expect_err("симлинк наружу должен отклоняться");
+        assert!(err.to_string().contains("escapes"), "{err}");
     }
 
     #[test]

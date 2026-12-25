@@ -622,7 +622,10 @@ pub async fn run_turn(
                     // Этап 7: по одному событию на операцию — exec_start/exec_end
                     // для команд, file_write для записи файлов.
                     let is_exec = matches!(call.name.as_str(), "exec" | "bg_exec");
-                    let is_write = matches!(call.name.as_str(), "write_file" | "edit_file");
+                    let is_write = matches!(
+                        call.name.as_str(),
+                        "write_file" | "edit_file" | "restore_file"
+                    );
                     if is_exec {
                         audit.exec_start(&actor, &call.name, target.as_deref());
                     }

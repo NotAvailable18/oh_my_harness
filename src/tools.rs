@@ -36,6 +36,15 @@ pub fn schemas() -> Value {
             }, "required": ["path", "old_text", "new_text"]}
         }},
         {"type": "function", "function": {
+            "name": "restore_file",
+            "description": "Восстановить файл из последней резервной копии `.moh-backups/` \
+    (копия пишется автоматически перед каждым write_file/edit_file). \
+    path — файл для восстановления; ошибка, если копий нет.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string"}
+            }, "required": ["path"]}
+        }},
+        {"type": "function", "function": {
             "name": "exec",
             "description": "Run a shell command in the workspace root. Returns combined stdout/stderr, truncated at ~20k chars. \
     On Windows the default shell is PowerShell (pwsh when installed); pass shell='cmd' for cmd.exe. timeout_s default 60.",
@@ -584,7 +593,7 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
+pub(crate) fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     let p = PathBuf::from(rel);
     let joined = if p.is_absolute() { p } else { root.join(p) };
     let lex = normalize(&joined);
@@ -604,7 +613,8 @@ fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
 
 /// Канонализация пути; для несуществующего — канонализуем ближайшего существующего
 /// предка и доклеиваем остаток (самого файла нет, но симлинк в предках раскрывается).
-fn canonical_or_nearest(p: &Path) -> PathBuf {
+/// Публична: IPC-команды src-tauri используют тот же механизм (этап 8).
+pub fn canonical_or_nearest(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return c;
     }
@@ -646,6 +656,35 @@ fn resolve_allowed(root: &Path, out_dir: &Path, media_dir: &Path, rel: &str) -> 
         return Ok(lex);
     }
     Err(anyhow!("path escapes the workspace: {}", rel))
+}
+
+/// Каталог резервных копий записей (этап 8 `GPT_Audit/11`): перед каждым
+/// write_file/edit_file существующий файл копируется сюда — `restore_file`
+/// возвращает последнюю копию. TOCTOU между проверкой `resolve` и `fs::write`
+/// принимаем как риск: приложение однопользовательское десктопное, а копия
+/// в `.moh-backups/` страхует от потери данных при гонке или неверной правке.
+pub const BACKUP_DIR: &str = ".moh-backups";
+
+fn backup_before_write(root: &Path, path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Ok(()); // новый файл — восстанавливать нечего
+    }
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    if rel.starts_with(BACKUP_DIR) {
+        return Ok(()); // копия копии не нужна
+    }
+    let dir = root.join(BACKUP_DIR).join(rel);
+    std::fs::create_dir_all(&dir).with_context(|| format!("backup dir {}", dir.display()))?;
+    // Наносекундный timestamp — постоянная ширина до 2603 года, лексикографическая
+    // сортировка имён равна хронологической (restore_file берёт последний).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dst = dir.join(format!("{stamp}.bak"));
+    std::fs::copy(path, &dst)
+        .with_context(|| format!("backup {} → {}", path.display(), dst.display()))?;
+    Ok(())
 }
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
@@ -839,6 +878,7 @@ pub async fn execute_in_out_session(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
+            backup_before_write(root, &path)?;
             std::fs::write(&path, content.as_bytes())?;
             cache_drop(&path);
             Ok(ok_out(format!(
@@ -902,6 +942,7 @@ pub async fn execute_in_out_session(
             } else {
                 updated.clone()
             };
+            backup_before_write(root, &path)?;
             std::fs::write(&path, write_back)?;
             cache_drop(&path);
             Ok(ok_out(format!(
@@ -912,6 +953,34 @@ pub async fn execute_in_out_session(
                 to,
                 content.lines().count(),
                 updated.lines().count()
+            )))
+        }
+        "restore_file" => {
+            let path = resolve(root, arg_str(args, "path")?)?;
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let dir = root.join(BACKUP_DIR).join(rel);
+            let mut backups: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .with_context(|| format!("нет резервных копий для {}", path.display()))?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("bak"))
+                .collect();
+            if backups.is_empty() {
+                return Err(anyhow!("нет резервных копий для {}", path.display()));
+            }
+            // Имя — наносекундный timestamp постоянной ширины: лексикографический
+            // порядок совпадает с хронологическим, последняя копия — последняя запись.
+            backups.sort();
+            let latest = backups.last().unwrap();
+            std::fs::copy(latest, &path)?;
+            cache_drop(&path);
+            Ok(ok_out(format!(
+                "восстановлен {} из {}",
+                path.display(),
+                latest
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| latest.display().to_string())
             )))
         }
         "exec" => {
@@ -2211,6 +2280,62 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.join("sub/dir/new.txt")).unwrap(),
             "привет"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_file_restores_previous_content() {
+        // Этап 8: edit_file оставляет копию в .moh-backups/, restore_file
+        // возвращает исходное содержимое побайтово.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-tmp/restore-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one\ntwo\n").unwrap();
+
+        // без правок — копий нет, restore отказывает
+        let err = execute(&dir, "restore_file", &json!({"path": "a.txt"}))
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("нет резервных копий"), "{err}");
+
+        execute(
+            &dir,
+            "edit_file",
+            &json!({"path": "a.txt", "old_text": "two", "new_text": "TWO"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\nTWO\n");
+
+        let ok = execute(&dir, "restore_file", &json!({"path": "a.txt"}))
+            .await
+            .unwrap();
+        assert!(ok.contains("восстановлен"), "{ok}");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            b"one\ntwo\n",
+            "побайтовое восстановление исходного содержимого"
+        );
+
+        // write_file тоже копирует перед перезаписью: откат к состоянию ПЕРЕД ним
+        execute(
+            &dir,
+            "write_file",
+            &json!({"path": "a.txt", "content": "three\n"}),
+        )
+        .await
+        .unwrap();
+        execute(&dir, "restore_file", &json!({"path": "a.txt"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            b"one\ntwo\n",
+            "restore откатывает write_file к состоянию перед ним"
         );
     }
 

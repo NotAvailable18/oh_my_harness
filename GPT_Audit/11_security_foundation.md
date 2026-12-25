@@ -353,6 +353,31 @@ policy_decision (у суб-агентов нет собственной MCP-ве
 через `files::resolve_inside`; тест: edit_file + restore восстанавливает
 исходное содержимое побайтово.
 
+**Статус: реализовано 26.12.2026.** `files::resolve_inside` делегирует
+`tools::resolve()` — канонализация + отказ; `..`-путь вне корня больше не
+схлопывается молча (тест обновлён: ожидает отказ), добавлен тест
+`resolve_inside_blocks_symlink_escape` (симлинк внутри workspace, ведущий
+наружу — отклоняется; при отсутствии dev-mode тест пропускается, как в
+`tools::resolve_blocks_symlink_escape`). IPC: хелпер `check_ipc_path`
+(`main.rs`) — канонализация ближайшим существующим предком, путь обязан
+лежать внутри workspace ИЛИ в allowlist папок данных (каталог данных проекта
+`sessions/media/temp` и каталог конфигурации GUI); команды
+`read_attachment`/`reveal_in_explorer` получили параметр `workspace_id`;
+UI: `bridge.ts` (`readAttachment`/`revealInExplorer` + `workspaceId`),
+`App.tsx` и `Dashboard.tsx` передают id проекта. Rollback: `backup_before_write`
+копирует существующий файл в `<root>/.moh-backups/<rel>/<ts>.bak` перед каждым
+`write_file`/`edit_file` (ошибка backup = ошибка записи); новый инструмент
+`restore_file {path}` — последняя копия побайтово обратно + cache_drop;
+`restore_file` добавлен в policy (`write_file`-правило: Ask вне workspace),
+в `agent.rs`/`subagents.rs` (file_write-события) и `audit::target_of`.
+TOCTOU: accept-the-risk с явным комментарием у `backup_before_write` —
+однопользовательское десктопное приложение, копия в `.moh-backups/` страхует
+от потери данных. Тест `restore_file_restores_previous_content`: без копий —
+отказ; edit_file + restore побайтово; write_file + restore откатывает.
+Отклонение: allowlist папок данных ограничен каталогами проекта и conf —
+`@путь`-вложения из внешних папок (Downloads) теперь требуют пути внутри
+workspace; open-with-flags (CREATE_NEW) не вводился — backup достаточно.
+
 ## Этап 9. API, Origin, rate limits, WebSocket (P2)
 
 **Текущее состояние.** LAN `0.0.0.0:8787` по умолчанию — это НЕ обязательно

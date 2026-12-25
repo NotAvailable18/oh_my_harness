@@ -999,7 +999,10 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                 } else {
                     // Этап 7: те же operational-события, actor — суб-агент.
                     let is_exec = matches!(call.name.as_str(), "exec" | "bg_exec");
-                    let is_write = matches!(call.name.as_str(), "write_file" | "edit_file");
+                    let is_write = matches!(
+                        call.name.as_str(),
+                        "write_file" | "edit_file" | "restore_file"
+                    );
                     if is_exec {
                         audit.exec_start(&actor, &call.name, target.as_deref());
                     }

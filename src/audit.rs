@@ -201,7 +201,7 @@ impl AuditLog {
 /// Цель операции для журнала: путь файла, URL или команда — что видно в карточке.
 pub fn target_of(tool: &str, args: &Value) -> Option<String> {
     match tool {
-        "write_file" | "edit_file" | "read_file" | "list_dir" | "attach_file" => {
+        "write_file" | "edit_file" | "restore_file" | "read_file" | "list_dir" | "attach_file" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
         "web_fetch" | "preview_html" | "self_test_browser" => {

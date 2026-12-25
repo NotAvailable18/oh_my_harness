@@ -162,10 +162,12 @@ export interface Backend {
   /** сообщение суб-агенту из GUI: исполняющемуся — в очередь, завершившемуся —
    *  возобновить работу. true — цикл возобновлён */
   subagentsSend(workspaceId: string, id: string, text: string): Promise<boolean>;
-  /** файл по пути → вложение чата (null — тип не поддерживается или крупнее лимита) */
-  readAttachment(path: string): Promise<Attachment | null>;
-  /** показать файл выделенным в проводнике ОС: false — файла нет */
-  revealInExplorer(path: string): Promise<boolean>;
+  /** файл по пути → вложение чата (null — тип не поддерживается или крупнее лимита).
+   *  Путь проверяется на уровне ядра: внутри workspace или папок данных проекта */
+  readAttachment(path: string, workspaceId: string): Promise<Attachment | null>;
+  /** показать файл выделенным в проводнике ОС: false — файла нет;
+   *  путь, как и у readAttachment, привязан к workspace */
+  revealInExplorer(path: string, workspaceId: string): Promise<boolean>;
   // ── фоновые задачи (bg_exec агента) ──
   /** список фоновых задач процесса: id, команда, статус, pid, лог */
   bgList(): Promise<BgJob[]>;
@@ -361,8 +363,10 @@ async function tauriBridge(): Promise<Backend> {
     subagentsOpen: (workspaceId, id) =>
       invoke<{ info: Subagent; blocks: TimelineBlock[] }>("subagents_open", { workspaceId, id }),
     subagentsSend: (workspaceId, id, text) => invoke<boolean>("subagents_send", { workspaceId, id, text }),
-    readAttachment: (path) => invoke<Attachment | null>("read_attachment", { path }),
-    revealInExplorer: (path) => invoke<boolean>("reveal_in_explorer", { path }),
+    readAttachment: (path, workspaceId) =>
+      invoke<Attachment | null>("read_attachment", { path, workspaceId }),
+    revealInExplorer: (path, workspaceId) =>
+      invoke<boolean>("reveal_in_explorer", { path, workspaceId }),
     bgList: () => invoke<BgJob[]>("bg_list"),
     bgOutput: (id, tailLines) => invoke<string>("bg_output", { id, tailLines: tailLines ?? null }),
     bgStop: (id) => invoke<boolean>("bg_stop", { id }),

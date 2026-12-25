@@ -1828,12 +1828,12 @@ export default function App() {
                 }
               : null
           }
-          readAttachment={backend ? (path: string) => backend.readAttachment(path) : undefined}
+          readAttachment={backend ? (path: string) => backend.readAttachment(path, wsId) : undefined}
           onPreviewText={(a) => {
             setAttPreview(a);
             setPanelOpen(true);
           }}
-          onReveal={backend ? (path: string) => void backend.revealInExplorer(path) : undefined}
+          onReveal={backend ? (path: string) => void backend.revealInExplorer(path, wsId) : undefined}
         />
       )}
       {skillsOpen && backend && (

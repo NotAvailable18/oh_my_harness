@@ -858,35 +858,72 @@ fn read_image(
     Ok(None)
 }
 
+/// Этап 8 (`GPT_Audit/11`): IPC-пути привязаны к workspace. Цель (или её
+/// ближайший существующий предок — файл может ещё не существовать) должна
+/// лежать внутри папки проекта либо в allowlist папок данных: каталог данных
+/// проекта (sessions/media/temp) и каталог конфигурации GUI. `..`-побеги и
+/// симлинки наружу отклоняются канонализацией.
+fn check_ipc_path(state: &AppState, workspace_id: &str, path: &str) -> Result<PathBuf, String> {
+    let ws = find_ws(state, workspace_id)?;
+    let p = std::path::Path::new(path);
+    let joined = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        ws.path.join(p)
+    };
+    let target = harness::tools::canonical_or_nearest(&joined);
+    let dirs = project(state, &ws);
+    let canon = |q: &std::path::Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
+    let allowed = [
+        canon(&ws.path),
+        canon(&dirs.root),
+        canon(&dirs.media),
+        canon(&state.conf),
+    ];
+    if allowed.iter().any(|root| target.starts_with(root)) {
+        Ok(target)
+    } else {
+        Err(format!("путь вне папки проекта: {path}"))
+    }
+}
+
 /// Файл по пути → вложение чата (картинка/аудио base64 ≤4 МБ, текст ≤200 КБ).
 /// `None` — тип не поддерживается или файл крупнее лимита (`@путь` в композере).
 #[tauri::command]
 fn read_attachment(
+    state: State<AppState>,
+    workspace_id: String,
     path: String,
     webview: tauri::Webview<tauri::Wry>,
 ) -> Result<Option<harness::attachments::Attachment>, String> {
     require_trusted_ui(&webview)?;
-    harness::attachments::read_file(std::path::Path::new(&path)).map_err(err)
+    let target = check_ipc_path(&state, &workspace_id, &path)?;
+    harness::attachments::read_file(&target).map_err(err)
 }
 
 /// Показать файл выделенным в проводнике ОС. false — файла нет.
 #[tauri::command]
-fn reveal_in_explorer(path: String, webview: tauri::Webview<tauri::Wry>) -> Result<bool, String> {
+fn reveal_in_explorer(
+    state: State<AppState>,
+    workspace_id: String,
+    path: String,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<bool, String> {
     require_trusted_ui(&webview)?;
-    let p = std::path::Path::new(&path);
-    if !p.exists() {
+    let target = check_ipc_path(&state, &workspace_id, &path)?;
+    if !target.exists() {
         return Ok(false);
     }
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
-            .args(["/select,", &path])
+            .args(["/select,", &target.to_string_lossy()])
             .spawn()
             .map_err(err)?;
     }
     #[cfg(not(windows))]
     {
-        let dir = p.parent().unwrap_or(p);
+        let dir = target.parent().unwrap_or(&target);
         std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()
