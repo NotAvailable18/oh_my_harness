@@ -25,6 +25,20 @@
 
 ## Этап 1. Browser Isolation и IPC ACL (P1)
 
+**Статус: реализовано 25.12.2026.** Отклонения от буквального контракта:
+вместо отдельных capability-профилей (`capabilities/`) гейт сделан на backend
+по метке webview (`require_trusted_ui` + `is_panel`): 10 app-команд
+(`read_text`, `project_files`, `read_attachment`, `read_image`,
+`reveal_in_explorer`, `pick_folder`, `secretary_send`, `win_*`) и
+`preview_html` отклоняют вызов из панели браузера; `browser_navigate` из
+панели принимает только `https://` (доверенному UI — любые схемы, иначе ломается
+`preview_html`/file-превью). `withGlobalTauri: false`; UI больше не читает
+`window.__TAURI__` (использует `__TAURI_INTERNALS__` через
+`@tauri-apps/api`), поэтому глобалка не нужна нигде. Тесты:
+`embedded_browser::tests::panel_navigation_allows_only_http_https`,
+`panel_label_detection`. HTTP из панели отклонён (контракт: только https);
+allowlist хостов из конфигурации — отложено.
+
 **Текущее состояние.** `embedded_browser.rs:49-52` грузит любой URL
 (`Url::parse`, включая `file://`); `withGlobalTauri: true`
 (`tauri.conf.json:13`) даёт externally-странице `window.__TAURI__`; app-команды

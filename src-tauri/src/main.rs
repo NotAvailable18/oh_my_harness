@@ -154,6 +154,17 @@ fn find_ws(state: &AppState, id: &str) -> Result<Workspace, String> {
         .ok_or_else(|| format!("workspace not found: {id}"))
 }
 
+/// Вызов из панели браузера (внешний контент) отклоняется: полномочия IPC
+/// приложения доступны только доверенному UI (main/float).
+/// см. GPT_Audit/11_security_foundation.md, этап 1.
+fn require_trusted_ui(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
+    if embedded_browser::is_panel(webview.label()) {
+        Err("вызов из панели браузера: внешнему контенту IPC недоступен".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Перескан реестра скилов под активный проект (смена проекта, правки файлов).
 /// `None` — только глобальные скилы.
 fn refresh_skills(state: &AppState, active_project: Option<&str>) {
@@ -246,12 +257,20 @@ fn main_window(app: &tauri::AppHandle) -> Result<tauri::Window, String> {
 
 /// свернуть / развернуть (нативные кнопки в заголовке); команды оставлены для UI и тестов
 #[tauri::command]
-fn win_minimize(app: tauri::AppHandle) -> Result<(), String> {
+fn win_minimize(
+    app: tauri::AppHandle,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<(), String> {
+    require_trusted_ui(&webview)?;
     main_window(&app)?.minimize().map_err(err)
 }
 
 #[tauri::command]
-fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
+fn win_toggle_maximize(
+    app: tauri::AppHandle,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<(), String> {
+    require_trusted_ui(&webview)?;
     let w = main_window(&app)?;
     if w.is_maximized().unwrap_or(false) {
         w.unmaximize()
@@ -264,7 +283,11 @@ fn win_toggle_maximize(app: tauri::AppHandle) -> Result<(), String> {
 /// Нативный пикер папок Windows через tauri-plugin-dialog.
 /// Blocking-вызов уводим на отдельный блок-поток, чтобы не вешать async-рантайм.
 #[tauri::command]
-async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_folder(
+    app: tauri::AppHandle,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<Option<String>, String> {
+    require_trusted_ui(&webview)?;
     let handle = app.clone();
     let picked = tokio::task::spawn_blocking(move || handle.dialog().file().blocking_pick_folder())
         .await
@@ -299,7 +322,8 @@ fn mic_stop(state: State<AppState>) -> Result<harness::mic::Recording, String> {
 }
 
 #[tauri::command]
-fn win_hide(app: tauri::AppHandle) -> Result<(), String> {
+fn win_hide(app: tauri::AppHandle, webview: tauri::Webview<tauri::Wry>) -> Result<(), String> {
+    require_trusted_ui(&webview)?;
     main_window(&app)?.hide().map_err(err)
 }
 
@@ -474,7 +498,9 @@ fn project_files(
     state: State<AppState>,
     workspace_id: String,
     limit: Option<usize>,
+    webview: tauri::Webview<tauri::Wry>,
 ) -> Result<Vec<harness::files::FileEntry>, String> {
+    require_trusted_ui(&webview)?;
     let ws = find_ws(&state, &workspace_id)?;
     Ok(harness::files::list(
         &ws.path,
@@ -489,7 +515,9 @@ fn read_text(
     workspace_id: String,
     rel: String,
     max_chars: Option<usize>,
+    webview: tauri::Webview<tauri::Wry>,
 ) -> Result<Value, String> {
+    require_trusted_ui(&webview)?;
     let ws = find_ws(&state, &workspace_id)?;
     let kind = harness::files::kind_of(&rel);
     let (text, truncated) = harness::files::read_text(
@@ -737,7 +765,9 @@ fn read_image(
     state: State<AppState>,
     workspace_id: String,
     rel: String,
+    webview: tauri::Webview<tauri::Wry>,
 ) -> Result<Option<String>, String> {
+    require_trusted_ui(&webview)?;
     let ws = find_ws(&state, &workspace_id)?;
     let clean = rel.replace('\\', "/").trim_start_matches('/').to_string();
     if clean.split('/').any(|part| part == ".." || part.is_empty()) {
@@ -755,13 +785,18 @@ fn read_image(
 /// Файл по пути → вложение чата (картинка/аудио base64 ≤4 МБ, текст ≤200 КБ).
 /// `None` — тип не поддерживается или файл крупнее лимита (`@путь` в композере).
 #[tauri::command]
-fn read_attachment(path: String) -> Result<Option<harness::attachments::Attachment>, String> {
+fn read_attachment(
+    path: String,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<Option<harness::attachments::Attachment>, String> {
+    require_trusted_ui(&webview)?;
     harness::attachments::read_file(std::path::Path::new(&path)).map_err(err)
 }
 
 /// Показать файл выделенным в проводнике ОС. false — файла нет.
 #[tauri::command]
-fn reveal_in_explorer(path: String) -> Result<bool, String> {
+fn reveal_in_explorer(path: String, webview: tauri::Webview<tauri::Wry>) -> Result<bool, String> {
+    require_trusted_ui(&webview)?;
     let p = std::path::Path::new(&path);
     if !p.exists() {
         return Ok(false);
@@ -1993,6 +2028,20 @@ async fn secretary_send(
     attachments: Option<Vec<harness::attachments::Attachment>>,
     scope: Option<String>,
     tts: Option<bool>,
+    webview: tauri::Webview<tauri::Wry>,
+) -> Result<(), String> {
+    require_trusted_ui(&webview)?;
+    secretary_send_inner(app, text, attachments, scope, tts).await
+}
+
+/// Ход секретаря без IPC-гейта — для HTTP API (api.rs): там вызывающий
+/// аутентифицирован LAN-парингом, а не меткой webview.
+pub(crate) async fn secretary_send_inner(
+    app: tauri::AppHandle,
+    text: String,
+    attachments: Option<Vec<harness::attachments::Attachment>>,
+    scope: Option<String>,
+    tts: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut atts = attachments.unwrap_or_default();
@@ -2810,7 +2859,7 @@ fn main() {
             // Встроенный браузер: child webview в главном окне + мост для
             // инструментов preview_html и self_test_browser.
             embedded_browser::create(app).map_err(|e| anyhow::anyhow!("{e}"))?;
-            harness::shell_bridge::set_preview_html(|html| embedded_browser::preview_html(html));
+            harness::shell_bridge::set_preview_html(|html| embedded_browser::preview_html_inner(html));
             harness::shell_bridge::set_self_test(|action, args, out_dir| {
                 Box::pin(async move { self_test_browser::run(action, args, out_dir).await })
             });

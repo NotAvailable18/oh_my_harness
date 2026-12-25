@@ -44,10 +44,30 @@ fn child() -> Result<Webview<tauri::Wry>, String> {
         .ok_or_else(|| "панель браузера не создана".to_string())
 }
 
+/// Вызывающий — панель браузера (внешний контент)? Полномочия IPC приложения
+/// доступны только доверенному UI (main/float). см. GPT_Audit/11_security_foundation.md.
+pub fn is_panel(label: &str) -> bool {
+    label == LABEL
+}
+
+/// Схема, разрешённая для навигации. Из панели (внешний контент) — только
+/// https (контракт этапа 1, GPT_Audit/11); доверенному UI схемы не ограничиваем
+/// (file://, data: и т.п.).
+pub fn nav_scheme_ok(u: &Url, from_panel: bool) -> bool {
+    !from_panel || u.scheme() == "https"
+}
+
 /// Навигация child webview по адресу.
 #[tauri::command]
-pub fn browser_navigate(url: String) -> Result<(), String> {
+pub fn browser_navigate(url: String, webview: tauri::Webview<tauri::Wry>) -> Result<(), String> {
     let u = Url::parse(&url).map_err(|e| format!("некорректный адрес «{url}»: {e}"))?;
+    if !nav_scheme_ok(&u, is_panel(webview.label())) {
+        return Err(format!(
+            "панель браузера принимает только https, получено «{}»",
+            u.scheme()
+        )
+        .into());
+    }
     child()?.navigate(u).map_err(|e| e.to_string())
 }
 
@@ -125,8 +145,45 @@ fn percent_encode(s: &str) -> String {
 /// Мгновенный рендер HTML/CSS в панели «Браузер» без временных файлов:
 /// data:text/html;charset=utf-8 URL (feature `webview-data-url`).
 #[tauri::command]
-pub fn preview_html(html: String) -> Result<(), String> {
+pub fn preview_html(html: String, webview: tauri::Webview<tauri::Wry>) -> Result<(), String> {
+    if is_panel(webview.label()) {
+        return Err("preview_html доступен только доверенному UI".into());
+    }
+    preview_html_inner(html)
+}
+
+/// Рендер без IPC-гейта — для внутренних вызовов (shell_bridge: инструменты
+/// агента и self_test_browser), где вызывающий — не webview.
+pub fn preview_html_inner(html: String) -> Result<(), String> {
     let url = format!("data:text/html;charset=utf-8,{}", percent_encode(&html));
     let u = Url::parse(&url).map_err(|e| format!("некорректный data URL: {e}"))?;
     child()?.navigate(u).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_navigation_allows_only_http_https() {
+        let https = Url::parse("https://example.com").unwrap();
+        let http = Url::parse("http://127.0.0.1:8080/x").unwrap();
+        let file = Url::parse("file:///C:/Windows/win.ini").unwrap();
+        let data = Url::parse("data:text/html,x").unwrap();
+        assert!(nav_scheme_ok(&https, true));
+        // контракт этапа 1: из панели только https; http — уже нет
+        assert!(!nav_scheme_ok(&http, true));
+        assert!(!nav_scheme_ok(&file, true));
+        assert!(!nav_scheme_ok(&data, true));
+        // доверенный UI — любые схемы
+        assert!(nav_scheme_ok(&file, false));
+        assert!(nav_scheme_ok(&data, false));
+    }
+
+    #[test]
+    fn panel_label_detection() {
+        assert!(is_panel("browser-panel"));
+        assert!(!is_panel("main"));
+        assert!(!is_panel("float"));
+    }
 }

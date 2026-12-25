@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import FloatAssistant from "./components/FloatAssistant";
 import { isTauri, makeBackend, type Backend } from "./lib/bridge";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./tokens.css";
 import "./styles.css";
 import "./material.css";
@@ -17,8 +18,8 @@ document.documentElement.classList.toggle("tauri", isTauri());
 function isFloatWindow(): boolean {
   if (new URLSearchParams(window.location.search).get("float") === "1") return true;
   try {
-    const t = (window as any).__TAURI__;
-    return t?.window?.getCurrentWindow?.().label === "float";
+    // @tauri-apps/api работает через __TAURI_INTERNALS__ — withGlobalTauri не нужен
+    return getCurrentWindow().label === "float";
   } catch {
     return false;
   }

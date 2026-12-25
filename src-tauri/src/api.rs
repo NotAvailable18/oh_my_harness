@@ -1409,7 +1409,7 @@ async fn h_secretary_send(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let attachments = opt::<Vec<harness::attachments::Attachment>>(&b, "attachments");
     let scope = opt::<String>(&b, "scope");
     let tts = opt::<bool>(&b, "tts");
-    crate::secretary_send(app, text, attachments, scope, tts)
+    crate::secretary_send_inner(app, text, attachments, scope, tts)
         .await
         .map_err(bad)
         .map(ok)
@@ -1543,6 +1543,7 @@ async fn h_app_cfg_set(body: Bytes) -> ApiResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pairing;
     use axum::body::Body;
     use std::io::{Read, Write};
     use std::net::SocketAddr;
@@ -1898,8 +1899,9 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (s, _) = send_raw(&app, build("GET", "/admin/devices", &[], None)).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+        // /pair — не admin-маршрут: страница сопряжения доступна и с LAN-порта
         let (s, _) = send_raw(&app, build("GET", "/pair", &[], None)).await;
-        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(s, StatusCode::OK);
         let (s, _) = send_raw(&app, build("POST", "/admin/regenerate_cert", &[], None)).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
@@ -2021,7 +2023,8 @@ mod tests {
         let code = v["code"].as_str().unwrap();
         assert_eq!(code.len(), 6);
         assert!(code.bytes().all(|b| b.is_ascii_digit()));
-        assert_eq!(v["ttl_s"], 120);
+        // код сопряжения без таймаута (e715713): живёт до подключения/отзыва/нового кода
+        assert_eq!(v["ttl_s"], 0);
         assert_eq!(v["fingerprint"], "ab".repeat(32));
         assert_eq!(v["port"], 8787);
         assert_eq!(v["qr"].as_array().unwrap().len(), v["addresses"].as_array().unwrap().len());
