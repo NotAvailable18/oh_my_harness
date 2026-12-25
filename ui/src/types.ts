@@ -559,6 +559,19 @@ export type MohEvent =
   | { type: "question"; id: string; items: QuestionItem[]; sid?: string }
   /** вопрос закрыт (ответ пришёл из другого клиента): карточка гаснет везде */
   | { type: "question_answered"; qid: string; answer: string; sid?: string }
+  /** подтверждение policy-движка (этап 6): ТОЧНЫЕ аргументы вызова инструмента,
+   *  которые ждут решения пользователя; id запроса — для answer_approval */
+  | {
+      type: "approval";
+      id: string;
+      tool: string;
+      args: Record<string, unknown>;
+      reason: string;
+      ws?: string;
+      sid?: string;
+    }
+  /** подтверждение решено (решение пришло из другого клиента): карточка гаснет везде */
+  | { type: "approval_answered"; aid: string; approved: boolean; sid?: string }
   | { type: "compact_start"; messages: number; sid?: string }
   | { type: "compact_end"; messages: number; freed_tokens: number; summary_tokens: number; ms: number; sid?: string }
   /** раунд закрыт: метрики хода на этот момент — панель обновляется сразу */
@@ -639,6 +652,15 @@ export interface PendingAsk {
   items: QuestionItem[];
 }
 
+/** Открытое подтверждение сессии: id запроса + инструмент, его ТОЧНЫЕ аргументы
+ *  и причина, по которой policy-движок запросил решение. */
+export interface PendingApproval {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  reason: string;
+}
+
 /** Один вопрос `ask_user` с вариантами; answered — текст ответа, когда он пришёл. */
 export interface QuestionItem {
   id: string;
@@ -649,7 +671,17 @@ export interface QuestionItem {
 }
 
 export interface Block {
-  kind: "user" | "answer" | "reasoning" | "tool" | "notice" | "round" | "turn" | "compact" | "question";
+  kind:
+    | "user"
+    | "answer"
+    | "reasoning"
+    | "tool"
+    | "notice"
+    | "round"
+    | "turn"
+    | "compact"
+    | "question"
+    | "approval";
   id: number;
   text?: string;
   meta?: Record<string, unknown>;

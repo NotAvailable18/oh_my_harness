@@ -123,6 +123,9 @@ async fn main() -> Result<()> {
     if let Some(p) = harness::profiles::find(&profiles, Some(&cfg.profile_id)) {
         cfg.profile_prompt = p.prompt.clone();
         cfg.allowed_tools = p.tools.clone();
+        if let Some(pol) = p.policy.clone() {
+            cfg.policy = pol;
+        }
         let servers =
             harness::mcp::load_servers(&config::gui_dir(&root, &data)).unwrap_or_default();
         cfg.mcp_servers = harness::mcp::enabled_servers(&servers, &p.mcp);

@@ -57,6 +57,9 @@ fn cfg(dir: &Path, budget: usize) -> Config {
         skills: None,
         subagents: None,
         extra_tools: None,
+        policy: Default::default(),
+        approval: harness::approval::ApprovalRegistry::new(),
+        approval_timeout_secs: 5,
         language: None,
     }
 }

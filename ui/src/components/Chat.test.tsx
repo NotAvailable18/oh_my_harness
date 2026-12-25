@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { BlockView, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
+import { BlockView, ApprovalCard, ContentPreview, EditDiff, OutputView, QuestionCard, QueueList, stopText, toolIcon } from "./Chat";
 import Chat from "./Chat";
 import type { Attachment, Block, GuiSettings } from "../types";
 
@@ -95,6 +95,54 @@ describe("строка инструмента: значок в начале, г�
     expect(toolIcon("exec")).toBe("exec");
     expect(toolIcon("screenshot")).toBe("screenshot");
     expect(toolIcon("чего-то-нет")).toBe("other");
+  });
+});
+
+describe("карточка подтверждения (policy-движок, этап 6)", () => {
+  const card = (meta: Record<string, unknown>): Block => ({ kind: "approval", id: 1, meta });
+
+  it("показывает ТОЧНЫЕ аргументы (команда exec) и шлёт решение по id", () => {
+    const sent: [string, boolean][] = [];
+    const { container } = render(
+      <ApprovalCard
+        block={card({ id: "ap1", tool: "exec", args: { command: "echo hi" }, reason: "exec вне always-allow" })}
+        onAnswerApproval={(id, allow) => sent.push([id, allow])}
+      />,
+    );
+    expect(container.textContent).toContain("Подтверждение: exec");
+    expect(container.textContent).toContain("exec вне always-allow");
+    expect(container.querySelector(".approval-args")?.textContent).toBe("$ echo hi");
+    const buttons = Array.from(container.querySelectorAll(".qfoot button")) as HTMLButtonElement[];
+    expect(buttons.length).toBe(2);
+    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[1]);
+    expect(sent).toEqual([
+      ["ap1", true],
+      ["ap1", false],
+    ]);
+  });
+
+  it("write_file показывает путь, web_fetch — URL", () => {
+    const { container: c1 } = render(
+      <ApprovalCard block={card({ id: "a", tool: "write_file", args: { path: "src/a.ts", content: "x" } })} />,
+    );
+    expect(c1.querySelector(".approval-args")?.textContent).toBe("src/a.ts");
+    const { container: c2 } = render(
+      <ApprovalCard block={card({ id: "b", tool: "web_fetch", args: { url: "https://example.com" } })} />,
+    );
+    expect(c2.querySelector(".approval-args")?.textContent).toBe("https://example.com");
+  });
+
+  it("после решения карточка гаснет: «разрешено ✓» или «отклонено ✗»", () => {
+    const ok = render(
+      <ApprovalCard block={card({ id: "a", tool: "exec", args: { command: "x" }, decided: true })} />,
+    );
+    expect(ok.container.textContent).toContain("разрешено ✓");
+    expect(ok.container.querySelectorAll(".qfoot button").length).toBe(0);
+    const denied = render(
+      <ApprovalCard block={card({ id: "b", tool: "exec", args: { command: "x" }, decided: false })} />,
+    );
+    expect(denied.container.textContent).toContain("отклонено ✗");
   });
 });
 

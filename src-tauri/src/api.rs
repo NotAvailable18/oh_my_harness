@@ -277,6 +277,8 @@ fn protected_routes() -> Router<Ctx> {
         .route("/api/run_turn", post(h_run_turn))
         .route("/api/stop_turn", post(h_stop_turn))
         .route("/api/answer_question", post(h_answer_question))
+        .route("/api/answer_approval", post(h_answer_approval))
+        .route("/api/pending_approvals", post(h_pending_approvals))
         .route("/api/context_report", post(h_context_report))
         .route("/api/session_stats", post(h_session_stats))
         .route("/api/compact_now", post(h_compact_now))
@@ -1124,6 +1126,33 @@ async fn h_answer_question(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
         id,
         answer,
     )))
+}
+
+/// `POST /api/answer_approval {id, allow}` (Bearer): решение по подтверждению
+/// policy-движка (этап 6). false — такого открытого запроса нет.
+async fn h_answer_approval(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let state = ctx.app()?.state::<AppState>();
+    let b = body_json(body);
+    let id = req_str(&b, "id")?;
+    let allow = req::<bool>(&b, "allow")?;
+    Ok(ok(crate::answer_approval(
+        ctx.app()?.clone(),
+        state,
+        id,
+        allow,
+    )))
+}
+
+/// `POST /api/pending_approvals {session_id}` (Bearer): открытые подтверждения
+/// policy-движка сессии (этап 6) — для перерисовки карточек при входе в сессию.
+async fn h_pending_approvals(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
+    let sid = req_str(&body_json(body), "session_id")?;
+    let state = ctx.app()?.state::<AppState>();
+    let map = state
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Ok(ok(map.get(&sid).cloned().unwrap_or_default()))
 }
 
 async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {

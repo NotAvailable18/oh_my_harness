@@ -196,6 +196,12 @@ impl Renderer {
                 // в REPL сам вопрос и варианты печатает ask::await_answer — там же читается stdin
                 out.push_str(&self.close_line());
             }
+            StreamEvent::Approval { tool, reason, .. } => {
+                // карточку с точными аргументами рисует GUI; в REPL подтверждение
+                // печатает и читает stdin approval::confirm_stdin
+                out.push_str(&self.close_line());
+                out.push_str(&self.paint(&format!("? подтверждение: {tool} ({reason})\n"), YELLOW));
+            }
             StreamEvent::CompactStart { messages } => {
                 out.push_str(&self.close_line());
                 out.push_str(&self.paint(

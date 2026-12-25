@@ -56,6 +56,13 @@ struct AppState {
     /// жива только пока идёт поток событий; после перезахода в сессию история с
     /// диска карточку не содержит — GUI перерисовывает её из этого реестра
     pending_asks: std::sync::Mutex<std::collections::HashMap<String, Vec<Value>>>,
+    /// открытые подтверждения policy-движка (этап 6): GUI отвечает командой
+    /// answer_approval. Реестр общий с агентами и суб-агентами (Arc внутри)
+    approval: harness::approval::ApprovalRegistry,
+    /// открытые подтверждения по сессиям (session_id → [{id, tool, args, reason,
+    /// subagent?}]): карточка подтверждения перерисовывается из этого реестра
+    /// при входе в сессию — живой поток событий при перезаходе теряется
+    pending_approvals: std::sync::Mutex<std::collections::HashMap<String, Vec<Value>>>,
     /// реестр скилов: `<exe>/.moh/skills` (глобальные, trusted) +
     /// `<exe>/.moh/projects/<проект>/skills` (проектные, untrusted);
     /// обновляется watcher'ом и при смене проекта, читается агентом через `cfg.skills`
@@ -214,7 +221,10 @@ fn subagent_hub(
     let ws_name = ws.name.clone();
     hub.set_emitter(std::sync::Arc::new(move |payload: Value| {
         let mut p = payload;
-        p["type"] = json!("subagent");
+        // события типа "approval" (этап 6) уже несут свой type — не перетираем
+        if p.get("type").is_none() {
+            p["type"] = json!("subagent");
+        }
         p["ws"] = json!(ws_name);
         api::bus_send("moh://event", p.clone());
         use tauri::Emitter;
@@ -618,6 +628,60 @@ fn pending_questions(state: State<AppState>, session_id: String) -> Value {
     json!(map.get(&session_id).cloned().unwrap_or_default())
 }
 
+/// Ответ на подтверждение policy-движка (этап 6): `allow` — разрешить или
+/// отклонить вызов инструмента. false — такого открытого запроса нет: ход уже
+/// закрыт, остановлен или истёк таймаут.
+#[tauri::command]
+fn answer_approval(app: tauri::AppHandle, state: State<AppState>, id: String, allow: bool) -> bool {
+    let ok = state.approval.answer(&id, allow);
+    if !ok {
+        return false;
+    }
+    // закрытый запрос убираем из «открытых» реестра сессии и рассылаем событие:
+    // карточки в чате, флоате и на телефоне переключаются в «решено» (ответ мог
+    // прийти из любого клиента — флоат, чат, мобильный сайт)
+    let sid = {
+        let mut map = state
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        prune_answered_approval(&mut map, &id)
+    };
+    let payload = json!({"type": "approval_answered", "aid": id, "approved": allow, "sid": sid});
+    api::bus_send("moh://event", payload.clone());
+    app.emit("moh://event", payload).ok();
+    true
+}
+
+/// Снимает решённый запрос из открытых подтверждений сессий. Возвращает
+/// сессию, где запрос найден (уходит в approval_answered.sid).
+fn prune_answered_approval(
+    map: &mut std::collections::HashMap<String, Vec<Value>>,
+    aid: &str,
+) -> Option<String> {
+    let mut found: Option<String> = None;
+    for (sid, calls) in map.iter_mut() {
+        let before = calls.len();
+        calls.retain(|c| c["id"] != aid);
+        if calls.len() < before {
+            found = Some(sid.clone());
+        }
+    }
+    map.retain(|_, calls| !calls.is_empty());
+    found
+}
+
+/// Открытые подтверждения сессии: GUI перерисовывает карточки при входе
+/// в сессию (живой поток событий при перезаходе теряется).
+#[tauri::command]
+fn pending_approvals(state: State<AppState>, session_id: String) -> Value {
+    let map = state
+        .pending_approvals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    json!(map.get(&session_id).cloned().unwrap_or_default())
+}
+
 #[tauri::command]
 fn app_root(state: State<AppState>) -> String {
     state.root.display().to_string()
@@ -1017,6 +1081,7 @@ fn session_ctx(
         settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
+    cfg.approval = state.approval.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     // скилы: активный проект — папка данных этой сессии; реестр пересканируется
@@ -1096,6 +1161,7 @@ fn context_report(
         settings.effective_config(ws.path.clone(), session_path, &profiles, state.stop.clone());
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
+    cfg.approval = state.approval.clone();
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
     let system = harness::prompt::build_system_prompt(&cfg);
@@ -1487,6 +1553,7 @@ async fn run_text(
     eprintln!("[cmd] cfg built");
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
+    cfg.approval = state.approval.clone();
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -1561,6 +1628,31 @@ async fn run_text(
                 ),
             );
         }
+        // подтверждение policy-движка (этап 6): ход стоит и ждёт решения —
+        // уведомляем, даже если окно свёрнуто; реестр открытых подтверждений
+        // нужен для перерисовки карточки при входе в сессию
+        if payload["type"] == "approval" {
+            let mut map = state
+                .pending_approvals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.entry(session_id.clone()).or_default().push(json!({
+                "id": payload["id"],
+                "tool": payload["tool"],
+                "args": payload["args"],
+                "reason": payload["reason"],
+            }));
+            let tool = payload["tool"].as_str().unwrap_or("инструмент");
+            send_notify(
+                &app,
+                "approval",
+                "Агент ждёт подтверждения",
+                tool,
+                Some(
+                    json!({ "event": "approval", "ws": ws.name, "sid": session_id, "id": payload["id"], "tool": tool }),
+                ),
+            );
+        }
         api::bus_send("moh://event", payload.clone());
         app.emit("moh://event", payload).ok();
     };
@@ -1568,9 +1660,15 @@ async fn run_text(
     let mut sink = |ev: StreamEvent<'_>| emit(&ev);
     eprintln!("[cmd] before run_turn");
     let result = agent::run_turn(&cfg, &mut session, &text, &attachments, &mut sink).await;
-    // ход закончился (ответили или остановили): открытые вопросы этой сессии закрыты
+    // ход закончился (ответили или остановили): открытые вопросы и подтверждения
+    // этой сессии закрыты
     state
         .pending_asks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&session_id);
+    state
+        .pending_approvals
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&session_id);
@@ -1640,6 +1738,18 @@ fn event_payload(ev: &StreamEvent<'_>) -> Value {
             "type": "question",
             "id": id,
             "items": items
+        }),
+        StreamEvent::Approval {
+            id,
+            tool,
+            args,
+            reason,
+        } => json!({
+            "type": "approval",
+            "id": id,
+            "tool": tool,
+            "args": args,
+            "reason": reason
         }),
         StreamEvent::CompactStart { messages } => {
             json!({"type": "compact_start", "messages": messages})
@@ -2129,6 +2239,7 @@ pub(crate) async fn secretary_send_inner(
     };
     cfg.mcp_servers = Vec::new();
     cfg.ask = state.ask.clone();
+    cfg.approval = state.approval.clone();
     cfg.media_dir = state.app_data.clone();
     cfg.temp_dir = state.app_data.clone();
 
@@ -2773,6 +2884,8 @@ fn main() {
             task_stops: std::sync::Mutex::new(std::collections::HashMap::new()),
             ask: harness::ask::AskRegistry::new(),
             pending_asks: Default::default(),
+            approval: harness::approval::ApprovalRegistry::new(),
+            pending_approvals: Default::default(),
             skills,
             active_project: std::sync::RwLock::new(None),
             file_index: std::sync::RwLock::new(FileIndexState {
@@ -3131,6 +3244,8 @@ fn main() {
             stop_turn,
             answer_question,
             pending_questions,
+            answer_approval,
+            pending_approvals,
             pick_folder,
             todo_list,
             todo_get,

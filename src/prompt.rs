@@ -148,6 +148,9 @@ mod tests {
             skills: None,
             subagents: None,
             extra_tools: None,
+            policy: Default::default(),
+            approval: crate::approval::ApprovalRegistry::new(),
+            approval_timeout_secs: 5,
             language: None,
         }
     }

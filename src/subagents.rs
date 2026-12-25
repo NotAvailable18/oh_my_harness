@@ -222,6 +222,33 @@ impl SubagentHub {
         }
     }
 
+    /// Этап 6: запрос подтверждения от policy-движка суб-агента — в GUI как
+    /// событие типа "approval" с точными аргументами и id суб-агента.
+    pub fn emit_approval(
+        &self,
+        aid: &str,
+        tool: &str,
+        args: &Value,
+        reason: &str,
+        subagent_id: &str,
+    ) {
+        let em = self
+            .emitter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(em) = em {
+            em(json!({
+                "type": "approval",
+                "id": aid,
+                "tool": tool,
+                "args": args,
+                "reason": reason,
+                "subagent": subagent_id,
+            }));
+        }
+    }
+
     fn load_registry(&self) {
         let path = self.dir.join("registry.json");
         let Ok(raw) = std::fs::read_to_string(&path) else {
@@ -902,26 +929,94 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                     truncated: false,
                 }
             } else {
-                match tools::execute_in_out_session(
-                    &cfg.workspace,
-                    &cfg.temp_dir,
-                    &cfg.media_dir,
-                    "temp",
-                    &call.name,
-                    &args,
-                    &cfg.stt,
-                    &cfg.web,
-                    session_id.as_deref(),
-                    // Этап 3: у суб-агента свой флаг остановки (entry.stop).
-                    Some(&entry.stop),
-                )
-                .await
-                {
-                    Ok(v) => v,
-                    Err(e) => ToolOutcome {
-                        text: format!("ERROR: {e:#}"),
+                // Policy engine (этап 6): единая точка решения и для суб-агентов.
+                // Реестр подтверждений наследуется от родителя (Arc внутри),
+                // поэтому GUI отвечает по глобальному id; событие уходит через хаб.
+                let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
+                let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                let subagent_id = entry.info.lock().map(|i| i.id.clone()).unwrap_or_default();
+                let actor = format!("subagent:{subagent_id}");
+                let target = crate::audit::target_of(&call.name, &args);
+                let denied: Option<String> = match verdict {
+                    crate::policy::Verdict::Deny { reason } => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "deny",
+                            &reason,
+                        );
+                        Some(reason)
+                    }
+                    crate::policy::Verdict::Ask { reason } => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "ask",
+                            &reason,
+                        );
+                        let (aid, rx) = cfg.approval.register();
+                        audit.approval_request(&actor, &call.name, &aid, &args, &reason);
+                        hub.emit_approval(&aid, &call.name, &args, &reason, &subagent_id);
+                        if cfg.responder == crate::ask::Responder::Stdin {
+                            let allow =
+                                crate::approval::confirm_stdin(&call.name, &args, &reason).await;
+                            cfg.approval.answer(&aid, allow);
+                        }
+                        match crate::approval::wait(&cfg, rx).await {
+                            crate::approval::Decision::Approved => {
+                                audit.approval_result(&actor, &call.name, &aid, "approved", "");
+                                None
+                            }
+                            crate::approval::Decision::Rejected { reason } => {
+                                audit
+                                    .approval_result(&actor, &call.name, &aid, "rejected", &reason);
+                                Some(reason)
+                            }
+                        }
+                    }
+                    crate::policy::Verdict::Allow => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "allow",
+                            "",
+                        );
+                        None
+                    }
+                };
+                if let Some(reason) = denied {
+                    ToolOutcome {
+                        text: format!("ERROR: DENIED: {reason}"),
                         truncated: false,
-                    },
+                    }
+                } else {
+                    match tools::execute_in_out_session(
+                        &cfg.workspace,
+                        &cfg.temp_dir,
+                        &cfg.media_dir,
+                        "temp",
+                        &call.name,
+                        &args,
+                        &cfg.stt,
+                        &cfg.web,
+                        session_id.as_deref(),
+                        // Этап 3: у суб-агента свой флаг остановки (entry.stop).
+                        Some(&entry.stop),
+                    )
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => ToolOutcome {
+                            text: format!("ERROR: {e:#}"),
+                            truncated: false,
+                        },
+                    }
                 }
             };
             let out = outcome.text;

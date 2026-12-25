@@ -60,6 +60,9 @@ fn cfg_for(dir: &Path, allowed: Vec<&str>) -> Config {
         skills: None,
         subagents: None,
         extra_tools: None,
+        policy: Default::default(),
+        approval: harness::approval::ApprovalRegistry::new(),
+        approval_timeout_secs: 5,
         language: None,
     }
 }

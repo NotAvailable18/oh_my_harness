@@ -59,6 +59,9 @@ async fn fake_turn_streams_everything() {
         skills: None,
         subagents: None,
         extra_tools: None,
+        policy: Default::default(),
+        approval: harness::approval::ApprovalRegistry::new(),
+        approval_timeout_secs: 5,
         language: None,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();

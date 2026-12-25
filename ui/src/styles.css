@@ -4616,6 +4616,37 @@ input[type="color"] {
   color: var(--text-2);
 }
 
+/* карточка подтверждения policy-движка (этап 6): точные аргументы + решение */
+.qcard.approval {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--hair));
+}
+
+.qcard.approval .qicon {
+  background: var(--warn, #d9a13b);
+}
+
+.qcard.approval.answered.denied .qicon {
+  background: var(--err, #d9534f);
+}
+
+.qcard.approval.answered.ok .qicon {
+  background: var(--ok, #4caf7d);
+}
+
+.approval-args {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--panel-3);
+  color: var(--text-2);
+  font: 0.85rem var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 12rem;
+  overflow: auto;
+}
+
 /* == Задача 41226: глобальный Todo / Заметки / секретарь / план-виджет == */
 
 .dlg-back {

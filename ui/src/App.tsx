@@ -44,6 +44,8 @@ function phaseOf(e: MohEvent): string | null {
       return `инструмент «${e.name}» готов`;
     case "question":
       return "ждёт ответа";
+    case "approval":
+      return "ждёт подтверждения";
     case "compact_start":
       return "сжимает контекст";
     default:
@@ -641,6 +643,7 @@ export default function App() {
           if (loadedRef.current !== sid) return;
           setBlocks(raw.map((b) => ({ ...b, id: nid() })));
           appendPending(sid, () => loadedRef.current === sid);
+          appendPendingApprovals(sid, () => loadedRef.current === sid);
         })
         .catch((e) => setError(`сессия не загрузилась: ${String(e)}`));
     }
@@ -698,6 +701,7 @@ export default function App() {
       const raw = await backend.loadSession(wsId, id);
       setBlocks(raw.map((b) => ({ ...b, id: nid() })));
       appendPending(id, () => loadedRef.current === id);
+      appendPendingApprovals(id, () => loadedRef.current === id);
     } catch (e) {
       setError(`сессия не загрузилась: ${String(e)}`);
     }
@@ -724,6 +728,7 @@ export default function App() {
         loadedRef.current = sessionId;
         setBlocks(raw.map((b) => ({ ...b, id: nid() })));
         appendPending(sessionId, () => alive && loadedRef.current === sessionId);
+        appendPendingApprovals(sessionId, () => alive && loadedRef.current === sessionId);
       })
       .catch((e) => {
         if (!alive) return;
@@ -752,6 +757,21 @@ export default function App() {
     );
   }
 
+  /** Решение по подтверждению policy-движка (этап 6): true — разрешить,
+   *  false — отклонить. Карточка гаснет только если бэкенд принял решение
+   *  (ход мог уже остановиться или решение пришло с другого клиента). */
+  async function answerApproval(aid: string, allow: boolean) {
+    if (!backend) return;
+    if (!(await backend.answerApproval(aid, allow))) return;
+    setBlocks((b) =>
+      b.map((bl) =>
+        bl.kind === "approval" && bl.meta?.id === aid
+          ? { ...bl, meta: { ...bl.meta, decided: allow } }
+          : bl,
+      ),
+    );
+  }
+
   /** Перерисовка открытых карточек вопросов: история на диске карточку не хранит,
    *  при входе в сессию берём её из реестра открытых вопросов бэкенда */
   function appendPending(id: string, alive: () => boolean) {
@@ -768,6 +788,27 @@ export default function App() {
               kind: "question" as const,
               id: nid(),
               meta: { id: q.id, items: q.items, answers: {} },
+            })),
+        ]);
+      })
+      .catch(() => {});
+  }
+
+  /** То же для подтверждений policy-движка (этап 6): открытые карточки approvals */
+  function appendPendingApprovals(id: string, alive: () => boolean) {
+    if (!backend) return;
+    backend
+      .pendingApprovals(id)
+      .then((list) => {
+        if (!alive() || !list.length) return;
+        setBlocks((b) => [
+          ...b,
+          ...list
+            .filter((q) => !b.some((x) => x.kind === "approval" && x.meta?.id === q.id))
+            .map((q) => ({
+              kind: "approval" as const,
+              id: nid(),
+              meta: { id: q.id, tool: q.tool, args: q.args, reason: q.reason },
             })),
         ]);
       })
@@ -921,6 +962,27 @@ export default function App() {
             };
             return { ...bl, meta: { ...bl.meta, answers } };
           }),
+        );
+        break;
+      case "approval":
+        // подтверждение policy-движка (этап 6): показываем ТОЧНЫЕ аргументы
+        setBlocks((b) => [
+          ...b,
+          {
+            kind: "approval",
+            id: nid(),
+            meta: { id: e.id, tool: e.tool, args: e.args, reason: e.reason },
+          },
+        ]);
+        break;
+      case "approval_answered":
+        // решение пришло из другого клиента (флоат/телефон): карточка гаснет и здесь
+        setBlocks((b) =>
+          b.map((bl) =>
+            bl.kind === "approval" && bl.meta?.id === e.aid
+              ? { ...bl, meta: { ...bl.meta, decided: e.approved } }
+              : bl,
+          ),
         );
         break;
       case "compact_start":
@@ -1715,6 +1777,7 @@ export default function App() {
         skills={skills}
         onOpenSkills={() => setSkillsOpen(true)}
         onAnswer={(id, answer) => void answerQuestion(id, answer)}
+        onAnswerApproval={(id, allow) => void answerApproval(id, allow)}
         onOpenSettings={openSettings}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}

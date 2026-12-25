@@ -266,6 +266,30 @@ exit ≠ 0 с понятным сообщением.
 - Тест: deny не достигает исполнителя (вызов не происходит).
 - Тест: ask_user остаётся отдельным механизмом и не подменяет approval.
 
+**Статус: реализовано 25.12.2026.** Единая точка — `policy::decide(tool,
+args, workspace, levels) -> Verdict` в `src/policy.rs`: порядок deny_patterns →
+check_exec_safety (exec/bg_exec) → always-allow → специфика (exec/bg_exec/web/
+браузер → Ask; запись внутри workspace → Allow, вне → Ask; неизвестный
+инструмент → Allow). Уровни настраиваются в профиле (`profiles::Profile.policy`,
+`serde(default)`). Подтверждение — `approval::ApprovalRegistry` (id `ap{n}`,
+одноразовый oneshot): таймаут (`approval_timeout_secs`, по умолчанию 300),
+«стоп» или закрытый канал = отказ, не allow. Ask-flow в UI — карточка с
+ТОЧНЫМИ аргументами (`approvalDetail`: команда для exec, путь+diff для
+файлов, URL для браузера), кнопки «разрешить/отклонить», без ответа —
+отклонено. Журнал — `audit::AuditLog` рядом с сессией (`audit.jsonl`, JSON
+Lines, аргументы после redaction): `policy_decision` (allow/ask/deny),
+`approval_request`, `approval_result`, actor `chat:{sid|repl}` /
+`subagent:{id}`. Гейт стоит в `agent.rs` (чат/REPL) и `subagents.rs`
+(субагенты, наследуют тот же реестр) — до исполнения инструмента; DENIED
+возвращается как ToolOutcome, ход продолжается. GUI: события `approval` /
+`approval_answered`, команды `answer_approval` / `pending_approvals` (IPC +
+HTTP). Тесты: `tests/policy.rs` (4 — ask→approve, deny до исполнителя,
+таймаут, ask_user отдельно), юнит-тесты в `policy.rs`/`approval.rs`/
+`audit.rs`, `ApprovalCard` в `Chat.test.tsx` (3). Отклонение: контракт называет
+`PolicyEngine::decide(action, args, context)` — реализовано как свободная
+функция без структуры (состояние — только `PolicyLevels` из конфига/профиля);
+`check_exec_safety` не переписан, а переиспользован как always-deny-слой.
+
 ## Этап 7. Audit Log (P1 — часть foundation, не откладывать)
 
 **Текущее состояние.** Частично: сессия пишется в session.jsonl

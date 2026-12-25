@@ -28,6 +28,10 @@ pub struct Profile {
     /// MCP-серверы, включённые именно в этот профиль: пусто — MCP не занимает контекст
     #[serde(default)]
     pub mcp: Vec<String>,
+    /// Уровни policy-движка (этап 6): always_allow / ask / deny_patterns.
+    /// `None` — дефолтные уровни из `policy.rs`.
+    #[serde(default)]
+    pub policy: Option<crate::policy::PolicyLevels>,
     /// встроенный профиль нельзя удалить
     #[serde(default)]
     pub builtin: bool,
@@ -46,6 +50,7 @@ fn builtin(name: &str, description: &str, tools: Vec<&str>, prompt: Option<&str>
         prompt: prompt.map(str::to_string),
         tools: tools.iter().map(|t| t.to_string()).collect(),
         mcp: Vec::new(),
+        policy: None,
         builtin: true,
     }
 }
@@ -257,6 +262,7 @@ pub fn exec_tool_with(conf: &Path, args: &serde_json::Value) -> Result<String> {
         prompt,
         tools,
         mcp: list("mcp"),
+        policy: None,
         builtin: false,
     };
     let saved = upsert_profile(conf, profile)?;
@@ -323,6 +329,7 @@ mod tests {
                 prompt: Some("делай".into()),
                 tools: vec!["exec".into(), "screenshot".into()],
                 mcp: vec!["fs".into()],
+                policy: None,
                 builtin: false,
             },
         )

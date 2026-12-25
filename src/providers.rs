@@ -631,6 +631,11 @@ impl GuiSettings {
             skills: None,
             subagents: None,
             extra_tools: None,
+            // Policy engine (этап 6): профиль переопределяет уровни инструментов;
+            // реестр подтверждений подставляет оболочка (как и ask).
+            policy: profile.and_then(|x| x.policy.clone()).unwrap_or_default(),
+            approval: crate::approval::ApprovalRegistry::new(),
+            approval_timeout_secs: 300,
             language: self.language.clone(),
         }
     }

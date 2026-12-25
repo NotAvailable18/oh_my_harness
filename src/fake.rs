@@ -162,6 +162,20 @@ pub async fn chat_fake(
             .is_some_and(|c| c.contains("ask-user"))
     });
 
+    // Policy engine (этап 6): модель вызывает exec — тест проверяет Ask/Deny-потоки.
+    // «policy-exec» — безопасная команда (Ask → подтверждено → исполняется);
+    // «policy-deny» — `format c:` из стоп-листа check_exec_safety (Deny до всегда-allow).
+    let policy_exec = history.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.contains("policy-exec"))
+    });
+    let policy_deny = history.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.contains("policy-deny"))
+    });
+
     if round == 0 || looping {
         let parts: [&str; 3] = if looping {
             ["Тот же вызов ", "с тем же ", "результатом."]
@@ -178,6 +192,10 @@ pub async fn chat_fake(
                 "ask_user",
                 "{\"questions\":[{\"question\":\"Какой вариант?\",\"options\":[\"первый\",\"второй\"],\"multi\":true},{\"question\":\"Что доработать?\",\"options\":[\"карточку\",\"сайдбар\"]}]}",
             )
+        } else if policy_exec {
+            ("exec", "{\"command\":\"echo hi\"}")
+        } else if policy_deny {
+            ("exec", "{\"command\":\"format c:\"}")
         } else {
             ("read_file", "{\"path\":\"README.md\",\"limit\":6}")
         };

@@ -8,8 +8,10 @@
 
 pub mod agent;
 pub mod appcfg;
+pub mod approval;
 pub mod ask;
 pub mod attachments;
+pub mod audit;
 pub mod bgjobs;
 pub mod cancel;
 pub mod compact;
@@ -26,6 +28,7 @@ pub mod mcp;
 pub mod metrics;
 pub mod mic;
 pub mod notes;
+pub mod policy;
 pub mod profiles;
 pub mod projectinfo;
 pub mod prompt;

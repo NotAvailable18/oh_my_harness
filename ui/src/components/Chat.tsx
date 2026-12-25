@@ -109,6 +109,8 @@ interface Props {
   onOpenSkills?: () => void;
   /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
   onAnswer?: (id: string, answers: Record<string, string>) => void;
+  /** решение по подтверждению policy-движка (этап 6): allow — разрешить вызов */
+  onAnswerApproval?: (id: string, allow: boolean) => void;
   /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
   plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
   /** командная работа (суб-агенты) этого чата: null — данные ещё не загружены */
@@ -840,6 +842,7 @@ export default function Chat(p: Props) {
                   readImage={p.readImage}
                   wsPath={p.workspaces.find((w) => w.id === p.activeWorkspaceId)?.path ?? null}
                   onAnswer={p.onAnswer}
+                  onAnswerApproval={p.onAnswerApproval}
                   onPreviewText={p.onPreviewText}
                   onReveal={p.onReveal}
                   onAttMenu={(a, e) => setAttMenu({ x: e.clientX, y: e.clientY, a, composer: null })}
@@ -1476,6 +1479,88 @@ export function QuestionCard({
   );
 }
 
+/** ТОЧНЫЕ аргументы вызова для карточки подтверждения: exec → команда,
+ *  файловые инструменты → путь (+ фрагмент old_text у edit_file), web_fetch → URL,
+ *  остальное — весь JSON аргументов. */
+function approvalDetail(tool: string, args: Record<string, unknown>): string {
+  const str = (k: string): string | null => (typeof args[k] === "string" ? (args[k] as string) : null);
+  if (tool === "exec" || tool === "bg_exec") {
+    const cmd = str("command");
+    return cmd ? `$ ${cmd}` : JSON.stringify(args, null, 2);
+  }
+  if (tool === "write_file" || tool === "read_file" || tool === "edit_file") {
+    const p = str("path");
+    if (!p) return JSON.stringify(args, null, 2);
+    const old = str("old_text");
+    return tool === "edit_file" && old ? `${p}\n→ ${old.slice(0, 300)}` : p;
+  }
+  if (tool === "web_fetch" || tool === "self_test_browser") {
+    const u = str("url");
+    return u ?? JSON.stringify(args, null, 2);
+  }
+  return JSON.stringify(args, null, 2);
+}
+
+/** Карточка подтверждения policy-движка (этап 6): инструмент + ТОЧНЫЕ аргументы,
+ *  явное «разрешить/отклонить»; после решения карточка гаснет («разрешено/отклонено»).
+ *  Ход стоит до решения: таймаут = отклонено (ядро). */
+export function ApprovalCard({
+  block,
+  onAnswerApproval,
+}: {
+  block: Block;
+  onAnswerApproval?: (id: string, allow: boolean) => void;
+}) {
+  const meta = (block.meta ?? {}) as Record<string, unknown>;
+  const aid = String(meta.id ?? "");
+  const tool = String(meta.tool ?? "tool");
+  const args = (meta.args ?? {}) as Record<string, unknown>;
+  const reason = String(meta.reason ?? "");
+  const decided = meta.decided;
+  const decidedNow = decided === true || decided === false;
+
+  if (decidedNow) {
+    return (
+      <div className={`qcard approval answered ${decided ? "ok" : "denied"}`}>
+        <div className="qgroup">
+          <div className="qhead">
+            <span className="qicon" aria-hidden />
+            <span>Подтверждение: {tool}</span>
+          </div>
+          <div className="qans">
+            <span>решение</span>
+            <b>{decided ? "разрешено ✓" : "отклонено ✗"}</b>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="qcard approval">
+      <div className="qgroup">
+        <div className="qhead">
+          <span className="qicon" aria-hidden />
+          <span>
+            Подтверждение: {tool}
+            {reason ? ` — ${reason}` : ""}
+          </span>
+        </div>
+        <pre className="approval-args">{approvalDetail(tool, args)}</pre>
+      </div>
+      <div className="qfoot">
+        <button className="btn primary" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, true)}>
+          разрешить
+        </button>
+        <button className="btn" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, false)}>
+          отклонить
+        </button>
+        <span className="qhint">ход ждёт решения; без ответа — отклонено</span>
+      </div>
+    </div>
+  );
+}
+
 export function BlockView({
   block,
   running,
@@ -1483,6 +1568,7 @@ export function BlockView({
   readImage,
   wsPath,
   onAnswer,
+  onAnswerApproval,
   onPreviewText,
   onReveal,
   onAttMenu,
@@ -1497,6 +1583,7 @@ export function BlockView({
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
   onAnswer?: (id: string, answers: Record<string, string>) => void;
+  onAnswerApproval?: (id: string, allow: boolean) => void;
   /** текстовое вложение → превью в правой панели (клик по вложению) */
   onPreviewText?: (a: Attachment) => void;
   /** «Открыть в проводнике» из ПКМ-меню вложения (пункт только если есть path) */
@@ -1585,6 +1672,9 @@ export function BlockView({
   }
   if (block.kind === "question") {
     return <QuestionCard block={block} onAnswer={onAnswer} />;
+  }
+  if (block.kind === "approval") {
+    return <ApprovalCard block={block} onAnswerApproval={onAnswerApproval} />;
   }
   if (block.kind === "reasoning") {
     const closed = Boolean(block.meta?.closed);

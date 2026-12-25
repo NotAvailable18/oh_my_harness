@@ -97,6 +97,14 @@ pub struct Config {
     /// (вспомогательные вызовы: компакция, ассистент). Цикл агента подставляет
     /// сюда расширенный набор — иначе динамические инструменты модели не видны.
     pub extra_tools: Option<serde_json::Value>,
+    /// Policy engine (этап 6): уровни инструментов — always_allow / ask /
+    /// deny_patterns. Настраивается профилем; по умолчанию — см. policy.rs.
+    pub policy: crate::policy::PolicyLevels,
+    /// Открытые запросы подтверждения (этап 6): GUI отвечает командой
+    /// answer_approval, REPL — строкой. Суб-агенты наследуют реестр родителя.
+    pub approval: crate::approval::ApprovalRegistry,
+    /// Сколько секунд ждать ответа на подтверждение; таймаут = отказ (deny).
+    pub approval_timeout_secs: u64,
     /// Response language for the model: None/"user" — answer in the language
     /// the user writes in; "program" — the program's language (Russian).
     /// Reaches the model through the system prompt (prompt.rs).
@@ -308,6 +316,9 @@ impl Config {
             skills: None,
             subagents: None,
             extra_tools: None,
+            policy: Default::default(),
+            approval: crate::approval::ApprovalRegistry::new(),
+            approval_timeout_secs: 300,
             language: file_cfg.language.clone(),
         })
     }

@@ -42,6 +42,16 @@ pub enum StreamEvent<'a> {
         id: &'a str,
         items: &'a [crate::ask::Question],
     },
+    /// Policy-движок просит подтверждение вызова инструмента (этап 6): GUI
+    /// показывает ТОЧНЫЕ аргументы и причину. Ответ приходит командой
+    /// `answer_approval` (по id); таймаут или «стоп» = отказ, ход продолжается
+    /// с текстом DENIED. Отдельный механизм от `Question` (`ask_user`).
+    Approval {
+        id: &'a str,
+        tool: &'a str,
+        args: &'a Value,
+        reason: &'a str,
+    },
     /// Ядро начало сжимать контекст (служебный запрос к модели-конспектору).
     CompactStart {
         messages: usize,
@@ -530,27 +540,101 @@ pub async fn run_turn(
                     }
                 }
             } else {
-                match tools::execute_in_out_session(
-                    &cfg.workspace,
-                    &cfg.temp_dir,
-                    &cfg.media_dir,
-                    "temp",
-                    &call.name,
-                    &args,
-                    &cfg.stt,
-                    &cfg.web,
-                    session_id.as_deref(),
-                    // Этап 3: stop во время исполняющегося exec убивает дерево
-                    // процессов и возвращает cancelled (а не timed out / успех).
-                    Some(&cfg.stop),
-                )
-                .await
-                {
-                    Ok(v) => v,
-                    Err(e) => tools::ToolOutcome {
-                        text: format!("ERROR: {e:#}"),
+                // Policy engine (этап 6): единая точка решения перед исполнением.
+                // Deny → инструмент не исполняется; Ask → GUI показывает ТОЧНЫЕ
+                // аргументы, таймаут/стоп = отказ. Каждое решение — в audit.jsonl.
+                let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
+                let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
+                let target = crate::audit::target_of(&call.name, &args);
+                let denied: Option<String> = match verdict {
+                    crate::policy::Verdict::Deny { reason } => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "deny",
+                            &reason,
+                        );
+                        Some(reason)
+                    }
+                    crate::policy::Verdict::Ask { reason } => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "ask",
+                            &reason,
+                        );
+                        let (aid, rx) = cfg.approval.register();
+                        audit.approval_request(&actor, &call.name, &aid, &args, &reason);
+                        sink(StreamEvent::Approval {
+                            id: &aid,
+                            tool: &call.name,
+                            args: &args,
+                            reason: &reason,
+                        });
+                        // REPL отвечает через stdin; реестр получает то же решение,
+                        // поэтому путь ожидания и аудит для REPL/GUI один.
+                        if cfg.responder == crate::ask::Responder::Stdin {
+                            let allow =
+                                crate::approval::confirm_stdin(&call.name, &args, &reason).await;
+                            cfg.approval.answer(&aid, allow);
+                        }
+                        match crate::approval::wait(cfg, rx).await {
+                            crate::approval::Decision::Approved => {
+                                audit.approval_result(&actor, &call.name, &aid, "approved", "");
+                                None
+                            }
+                            crate::approval::Decision::Rejected { reason } => {
+                                audit
+                                    .approval_result(&actor, &call.name, &aid, "rejected", &reason);
+                                Some(reason)
+                            }
+                        }
+                    }
+                    crate::policy::Verdict::Allow => {
+                        audit.policy_decision(
+                            &actor,
+                            &call.name,
+                            target.as_deref(),
+                            &args,
+                            "allow",
+                            "",
+                        );
+                        None
+                    }
+                };
+                if let Some(reason) = denied {
+                    tools::ToolOutcome {
+                        text: format!("ERROR: DENIED: {reason}"),
                         truncated: false,
-                    },
+                    }
+                } else {
+                    match tools::execute_in_out_session(
+                        &cfg.workspace,
+                        &cfg.temp_dir,
+                        &cfg.media_dir,
+                        "temp",
+                        &call.name,
+                        &args,
+                        &cfg.stt,
+                        &cfg.web,
+                        session_id.as_deref(),
+                        // Этап 3: stop во время исполняющегося exec убивает дерево
+                        // процессов и возвращает cancelled (а не timed out / успех).
+                        Some(&cfg.stop),
+                    )
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => tools::ToolOutcome {
+                            text: format!("ERROR: {e:#}"),
+                            truncated: false,
+                        },
+                    }
                 }
             };
             let out = outcome.text;

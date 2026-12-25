@@ -38,6 +38,8 @@ export function notifyIcon(kind: string): string {
   switch (kind) {
     case "question":
       return "❓";
+    case "approval":
+      return "🛡";
     case "answer":
       return "✅";
     case "error":

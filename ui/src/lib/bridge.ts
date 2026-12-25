@@ -1,6 +1,6 @@
 // One bridge, two backends: real Tauri IPC when it exists, a scripted mock in the
 // browser (tests + screenshots without any live model requests).
-import type { AppCfg, ArchivedWorkspace, Attachment, BgJob, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
+import type { AppCfg, ArchivedWorkspace, Attachment, BgJob, Block, ContextReport, DocFile, FileEntry, FileHit, FileText, GuiSettings, McpServer, McpTool, MohEvent, ModelInfo, Note, PendingAsk, PendingApproval, PhoneDevice, PhoneOffer, PhoneStatus, PlanStep, Profile, ProjectInfo, Provider, SecretaryMessage, SessionMeta, SessionMetrics, SkillEntry, SlotRect, SttStatus, SttTranscript, Subagent, SubagentLine, Task, TaskNew, TaskPatch, TaskType, ToolEntry, TurnStats, TtsVoicesResp, ValidationIssue, Workspace } from "../types";
 import { silentWav, activeModel } from "./attachments";
 import { contextBudget, contextSource } from "./context";
 import { parseSkillFrontmatter } from "./skills";
@@ -114,6 +114,11 @@ export interface Backend {
   answerQuestion(id: string, answer: string): Promise<boolean>;
   /** открытые вопросы сессии: перерисовать карточки при входе в сессию */
   pendingQuestions(sessionId: string): Promise<PendingAsk[]>;
+  /** ответ на подтверждение policy-движка (этап 6): разрешить или отклонить
+      вызов инструмента с ТОЧНЫМИ аргументами, показанными на карточке */
+  answerApproval(id: string, allow: boolean): Promise<boolean>;
+  /** открытые подтверждения сессии: перерисовать карточки при входе в сессию */
+  pendingApprovals(sessionId: string): Promise<PendingApproval[]>;
   onEvent(cb: (e: MohEvent) => void): () => void;
   /** подписка на именованные события ядра (plan_updated/task_updated/queue_updated/
       task_started/secretary://event/tts_audio/mic_auto_stopped) */
@@ -301,6 +306,8 @@ async function tauriBridge(): Promise<Backend> {
     stopTurn: () => invoke<boolean>("stop_turn"),
     answerQuestion: (id, answer) => invoke<boolean>("answer_question", { id, answer }),
     pendingQuestions: (sessionId) => invoke<PendingAsk[]>("pending_questions", { sessionId }),
+    answerApproval: (id, allow) => invoke<boolean>("answer_approval", { id, allow }),
+    pendingApprovals: (sessionId) => invoke<PendingApproval[]>("pending_approvals", { sessionId }),
     onEvent: (cb) => {
       let disposed = false;
       const promise = listen<MohEvent>("moh://event", (e) => {
@@ -728,6 +735,9 @@ const MOCK_SKILLS = new Map<string, string>([
 
 /** открытые вопросы mock-хода: id → функция, которая завершает ожидание */
 const pendingAnswers = new Map<string, (answer: string) => void>();
+const pendingApprovalAnswers = new Map<string, (allow: boolean) => void>();
+/** Тест-хук: решения, ушедшие в мок `answer_approval`. */
+export const mockApprovals: { id: string; allow: boolean }[] = [];
 
 function model(
   id: string,
@@ -1449,6 +1459,29 @@ export function mockBackend(): Backend {
           .join("\n");
         emit({ type: "tool_end", name: "ask_user", ok: true, ms: 1200, output: out });
       }
+      // scripted approval: если просят выполнить команду — policy-движок просит
+      // подтверждение, ход стоит до явного решения пользователя (этап 6)
+      if (/подтвержд|выполни|запусти/i.test(text)) {
+        emit({ type: "tool_start", name: "exec", arguments: "{\"command\":\"echo hi\"}" });
+        emit({
+          type: "approval",
+          id: "ap1",
+          tool: "exec",
+          args: { command: "echo hi" },
+          reason: "exec вне always-allow — нужно подтверждение",
+        });
+        const allow = await new Promise<boolean>((resolve) =>
+          pendingApprovalAnswers.set("ap1", resolve),
+        );
+        emit({ type: "approval_answered", aid: "ap1", approved: allow });
+        emit({
+          type: "tool_end",
+          name: "exec",
+          ok: allow,
+          ms: 120,
+          output: allow ? "hi" : "ERROR: DENIED: отклонено пользователем",
+        });
+      }
       acc = { rounds: 1, prompt: 4200, completion: 110, reasoning: 96, cached: 3900, rms: 2400, ams: 0, tms: 180, calls: 1 };
       emit({ type: "round_end", round: 1, stats: live("tool_calls", 4200, 3200) });
       emit({ type: "round", round: 2, max: cap });
@@ -1623,6 +1656,15 @@ export function mockBackend(): Backend {
       return true;
     },
     pendingQuestions: async () => [],
+    answerApproval: async (id, allow) => {
+      mockApprovals.push({ id, allow });
+      const resolve = pendingApprovalAnswers.get(id);
+      if (!resolve) return false;
+      pendingApprovalAnswers.delete(id);
+      resolve(allow);
+      return true;
+    },
+    pendingApprovals: async () => [],
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
