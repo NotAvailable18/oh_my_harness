@@ -6,7 +6,7 @@ use harness::ask::{await_answers, compose, parse_questions, AskRegistry, Respond
 use harness::config::Config;
 use harness::session::Session;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -18,7 +18,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
+fn cfg_for(dir: &Path, ask: AskRegistry) -> Config {
     Config {
         extra_system: None,
         name: "Test".into(),
@@ -27,7 +27,7 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         api_key: "local".into(),
         workspace: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         session_path: dir.join("s.jsonl"),
-        media_dir: dir.clone(),
+        media_dir: dir.to_path_buf(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
         auto_compact: false,
@@ -57,8 +57,8 @@ fn cfg_for(dir: &PathBuf, ask: AskRegistry) -> Config {
         responder: Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     }
 }
 
@@ -85,9 +85,11 @@ async fn several_questions_travel_as_one_event() {
                     assert!(ask.answer(&q.id, answer));
                 }
             }
-            StreamEvent::ToolEnd { name, output, .. } if name == "ask_user" => {
-                outputs.push(output.to_string())
-            }
+            StreamEvent::ToolEnd {
+                name: "ask_user",
+                output,
+                ..
+            } => outputs.push(output.to_string()),
             _ => {}
         };
         run_turn(&cfg, &mut session, "ask-user тест", &[], &mut sink)

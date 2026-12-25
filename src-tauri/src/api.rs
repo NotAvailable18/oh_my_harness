@@ -226,10 +226,8 @@ impl Ctx {
 /// LAN-роутер. Публичны: health, сопряжение, WS (сам проверяет токен), статика.
 /// Остальной `/api/*` — за `require_bearer` (route_layer: неизвестные пути остаются 404).
 fn lan_router(ctx: Ctx, dist: Option<PathBuf>) -> Router {
-    let protected = protected_routes().route_layer(middleware::from_fn_with_state(
-        ctx.clone(),
-        require_bearer,
-    ));
+    let protected =
+        protected_routes().route_layer(middleware::from_fn_with_state(ctx.clone(), require_bearer));
     let r = Router::new()
         .route("/api/health", get(h_health))
         .route("/api/pair/complete", post(h_pair_complete))
@@ -413,9 +411,7 @@ async fn h_health(State(ctx): State<Ctx>) -> Json<Value> {
 }
 
 fn valid_device_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
 /// Имя устройства с телефона: без управляющих символов, до 100 знаков.
@@ -447,22 +443,16 @@ async fn h_pair_complete(State(ctx): State<Ctx>, body: Bytes) -> Response {
             .into_response();
     }
     let name = clean_device_name(&device_name);
-    match ctx
-        .hub
-        .pairing
-        .complete(&code, &device_id, &name, now_ms())
-    {
+    match ctx.hub.pairing.complete(&code, &device_id, &name, now_ms()) {
         Ok(p) => Json(json!({ "device_id": p.device_id, "token": p.token })).into_response(),
         Err(PairError::BadCode { attempts_left }) => (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "bad_code", "attempts_left": attempts_left })),
         )
             .into_response(),
-        Err(PairError::Expired) => (
-            StatusCode::GONE,
-            Json(json!({ "error": "expired" })),
-        )
-            .into_response(),
+        Err(PairError::Expired) => {
+            (StatusCode::GONE, Json(json!({ "error": "expired" }))).into_response()
+        }
         Err(PairError::Locked) => (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({ "error": "locked" })),
@@ -526,7 +516,7 @@ async fn ws_upgrade(
 
 fn close_frame(code: u16, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame {
-        code: code.into(),
+        code,
         reason: reason.into(),
     }))
 }
@@ -567,14 +557,14 @@ pub async fn pump_bus(
             frame = rx.recv() => match frame {
                 Ok(f) => {
                     last_seq = f.seq;
-                    if out.send(Message::Text(f.text.to_string().into())).await.is_err() {
+                    if out.send(Message::Text(f.text.to_string())).await.is_err() {
                         return;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     // маркер для клиента: по нему он перезапрашивает состояние; seq — последний доставленный
                     let lag = encode_frame(last_seq, "moh://lagged", json!({ "missed": missed }));
-                    if out.send(Message::Text(lag.text.to_string().into())).await.is_err() {
+                    if out.send(Message::Text(lag.text.to_string())).await.is_err() {
                         return;
                     }
                 }
@@ -647,7 +637,10 @@ fn admin_router(hub: Arc<Hub>) -> Router {
         .route("/pair", get(admin_pair_page))
         .merge(api)
         // Host проверяется для всех admin-маршрутов, включая страницу (защита от DNS rebinding)
-        .layer(middleware::from_fn_with_state(hub.clone(), admin_host_guard))
+        .layer(middleware::from_fn_with_state(
+            hub.clone(),
+            admin_host_guard,
+        ))
         .with_state(hub)
 }
 
@@ -724,9 +717,7 @@ pub fn select_lan_v4(ips: &[IpAddr]) -> Vec<Ipv4Addr> {
     let mut out: Vec<Ipv4Addr> = ips
         .iter()
         .filter_map(|ip| match ip {
-            IpAddr::V4(v4)
-                if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() =>
-            {
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() => {
                 Some(*v4)
             }
             _ => None,
@@ -747,10 +738,7 @@ async fn admin_offer(State(hub): State<Arc<Hub>>) -> ApiResult {
 fn offer_json(h: &Hub) -> anyhow::Result<Value> {
     let offer = h.pairing.new_offer(now_ms())?;
     let fingerprint = h.fingerprint();
-    let addresses: Vec<String> = lan_ipv4_addresses()
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
+    let addresses: Vec<String> = lan_ipv4_addresses().iter().map(|a| a.to_string()).collect();
     let qr: Vec<String> = addresses
         .iter()
         .map(|a| pair_url(a, h.lan_port, &offer.code, &fingerprint))
@@ -784,11 +772,7 @@ async fn admin_revoke(State(hub): State<Arc<Hub>>, body: Bytes) -> Response {
     };
     match hub.pairing.revoke(&id) {
         Ok(true) => Json(json!({ "ok": true })).into_response(),
-        Ok(false) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "not_found" })),
-        )
-            .into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))).into_response(),
         Err(e) => bad(e).into_response(),
     }
 }
@@ -808,7 +792,9 @@ async fn admin_regenerate(State(hub): State<Arc<Hub>>) -> ApiResult {
     // TXT `fp` анонса обновляется вместе с сертификатом (раздел 2.8)
     crate::mdns::republish(&ident.fingerprint);
     hub.pairing.revoke_all().map_err(bad)?;
-    Ok(Json(json!({ "ok": true, "fingerprint": ident.fingerprint })))
+    Ok(Json(
+        json!({ "ok": true, "fingerprint": ident.fingerprint }),
+    ))
 }
 
 // ── Tauri-команды: вкладка «Телефон» в настройках десктопа ─────────────────
@@ -1132,7 +1118,12 @@ async fn h_answer_question(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let b = body_json(body);
     let id = req_str(&b, "id")?;
     let answer = req_str(&b, "answer")?;
-    Ok(ok(crate::answer_question(ctx.app()?.clone(), state, id, answer)))
+    Ok(ok(crate::answer_question(
+        ctx.app()?.clone(),
+        state,
+        id,
+        answer,
+    )))
 }
 
 async fn h_context_report(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
@@ -1677,7 +1668,11 @@ mod tests {
             ),
         )
         .await;
-        assert_ne!(s, StatusCode::UNAUTHORIZED, "токен должен пройти middleware");
+        assert_ne!(
+            s,
+            StatusCode::UNAUTHORIZED,
+            "токен должен пройти middleware"
+        );
         // forget отзывает свой токен: следующий запрос уже 401
         let (s, v) = send(
             &app,
@@ -1701,7 +1696,11 @@ mod tests {
             ),
         )
         .await;
-        assert_eq!(s, StatusCode::UNAUTHORIZED, "отозванный токен больше не работает");
+        assert_eq!(
+            s,
+            StatusCode::UNAUTHORIZED,
+            "отозванный токен больше не работает"
+        );
     }
 
     // ── app_cfg_set ──
@@ -1809,7 +1808,12 @@ mod tests {
         // без токена — 401 (тело даже не разбирается)
         let (s, v) = send(
             &app,
-            build("POST", "/api/app_cfg_set", &[], Some(json!({ "tts_muted": true }))),
+            build(
+                "POST",
+                "/api/app_cfg_set",
+                &[],
+                Some(json!({ "tts_muted": true })),
+            ),
         )
         .await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
@@ -1827,7 +1831,12 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert!(v["error"].as_str().is_some_and(|e| e.contains("tts_enabled")), "{v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("tts_enabled")),
+            "{v}"
+        );
         // тело — не объект
         let (s, _) = send(
             &app,
@@ -1937,7 +1946,11 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         // offer есть, код неверный — 401 с остатком попыток
         let offer = hub.pairing.new_offer(now_ms()).unwrap();
-        let wrong = if offer.code == "000000" { "000001" } else { "000000" };
+        let wrong = if offer.code == "000000" {
+            "000001"
+        } else {
+            "000000"
+        };
         let (s, v) = send(
             &app,
             build(
@@ -1986,7 +1999,10 @@ mod tests {
             build(
                 "POST",
                 "/admin/offer",
-                &[("host", "evil.example:8788"), ("x-moh-admin", "test-admin-secret")],
+                &[
+                    ("host", "evil.example:8788"),
+                    ("x-moh-admin", "test-admin-secret"),
+                ],
                 Some(json!({})),
             ),
         )
@@ -1999,14 +2015,21 @@ mod tests {
             build(
                 "GET",
                 "/admin/devices",
-                &[("host", "127.0.0.1:9999"), ("x-moh-admin", "test-admin-secret")],
+                &[
+                    ("host", "127.0.0.1:9999"),
+                    ("x-moh-admin", "test-admin-secret"),
+                ],
                 None,
             ),
         )
         .await;
         assert_eq!(s, StatusCode::MISDIRECTED_REQUEST);
         // страница тоже закрыта для чужого Host
-        let (s, _) = send_raw(&app, build("GET", "/pair", &[("host", "evil.example:8788")], None)).await;
+        let (s, _) = send_raw(
+            &app,
+            build("GET", "/pair", &[("host", "evil.example:8788")], None),
+        )
+        .await;
         assert_eq!(s, StatusCode::MISDIRECTED_REQUEST);
         // верные Host и секрет
         let (s, v) = send(
@@ -2014,7 +2037,10 @@ mod tests {
             build(
                 "POST",
                 "/admin/offer",
-                &[("host", "127.0.0.1:8788"), ("x-moh-admin", "test-admin-secret")],
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("x-moh-admin", "test-admin-secret"),
+                ],
                 Some(json!({})),
             ),
         )
@@ -2027,19 +2053,35 @@ mod tests {
         assert_eq!(v["ttl_s"], 0);
         assert_eq!(v["fingerprint"], "ab".repeat(32));
         assert_eq!(v["port"], 8787);
-        assert_eq!(v["qr"].as_array().unwrap().len(), v["addresses"].as_array().unwrap().len());
-        assert_eq!(v["qr_svg"].as_array().unwrap().len(), v["qr"].as_array().unwrap().len());
+        assert_eq!(
+            v["qr"].as_array().unwrap().len(),
+            v["addresses"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            v["qr_svg"].as_array().unwrap().len(),
+            v["qr"].as_array().unwrap().len()
+        );
     }
 
     #[tokio::test]
     async fn admin_page_embeds_secret_and_loads_nothing_external() {
         let hub = test_hub("page");
         let app = admin(&hub);
-        let (s, html) = send_raw(&app, build("GET", "/pair", &[("host", "localhost:8788")], None)).await;
+        let (s, html) = send_raw(
+            &app,
+            build("GET", "/pair", &[("host", "localhost:8788")], None),
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
-        assert!(html.contains("\"test-admin-secret\""), "секрет вшит в страницу");
+        assert!(
+            html.contains("\"test-admin-secret\""),
+            "секрет вшит в страницу"
+        );
         assert!(!html.contains("__ADMIN_SECRET__"), "плейсхолдер заменён");
-        assert!(!html.contains("src=\"http"), "нет внешних скриптов и картинок");
+        assert!(
+            !html.contains("src=\"http"),
+            "нет внешних скриптов и картинок"
+        );
         assert!(!html.contains("href=\"http"), "нет внешних стилей и ссылок");
         assert!(!html.contains("<script src"), "скрипт встроен");
     }
@@ -2054,7 +2096,10 @@ mod tests {
             .complete(&offer.code, "dev-1", "Pixel", now_ms())
             .unwrap();
         // список без хэшей токенов
-        let auth = [("host", "127.0.0.1:8788"), ("x-moh-admin", "test-admin-secret")];
+        let auth = [
+            ("host", "127.0.0.1:8788"),
+            ("x-moh-admin", "test-admin-secret"),
+        ];
         let (s, v) = send(&app, build("GET", "/admin/devices", &auth, None)).await;
         assert_eq!(s, StatusCode::OK);
         let text = v.to_string();
@@ -2064,7 +2109,12 @@ mod tests {
         // отзыв известного устройства
         let (s, _) = send(
             &app,
-            build("POST", "/admin/revoke", &auth, Some(json!({ "device_id": "dev-1" }))),
+            build(
+                "POST",
+                "/admin/revoke",
+                &auth,
+                Some(json!({ "device_id": "dev-1" })),
+            ),
         )
         .await;
         assert_eq!(s, StatusCode::OK);
@@ -2072,7 +2122,12 @@ mod tests {
         // повторный отзыв — 404
         let (s, _) = send(
             &app,
-            build("POST", "/admin/revoke", &auth, Some(json!({ "device_id": "dev-1" }))),
+            build(
+                "POST",
+                "/admin/revoke",
+                &auth,
+                Some(json!({ "device_id": "dev-1" })),
+            ),
         )
         .await;
         assert_eq!(s, StatusCode::NOT_FOUND);
@@ -2088,7 +2143,10 @@ mod tests {
         assert_eq!(v["seq"], 7);
         assert_eq!(v["name"], "moh://event");
         assert_eq!(v["payload"]["a"], 1);
-        assert!(v["ts"].as_u64().unwrap() > 1_600_000_000_000, "ts в миллисекундах");
+        assert!(
+            v["ts"].as_u64().unwrap() > 1_600_000_000_000,
+            "ts в миллисекундах"
+        );
     }
 
     #[test]
@@ -2110,7 +2168,8 @@ mod tests {
         let (tx, rx) = broadcast::channel::<Frame>(4);
         let (_rev_tx, rev_rx) = broadcast::channel::<Revoke>(8);
         for seq in 1..=10u64 {
-            tx.send(encode_frame(seq, "test://n", json!({ "n": seq }))).unwrap();
+            tx.send(encode_frame(seq, "test://n", json!({ "n": seq })))
+                .unwrap();
         }
         let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
         let task = tokio::spawn(pump_bus(rx, rev_rx, "dev-a".to_string(), out_tx));
@@ -2154,7 +2213,7 @@ mod tests {
             .expect("close-кадр должен прийти")
             .expect("очередь открыта");
         match msg {
-            Message::Close(Some(cf)) => assert_eq!(u16::from(cf.code), 4401),
+            Message::Close(Some(cf)) => assert_eq!(cf.code, 4401),
             other => panic!("ожидался close 4401, пришло {other:?}"),
         }
         tokio::time::timeout(Duration::from_secs(2), task)
@@ -2175,10 +2234,13 @@ mod tests {
             .expect("close-кадр")
             .expect("очередь открыта");
         match msg {
-            Message::Close(Some(cf)) => assert_eq!(u16::from(cf.code), 4401),
+            Message::Close(Some(cf)) => assert_eq!(cf.code, 4401),
             other => panic!("ожидался close 4401, пришло {other:?}"),
         }
-        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     // ── Прочее ──
@@ -2347,7 +2409,10 @@ mod tests {
         let mut payload = vec![0u8; len];
         s.read_exact(&mut payload).unwrap();
         let v: Value = serde_json::from_slice(&payload).expect("JSON кадра");
-        (v["name"].as_str().unwrap_or("").to_string(), v["payload"].clone())
+        (
+            v["name"].as_str().unwrap_or("").to_string(),
+            v["payload"].clone(),
+        )
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2403,7 +2468,10 @@ mod tests {
             s.write_all(ws_request("10.0.2.2:8787", "/ws", Some(&bearer_token)).as_bytes())
                 .unwrap();
             let head = read_head(&mut s);
-            assert!(head.starts_with("HTTP/1.1 101"), "Bearer + Host 10.0.2.2: {head}");
+            assert!(
+                head.starts_with("HTTP/1.1 101"),
+                "Bearer + Host 10.0.2.2: {head}"
+            );
             // событие шины доходит по TLS-сокету
             bus_send("test://ws-tls", json!({ "hello": 1 }));
             loop {
@@ -2418,7 +2486,8 @@ mod tests {
             // 3) браузерный вариант: токен в ?access_token=, Host без порта: 101
             let path = format!("/ws?access_token={query_token}");
             let mut s = tls_connect(addr, &fp);
-            s.write_all(ws_request("pc.lan", &path, None).as_bytes()).unwrap();
+            s.write_all(ws_request("pc.lan", &path, None).as_bytes())
+                .unwrap();
             let head = read_head(&mut s);
             assert!(head.starts_with("HTTP/1.1 101"), "?access_token: {head}");
         })

@@ -155,6 +155,8 @@ fn build_entries(root: &Path, max_depth: usize, max_files: usize) -> Vec<(PathBu
     let mut out: Vec<(PathBuf, bool)> = Vec::with_capacity(1024);
     let mut truncated = false;
 
+    // рекурсивный обход: состояние (путь, глубина, лимиты, аккумулятор) не укладывается в 7 аргументов
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         dir: &Path,
         rel: &Path,
@@ -261,7 +263,7 @@ pub fn fuzzy_score(path_lower: &str, q_lower: &str) -> Option<i32> {
     for &c in &qc {
         let mut found = None;
         while at < b.len() {
-            if b[at].to_ascii_lowercase() == c.to_ascii_lowercase() {
+            if b[at].eq_ignore_ascii_case(&c) {
                 found = Some(at);
                 break;
             }

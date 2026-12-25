@@ -309,7 +309,7 @@ async fn serve(server: &McpServer) -> Result<RunningService<RoleClient, ()>> {
             server.command
         )
     })?;
-    Ok(with_timeout(server, "initialize", (()).serve(transport)).await?)
+    with_timeout(server, "initialize", ().serve(transport)).await
 }
 
 /// `tools/list` (rmcp сам идёт по страницам до cursor); инструменты → наши записи.
@@ -469,7 +469,10 @@ pub async fn exec_tool_with(conf: &Path, args: &Value) -> Result<String> {
     } else {
         msg.push_str(&format!("инструменты ({}):\n", saved.tools.len()));
         for t in &saved.tools {
-            msg.push_str(&format!("  mcp__{}__{} — {}\n", saved.id, t.name, t.description));
+            msg.push_str(&format!(
+                "  mcp__{}__{} — {}\n",
+                saved.id, t.name, t.description
+            ));
         }
     }
     msg.push_str(
@@ -744,9 +747,12 @@ mod tests {
         );
         assert!(load_servers(&root).unwrap().is_empty());
         // probe=false — записывается без проверки, инструменты пустые
-        let text = exec_tool_with(&root, &json!({"id": "lazy", "command": "node", "probe": false}))
-            .await
-            .unwrap();
+        let text = exec_tool_with(
+            &root,
+            &json!({"id": "lazy", "command": "node", "probe": false}),
+        )
+        .await
+        .unwrap();
         assert!(text.contains("lazy"));
         let servers = load_servers(&root).unwrap();
         assert_eq!(servers.len(), 1);
@@ -810,7 +816,10 @@ mod tests {
         assert!(!listing.contains("supersecret123"), "{listing}");
         assert!(listing.contains("GITHUB_TOKEN=***"), "{listing}");
         // args — отдельные JSON-строки: проверяем имя флага и маску значения
-        assert!(listing.contains("\"--token\"") && listing.contains("***14 симв."), "{listing}");
+        assert!(
+            listing.contains("\"--token\"") && listing.contains("***14 симв."),
+            "{listing}"
+        );
         // не-секретные значения не тронуты
         assert!(listing.contains("NODE_ENV=prod"), "{listing}");
         assert!(listing.contains("\"gh\""), "{listing}");

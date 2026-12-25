@@ -1177,11 +1177,11 @@ mod tests {
 
     fn rand_n() -> u32 {
         use std::time::{SystemTime, UNIX_EPOCH};
-        (SystemTime::now()
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .subsec_micros()
-            % 1000) as u32
+            % 1000
     }
 
     #[test]
@@ -1323,7 +1323,7 @@ mod tests {
         .unwrap();
         plan_update_step(&sid, 1, "doing", None).unwrap();
         plan_update_step(&sid, 1, "done", None).unwrap();
-        plan_update_step(&sid, 2, "doing", Some("пишет фикс".into())).unwrap();
+        plan_update_step(&sid, 2, "doing", Some("пишет фикс")).unwrap();
         let p = plan_get(&sid).unwrap();
         let steps = p["plan"]["steps"].as_array().unwrap();
         assert_eq!(steps.len(), 3);
@@ -1378,7 +1378,10 @@ mod tests {
         plan_update_step(&sid, 2, "skipped", Some("нельзя выполнить")).unwrap();
         let t2 = get(t.id).unwrap().unwrap();
         assert_eq!(t2.plan_progress.as_deref(), Some("2/2"));
-        assert!(t2.current_stage.is_none(), "все шаги закрыты — стадия снята");
+        assert!(
+            t2.current_stage.is_none(),
+            "все шаги закрыты — стадия снята"
+        );
         stop(t.id).ok();
         delete(t.id).ok();
     }

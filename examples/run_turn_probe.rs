@@ -46,10 +46,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         extra_tools: None,
         language: None,
     };
-    let session = harness::session::Session::load(session_path.clone()).unwrap_or(harness::session::Session {
-        path: session_path.clone(),
-        messages: vec![],
-    });
+    let session = harness::session::Session::load(session_path.clone()).unwrap_or(
+        harness::session::Session {
+            path: session_path.clone(),
+            messages: vec![],
+        },
+    );
     let mut session = session;
     let sink = &mut |ev: agent::StreamEvent<'_>| {
         eprintln!("[ev] {ev:?}");

@@ -15,10 +15,10 @@ use futures_util::StreamExt;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -27,10 +27,7 @@ use std::time::{Duration, Instant};
 static PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 fn remember_pid(pid: u32) {
-    PIDS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(pid);
+    PIDS.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
 }
 
 fn forget_pid(pid: u32) {

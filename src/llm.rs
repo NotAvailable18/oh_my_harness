@@ -590,21 +590,39 @@ mod tests {
     fn reasoning_field_follows_the_format_setting() {
         // по умолчанию (auto): ключ `reasoning` не отправляется — только effort
         let b = chat_body(&cfg(None, Some("on"), Some("high")), "s", &[], false);
-        assert!(b.get("reasoning").is_none(), "ключа reasoning быть не должно");
+        assert!(
+            b.get("reasoning").is_none(),
+            "ключа reasoning быть не должно"
+        );
         assert_eq!(b["reasoning_effort"], json!("high"));
         // выключено: ни ключа, ни effort — отсутствие, а не «off» строкой
         let b = chat_body(&cfg(None, None, None), "s", &[], false);
         assert!(b.get("reasoning").is_none());
         assert!(b.get("reasoning_effort").is_none());
         // string: старый переключатель строкой
-        let b = chat_body(&cfg(Some("string"), Some("on"), Some("high")), "s", &[], false);
+        let b = chat_body(
+            &cfg(Some("string"), Some("on"), Some("high")),
+            "s",
+            &[],
+            false,
+        );
         assert_eq!(b["reasoning"], json!("on"));
         assert_eq!(b["reasoning_effort"], json!("high"));
         // object: OpenRouter-объект
-        let b = chat_body(&cfg(Some("object"), Some("on"), Some("high")), "s", &[], false);
+        let b = chat_body(
+            &cfg(Some("object"), Some("on"), Some("high")),
+            "s",
+            &[],
+            false,
+        );
         assert_eq!(b["reasoning"], json!({"enabled": true, "effort": "high"}));
         // none: ничего reasoning-подобного
-        let b = chat_body(&cfg(Some("none"), Some("on"), Some("high")), "s", &[], false);
+        let b = chat_body(
+            &cfg(Some("none"), Some("on"), Some("high")),
+            "s",
+            &[],
+            false,
+        );
         assert!(b.get("reasoning").is_none());
         assert!(b.get("reasoning_effort").is_none());
     }

@@ -157,7 +157,7 @@ pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> 
         other => return Err(anyhow!("неизвестный target: {other}")),
     };
 
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     let file = format!(
         "{}_{}.png",
         stamp(),
@@ -315,7 +315,7 @@ mod tests {
         let path = dir.join("noise.png");
         // псевдослучайный шум жмётся плохо: с крошечным лимитом должен вернуть None
         let img = image::RgbaImage::from_fn(800, 600, |x, y| {
-            let h = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
+            let h = x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503);
             image::Rgba([
                 (h % 256) as u8,
                 (h / 7 % 256) as u8,

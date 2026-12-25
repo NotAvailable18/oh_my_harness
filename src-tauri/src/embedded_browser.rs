@@ -65,8 +65,7 @@ pub fn browser_navigate(url: String, webview: tauri::Webview<tauri::Wry>) -> Res
         return Err(format!(
             "панель браузера принимает только https, получено «{}»",
             u.scheme()
-        )
-        .into());
+        ));
     }
     child()?.navigate(u).map_err(|e| e.to_string())
 }

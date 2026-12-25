@@ -5,7 +5,7 @@ use harness::agent::{run_turn, StreamEvent};
 use harness::config::Config;
 use harness::session::{context_messages, read_summary, Session};
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -17,7 +17,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn cfg(dir: &PathBuf, budget: usize) -> Config {
+fn cfg(dir: &Path, budget: usize) -> Config {
     Config {
         extra_system: None,
         name: "Test".into(),
@@ -26,7 +26,7 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         api_key: "local".into(),
         workspace: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         session_path: dir.join("s.jsonl"),
-        media_dir: dir.clone(),
+        media_dir: dir.to_path_buf(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: budget,
         auto_compact: true,
@@ -56,8 +56,8 @@ fn cfg(dir: &PathBuf, budget: usize) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     }
 }
 
@@ -141,9 +141,10 @@ async fn auto_compact_off_and_high_threshold_skip_the_work() {
     }
     let mut compacted = false;
     {
-        let mut sink = |ev: StreamEvent<'_>| match ev {
-            StreamEvent::TurnEnd { stats } => compacted = stats.compacted,
-            _ => {}
+        let mut sink = |ev: StreamEvent<'_>| {
+            if let StreamEvent::TurnEnd { stats } = ev {
+                compacted = stats.compacted
+            }
         };
         run_turn(&c1, &mut session, "и что дальше?", &[], &mut sink)
             .await

@@ -226,7 +226,7 @@ mod tests {
         let texts: Vec<&FileEntry> = root_level
             .iter()
             .filter(|f| rank(&f.kind) == 1)
-            .map(|f| *f)
+            .copied()
             .collect();
         for w in texts.windows(2) {
             assert!(

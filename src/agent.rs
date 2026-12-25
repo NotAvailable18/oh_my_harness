@@ -66,7 +66,9 @@ pub enum StreamEvent<'a> {
     /// Медиа, прикреплённое агентом через attach_file в этом ходу: GUI привязывает
     /// его к последнему ответу — живой аналог мета-строки сессии при replay.
     /// items — полные вложения (kind/name/mime/size/data base64), прочитанные из media/.
-    AgentMedia { items: Vec<Value> },
+    AgentMedia {
+        items: Vec<Value>,
+    },
 }
 
 /// Один запрос к модели: раздумья закрываются, как только начинается ответ.
@@ -132,7 +134,15 @@ pub async fn run_turn(
     // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
     // ведёт команду сюда: единая точка для REPL и оболочки).
     let trimmed = user_text.trim();
-    eprintln!("[turn] start model={} profile={} text={}", cfg.model, cfg.profile_id, crate::redact::redact(trimmed).chars().take(40).collect::<String>());
+    eprintln!(
+        "[turn] start model={} profile={} text={}",
+        cfg.model,
+        cfg.profile_id,
+        crate::redact::redact(trimmed)
+            .chars()
+            .take(40)
+            .collect::<String>()
+    );
     if trimmed == "/skill" || trimmed.starts_with("/skill ") {
         let name = trimmed.trim_start_matches("/skill").trim().to_string();
         return skill_command(cfg, session, &name, sink).await;
@@ -231,12 +241,17 @@ pub async fn run_turn(
         sink(StreamEvent::Notice(&note));
     }
     let system = build_system_prompt(cfg);
-    eprintln!("[turn] user pushed, system={} симв.", system.chars().count());
+    eprintln!(
+        "[turn] user pushed, system={} симв.",
+        system.chars().count()
+    );
     let turn_started = Instant::now();
     // номер хода в сессии: частичные строки метрик принадлежат ему же
     let turn_id = crate::session::completed_turns(&session.messages) + 1;
-    let mut stats = TurnStats::default();
-    stats.turn_id = turn_id;
+    let mut stats = TurnStats {
+        turn_id,
+        ..Default::default()
+    };
     let cap = cfg.max_tool_rounds.max(1);
     // id сессии для plan-инструментов — имя файла jsonl (`s-…`)
     let session_id = cfg
@@ -308,9 +323,7 @@ pub async fn run_turn(
     let should = crate::compact::should_compact(cfg, &system, &tool_schemas, &session.messages);
     let can_cut = crate::compact::can_cut(cfg, &session.messages, existing.as_ref());
     eprintln!("[turn] compact should={should} can_cut={can_cut}");
-    if should
-        && crate::compact::can_cut(cfg, &session.messages, existing.as_ref())
-    {
+    if should && crate::compact::can_cut(cfg, &session.messages, existing.as_ref()) {
         let from = existing.as_ref().map(|s| s.covered).unwrap_or(0);
         let candidates = session.messages[from..]
             .iter()
@@ -330,7 +343,7 @@ pub async fn run_turn(
         {
             Some(sum) => {
                 let freed = crate::session::estimate_tokens(
-                    &session.messages[from..sum.covered.min(session.messages.len())]
+                    session.messages[from..sum.covered.min(session.messages.len())]
                         .iter()
                         .filter(|m| !crate::session::is_service(m))
                         .map(|m| m.to_string())
@@ -812,7 +825,9 @@ fn selftest_shot_path(out: &str) -> Option<&str> {
 /// Формат держит tools.rs: «Файл прикреплён: <имя> (<вид>) — путь: …\nСохранено: media/…».
 /// Без сохранённого медиа (текст или ошибка) — None.
 fn attach_media_out(out: &str) -> Option<(String, String)> {
-    let rel = out.lines().find_map(|l| l.strip_prefix("Сохранено: ").map(str::trim))?;
+    let rel = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Сохранено: ").map(str::trim))?;
     let first = out.lines().next()?.strip_prefix("Файл прикреплён: ")?;
     let (name, _) = first.rsplit_once(" (")?;
     if rel.is_empty() || name.is_empty() {
@@ -942,14 +957,18 @@ mod tests {
             ))
         );
         // текст и ошибка — медиа нет
-        assert_eq!(attach_media_out("Файл прикреплён: a.rs (text) — путь: C:\\a.rs"), None);
+        assert_eq!(
+            attach_media_out("Файл прикреплён: a.rs (text) — путь: C:\\a.rs"),
+            None
+        );
         assert_eq!(attach_media_out("ERROR: файл не прикреплён"), None);
     }
 
     #[test]
     fn push_agent_media_writes_meta_line_and_emits_event() {
         use base64::Engine;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/agent-media");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/agent-media");
         std::fs::create_dir_all(dir.join("media")).unwrap();
         let png = base64::engine::general_purpose::STANDARD
             .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -959,7 +978,10 @@ mod tests {
         let mut events: Vec<Vec<Value>> = Vec::new();
         push_agent_media(
             &mut session,
-            &[("media/20260101-000000.000_shot.png".to_string(), "shot.png".to_string())],
+            &[(
+                "media/20260101-000000.000_shot.png".to_string(),
+                "shot.png".to_string(),
+            )],
             &dir,
             &mut |ev| {
                 if let StreamEvent::AgentMedia { items } = ev {

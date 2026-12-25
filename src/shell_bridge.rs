@@ -48,13 +48,17 @@ pub fn set_self_test(
 
 /// Регистрация прогрева headless chrome (поднять браузер заранее, до первого
 /// вызова инструмента): вызывается из setup src-tauri.
-pub fn set_self_test_warm(f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static) {
+pub fn set_self_test_warm(
+    f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static,
+) {
     let _ = SELF_TEST_WARM.set(Box::new(f));
 }
 
 /// Регистрация закрытия headless chrome (убить процесс после суб-агента):
 /// вызывается из setup src-tauri.
-pub fn set_self_test_close(f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static) {
+pub fn set_self_test_close(
+    f: impl Fn(PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static,
+) {
     let _ = SELF_TEST_CLOSE.set(Box::new(f));
 }
 

@@ -75,7 +75,10 @@ fn host_name(instance: &str) -> String {
 pub fn txt_properties(fingerprint: &str, computer_name: &str) -> Vec<(&'static str, String)> {
     vec![
         ("fp", fingerprint.to_string()),
-        ("name", truncate_utf8(computer_name, NAME_VALUE_MAX).to_string()),
+        (
+            "name",
+            truncate_utf8(computer_name, NAME_VALUE_MAX).to_string(),
+        ),
         ("v", PROTO_VERSION.to_string()),
     ]
 }
@@ -107,16 +110,9 @@ fn build_info(
     let instance = instance_name(computer_name);
     let host = host_name(&instance);
     let txt = txt_properties(fingerprint, computer_name);
-    let mut info = ServiceInfo::new(
-        SERVICE_TYPE,
-        &instance,
-        &host,
-        addrs,
-        port,
-        txt.as_slice(),
-    )
-    .map_err(|e| anyhow!("запись сервиса mDNS: {e}"))?
-    .enable_addr_auto();
+    let mut info = ServiceInfo::new(SERVICE_TYPE, &instance, &host, addrs, port, txt.as_slice())
+        .map_err(|e| anyhow!("запись сервиса mDNS: {e}"))?
+        .enable_addr_auto();
     // addr_auto без фильтра взял бы и 127.0.0.1, и 169.254.x.x: ограничиваем тем же набором, что у QR
     info.set_interfaces(vec![IfKind::Predicate(IfPredicate::new(|intf| {
         is_lan_v4(intf.ip())
@@ -163,7 +159,10 @@ pub fn start(fingerprint: &str, port: u16, computer_name: &str) {
         eprintln!("mDNS: LAN IPv4 не найден, адрес появится, когда сеть поднимется ({fullname})");
     } else {
         let list: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
-        eprintln!("mDNS: {fullname} на порту {port}, адреса {}", list.join(", "));
+        eprintln!(
+            "mDNS: {fullname} на порту {port}, адреса {}",
+            list.join(", ")
+        );
     }
     *slot = Some(Advertiser {
         daemon,
@@ -238,17 +237,31 @@ mod tests {
         assert_eq!(txt[0].1, tls::fingerprint_of_pem(&ident.cert_pem).unwrap());
         // и в записи, которую получит демон, а не только в промежуточном списке
         let info = build_info(&ident.fingerprint, 8787, "DESKTOP-ABC", &[]).unwrap();
-        assert_eq!(info.get_property_val_str("fp"), Some(ident.fingerprint.as_str()));
+        assert_eq!(
+            info.get_property_val_str("fp"),
+            Some(ident.fingerprint.as_str())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn instance_name_is_dns_safe() {
         let long = "x".repeat(200);
-        let inputs = ["DESKTOP-ABC", "my pc.local", "ПК Офис", "..--", "", "a\\b\"c", long.as_str()];
+        let inputs = [
+            "DESKTOP-ABC",
+            "my pc.local",
+            "ПК Офис",
+            "..--",
+            "",
+            "a\\b\"c",
+            long.as_str(),
+        ];
         for raw in inputs {
             let name = instance_name(raw);
-            assert!(!name.is_empty() && name.len() <= LABEL_MAX, "{raw:?} -> {name:?}");
+            assert!(
+                !name.is_empty() && name.len() <= LABEL_MAX,
+                "{raw:?} -> {name:?}"
+            );
             assert!(
                 name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
                 "{raw:?} -> {name:?}"
@@ -352,7 +365,10 @@ mod tests {
         assert_eq!(info.get_property_val_str("name"), Some("PC-LIVE-TEST"));
         assert_eq!(info.get_property_val_str("v"), Some("1"));
         assert_eq!(info.get_port(), 8787);
-        assert!(info.get_addresses_v4().iter().all(|a| is_lan_v4(IpAddr::V4(*a))));
+        assert!(info
+            .get_addresses_v4()
+            .iter()
+            .all(|a| is_lan_v4(IpAddr::V4(*a))));
         assert!(second.is_some(), "после перевыпуска fp в TXT не обновился");
         let _ = browser.shutdown();
     }

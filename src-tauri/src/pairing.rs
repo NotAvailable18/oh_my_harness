@@ -21,8 +21,6 @@ use tokio::sync::broadcast;
 
 use crate::tls::hex_lower;
 
-/// Срок жизни offer.
-
 /// Неверных попыток до сгорания offer.
 pub const MAX_ATTEMPTS: u8 = 5;
 /// `last_seen_at` записывается не чаще раза в минуту.
@@ -166,7 +164,11 @@ impl DeviceStore {
     /// Стабильный порядок для файла и списков: по времени создания, затем по id.
     fn snapshot(&self) -> Vec<DeviceRecord> {
         let mut v: Vec<DeviceRecord> = self.by_id.values().cloned().collect();
-        v.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        v.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         v
     }
 
@@ -265,8 +267,8 @@ fn save_atomic(path: &Path, records: &[DeviceRecord]) -> Result<()> {
     }
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = std::fs::File::create(&tmp)
-            .with_context(|| format!("создание {}", tmp.display()))?;
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("создание {}", tmp.display()))?;
         f.write_all(&json)
             .with_context(|| format!("запись {}", tmp.display()))?;
         f.sync_all().context("fsync devices.json")?;
@@ -422,13 +424,18 @@ mod tests {
     #[test]
     fn rejection_limit_is_multiple_of_code_space() {
         assert_eq!(CODE_LIMIT % CODE_SPACE, 0);
-        assert!(u32::MAX - CODE_LIMIT < CODE_SPACE);
+        // инварианты от констант: const-блок — если константы правят, тест не соберётся
+        const {
+            assert!(u32::MAX - CODE_LIMIT < CODE_SPACE);
+        };
     }
 
     #[test]
     fn rejection_sampling_skips_biased_values() {
         // источник: два значения из «хвоста» (отбрасываются), затем 1_234_567 → 234_567
-        let mut src = vec![u32::MAX, CODE_LIMIT].into_iter().chain(std::iter::once(1_234_567));
+        let mut src = vec![u32::MAX, CODE_LIMIT]
+            .into_iter()
+            .chain(std::iter::once(1_234_567));
         let mut calls = 0;
         let code = pick_code(|| {
             calls += 1;
@@ -463,7 +470,9 @@ mod tests {
         for left in (0..MAX_ATTEMPTS).rev() {
             assert_eq!(
                 p.complete(wrong, "dev-1", "Phone", 10),
-                Err(PairError::BadCode { attempts_left: left })
+                Err(PairError::BadCode {
+                    attempts_left: left
+                })
             );
         }
         // offer сгорел: даже верный код отклоняется
@@ -567,7 +576,11 @@ mod tests {
         let o2 = p.new_offer(3).unwrap();
         let t2 = p.complete(&o2.code, "dev-1", "Phone", 4).unwrap().token;
         assert_ne!(t1, t2);
-        assert_eq!(p.authenticate(&t1, 5), None, "старый токен отозван ротацией");
+        assert_eq!(
+            p.authenticate(&t1, 5),
+            None,
+            "старый токен отозван ротацией"
+        );
         assert_eq!(p.authenticate(&t2, 5).as_deref(), Some("dev-1"));
         // ротация закрывает прежние сокеты устройства
         assert_eq!(rx.try_recv().unwrap(), Revoke::Device("dev-1".into()));
@@ -581,9 +594,9 @@ mod tests {
         let o = p.new_offer(0).unwrap();
         let t = p.complete(&o.code, "dev-1", "Phone", 1).unwrap().token;
         assert!(p.authenticate(&t, 2).is_some());
-        assert_eq!(p.revoke("dev-1").unwrap(), true);
+        assert!(p.revoke("dev-1").unwrap());
         assert_eq!(p.authenticate(&t, 3), None);
-        assert_eq!(p.revoke("dev-1").unwrap(), false, "повторный отзыв — не найдено");
+        assert!(!p.revoke("dev-1").unwrap(), "повторный отзыв — не найдено");
         assert_eq!(rx.try_recv().unwrap(), Revoke::Device("dev-1".into()));
     }
 
@@ -612,7 +625,10 @@ mod tests {
         let (t1, t2) = {
             let p = Pairing::open(path.clone()).unwrap();
             let o1 = p.new_offer(0).unwrap();
-            let t1 = p.complete(&o1.code, "dev-1", "Телефон А", 100).unwrap().token;
+            let t1 = p
+                .complete(&o1.code, "dev-1", "Телефон А", 100)
+                .unwrap()
+                .token;
             let o2 = p.new_offer(200).unwrap();
             let t2 = p.complete(&o2.code, "dev-2", "Phone B", 300).unwrap().token;
             (t1, t2)

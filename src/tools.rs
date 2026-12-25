@@ -239,20 +239,20 @@ pub fn schemas() -> Value {
         {"type": "function", "function": {
             "name": "mcp_list",
             "description": "Реестр MCP-серверов (Настройки → MCP): JSON-массив \
-{id, name, command, args, env, tools}. Перед добавлением сервера смотри сюда — \
-не плоди дубликаты; инструменты сервера попадают в контекст только через профиль.",
+    {id, name, command, args, env, tools}. Перед добавлением сервера смотри сюда — \
+    не плоди дубликаты; инструменты сервера попадают в контекст только через профиль.",
             "parameters": {"type": "object", "properties": {}}
         }},
         {"type": "function", "function": {
             "name": "mcp_add_server",
             "description": "Добавить MCP-сервер в реестр: ядро поднимает процесс (initialize → \
-tools/list), проверяет его и записывает вместе со списком инструментов. То, что не \
-ответило, в реестр не попадает. Сначала найди способ запуска (npm/uvx-пакет или \
-локальный скрипт — web_search), затем вызови инструмент; при ошибке проверки поправь \
-команду/аргументы. probe=false записывает без проверки (инструменты останутся пустыми). \
-id — slug строчными латинскими; args — аргументы по элементам; env — пары ИМЯ=значение. \
-После записи включи сервер в профиль (profile_save с mcp=[id]) или предложи пользователю \
-галочку в профиле.",
+    tools/list), проверяет его и записывает вместе со списком инструментов. То, что не \
+    ответило, в реестр не попадает. Сначала найди способ запуска (npm/uvx-пакет или \
+    локальный скрипт — web_search), затем вызови инструмент; при ошибке проверки поправь \
+    команду/аргументы. probe=false записывает без проверки (инструменты останутся пустыми). \
+    id — slug строчными латинскими; args — аргументы по элементам; env — пары ИМЯ=значение. \
+    После записи включи сервер в профиль (profile_save с mcp=[id]) или предложи пользователю \
+    галочку в профиле.",
             "parameters": {"type": "object", "properties": {
                 "id": {"type": "string"},
                 "name": {"type": "string"},
@@ -610,12 +610,8 @@ fn canonical_or_nearest(p: &Path) -> PathBuf {
     }
     let mut anc = p.to_path_buf();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        let name = match anc.file_name() {
-            Some(n) => n.to_os_string(),
-            None => break,
-        };
-        rest.push(name);
+    while let Some(name) = anc.file_name() {
+        rest.push(name.to_os_string());
         if !anc.pop() {
             break;
         }
@@ -894,10 +890,10 @@ pub async fn execute_in_out_session(
                 ));
             }
             let updated = if all {
-                hay.replace(&needle, &new)
+                hay.replace(&needle, new)
             } else {
                 let idx = hay.find(&needle).unwrap();
-                format!("{}{}{}", &hay[..idx], &new, &hay[idx + needle.len()..])
+                format!("{}{}{}", &hay[..idx], new, &hay[idx + needle.len()..])
             };
             let from = hay[..hay.find(&needle).unwrap()].lines().count() + 1;
             let to = from + needle.lines().count().max(1) - 1;
@@ -956,10 +952,10 @@ pub async fn execute_in_out_session(
             // консоль PowerShell/иначе не моргает перед агентом: окно не создаём
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-            // Этап 3: Job Object — по таймауту/отмене ОС убивает ВСЁ дерево
-            // (kill_on_drop убивает только шелл, внуки под pwsh переживали).
-            // Хендл закрывается Drop-ом в конце ветки: по успеху доживают внуки,
-            // по таймауту/отмене дерево гибнет сразу, без taskkill.
+                                             // Этап 3: Job Object — по таймауту/отмене ОС убивает ВСЁ дерево
+                                             // (kill_on_drop убивает только шелл, внуки под pwsh переживали).
+                                             // Хендл закрывается Drop-ом в конце ветки: по успеху доживают внуки,
+                                             // по таймауту/отмене дерево гибнет сразу, без taskkill.
             #[cfg(windows)]
             let job = crate::job::JobHandle::create();
             // Потоковый читатель: храним максимум MAX_OUTPUT_BYTES на поток, остальное
@@ -980,16 +976,15 @@ pub async fn execute_in_out_session(
                 .stderr
                 .take()
                 .ok_or_else(|| anyhow!("no stderr pipe"))?;
-            let wait_fut =
-                tokio::time::timeout(Duration::from_secs(timeout as u64), async move {
-                    let mut child = child;
-                    let (a, b) = tokio::join!(
-                        read_capped(out_pipe, MAX_OUTPUT_BYTES),
-                        read_capped(err_pipe, MAX_OUTPUT_BYTES)
-                    );
-                    let st = child.wait().await.context("wait for child process")?;
-                    anyhow::Ok((a, b, st))
-                });
+            let wait_fut = tokio::time::timeout(Duration::from_secs(timeout as u64), async move {
+                let mut child = child;
+                let (a, b) = tokio::join!(
+                    read_capped(out_pipe, MAX_OUTPUT_BYTES),
+                    read_capped(err_pipe, MAX_OUTPUT_BYTES)
+                );
+                let st = child.wait().await.context("wait for child process")?;
+                anyhow::Ok((a, b, st))
+            });
             // Этап 3: stop во время исполняющегося exec. StopFlag — AtomicBool,
             // канала нет: опрос 100 мс (acceptance — ≤ 2 с до статуса cancelled).
             let stop_fut = async {
@@ -1488,8 +1483,8 @@ fn search_walk(
             if !block.is_empty() {
                 block.push_str("--\n");
             }
-            for i in from..=to {
-                block.push_str(&format!("{}:{}: {}\n", rel, i + 1, lines[i].trim_end()));
+            for (idx, line) in lines.iter().enumerate().skip(from).take(to - from + 1) {
+                block.push_str(&format!("{}:{}: {}\n", rel, idx + 1, line.trim_end()));
             }
         }
         let used: usize = out.iter().map(|s| s.len()).sum();
@@ -1745,8 +1740,7 @@ mod tests {
             };
             String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
         }
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-tmp/execstop");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/execstop");
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let pidfile = dir.join("tree_pid.txt");
@@ -1795,7 +1789,7 @@ mod tests {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 if let Ok(text) = std::fs::read_to_string(&pidfile) {
-                    if let Some(pid) = text.trim().parse::<u32>().ok() {
+                    if let Ok(pid) = text.trim().parse::<u32>() {
                         break pid;
                     }
                 }
@@ -1816,7 +1810,8 @@ mod tests {
 
     #[tokio::test]
     async fn attach_file_reads_text_inline_and_saves_media() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attachfile");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attachfile");
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
@@ -1831,19 +1826,37 @@ mod tests {
             args: &Value,
         ) -> String {
             execute_in_out_session(
-                dir, dir, dir, "temp", "attach_file", args, stt, web, None, None,
+                dir,
+                dir,
+                dir,
+                "temp",
+                "attach_file",
+                args,
+                stt,
+                web,
+                None,
+                None,
             )
-                .await
-                .unwrap()
-                .text
+            .await
+            .unwrap()
+            .text
         }
         // текст: инлайн в выводе, медиа не сохраняем
         let out = run(&dir, &stt, &web, &json!({"path": "notes.txt"})).await;
-        assert!(out.starts_with("Файл прикреплён: notes.txt (text)"), "{out}");
+        assert!(
+            out.starts_with("Файл прикреплён: notes.txt (text)"),
+            "{out}"
+        );
         assert!(out.contains("hello"), "содержимое инлайн");
         assert!(!dir.join("media").join("notes.txt").exists());
         // картинка: сохраняется в media/, относительный путь в выводе
-        let out = run(&dir, &stt, &web, &json!({"path": "pic.png", "caption": "скрин"})).await;
+        let out = run(
+            &dir,
+            &stt,
+            &web,
+            &json!({"path": "pic.png", "caption": "скрин"}),
+        )
+        .await;
         assert!(out.starts_with("Файл прикреплён: pic.png (image)"), "{out}");
         assert!(out.contains("Подпись: скрин"), "{out}");
         let rel = out
@@ -2133,8 +2146,7 @@ mod tests {
     /// Этап 2 (redact): секреты exec передаются через env, а не в командной строке.
     #[tokio::test]
     async fn exec_passes_env_secrets() {
-        let dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/exec-env");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/exec-env");
         std::fs::create_dir_all(&dir).unwrap();
         let out = execute(
             &dir,

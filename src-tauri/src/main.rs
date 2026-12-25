@@ -25,11 +25,11 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
 mod api;
-mod pairing;
-mod tls;
-mod mdns;
 mod embedded_browser;
+mod mdns;
+mod pairing;
 mod self_test_browser;
+mod tls;
 
 struct AppState {
     root: PathBuf,
@@ -67,7 +67,9 @@ struct AppState {
     file_index: std::sync::RwLock<FileIndexState>,
     /// реестры суб-агентов по проектам (workspace_id → хаб): чаты и registry.json
     /// живут в `<data>/projects/<проект>/subagents`, хаб переживает рестарт
-    subagents: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<harness::subagents::SubagentHub>>>,
+    subagents: std::sync::Mutex<
+        std::collections::HashMap<String, std::sync::Arc<harness::subagents::SubagentHub>>,
+    >,
 }
 
 /// Текущий файловый индекс: id workspace + сам индекс (None — ещё не строился).
@@ -252,15 +254,13 @@ fn subagent_model(
 /// `is_webview_window()` даёт false — `get_webview_window("main")` молча
 /// возвращает None, и все команды/трей остаются без ответа (баг 25.12).
 fn main_window(app: &tauri::AppHandle) -> Result<tauri::Window, String> {
-    app.get_window("main").ok_or_else(|| "no window named `main`".to_string())
+    app.get_window("main")
+        .ok_or_else(|| "no window named `main`".to_string())
 }
 
 /// свернуть / развернуть (нативные кнопки в заголовке); команды оставлены для UI и тестов
 #[tauri::command]
-fn win_minimize(
-    app: tauri::AppHandle,
-    webview: tauri::Webview<tauri::Wry>,
-) -> Result<(), String> {
+fn win_minimize(app: tauri::AppHandle, webview: tauri::Webview<tauri::Wry>) -> Result<(), String> {
     require_trusted_ui(&webview)?;
     main_window(&app)?.minimize().map_err(err)
 }
@@ -366,15 +366,19 @@ fn float_geometry(w: &tauri::WebviewWindow, mode: &str) -> Option<(tauri::Size, 
 /// уведомление) и при создании окна.
 fn apply_float_mode(app: &tauri::AppHandle, mode: &str) {
     let Some(w) = float_window(app) else { return };
-    let Some(mon) = w.primary_monitor().ok().flatten() else { return };
-    let Some((size, top)) = float_geometry(&w, mode) else { return };
+    let Some(mon) = w.primary_monitor().ok().flatten() else {
+        return;
+    };
+    let Some((size, top)) = float_geometry(&w, mode) else {
+        return;
+    };
     let _ = w.set_size(size);
     // Windows 11 рисует вокруг окна невидимые служебные рамки (snap/resize):
     // клиентская область — где рисуются панель и полоска — уже.rect-окна на
     // эти рамки. Прижимаем к краю экрана именно КЛИЕНТ, иначе у ручки и у
     // панели появляется отступ от края.
     let req = match size {
-        tauri::Size::Logical(s) => (s.width as f64, s.height as f64),
+        tauri::Size::Logical(s) => (s.width, s.height),
         tauri::Size::Physical(s) => (
             s.width as f64 / mon.scale_factor(),
             s.height as f64 / mon.scale_factor(),
@@ -451,10 +455,13 @@ async fn float_open(app: tauri::AppHandle) -> Result<(), String> {
             if let (Some(mon), Some((size, _))) = (mon, geo) {
                 let scale = mon.scale_factor();
                 let (ow, oh) = match size {
-                    tauri::Size::Logical(s) => (s.width as f64 * scale, s.height as f64 * scale),
+                    tauri::Size::Logical(s) => (s.width * scale, s.height * scale),
                     tauri::Size::Physical(s) => (s.width as f64, s.height as f64),
                 };
-                let cur = w.inner_size().ok().map(|c| (c.width as f64, c.height as f64));
+                let cur = w
+                    .inner_size()
+                    .ok()
+                    .map(|c| (c.width as f64, c.height as f64));
                 if let Some((cw, ch)) = cur {
                     if (cw - ow).abs() < 1.0 && (ch - oh).abs() < 1.0 {
                         w.set_focus().ok();
@@ -548,7 +555,12 @@ fn secretary_stop(state: State<AppState>) -> bool {
 /// Ответ на вопрос `ask_user`: GUI присылает выбранный вариант (или несколько) либо
 /// свой текст. false — такого открытого вопроса нет: ход уже закрыт или остановлен.
 #[tauri::command]
-fn answer_question(app: tauri::AppHandle, state: State<AppState>, id: String, answer: String) -> bool {
+fn answer_question(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    answer: String,
+) -> bool {
     let ok = state.ask.answer(&id, &answer);
     if !ok {
         return false;
@@ -1342,7 +1354,12 @@ async fn llm_project_name(state: &State<'_, AppState>, title: &str) -> Option<St
     let line = text.lines().next().unwrap_or("").trim();
     let cleaned: String = line
         .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '`' | '\n'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '`' | '\n'
+            )
+        })
         .collect();
     let cleaned = cleaned.trim().trim_matches('"').trim().to_string();
     if cleaned.is_empty() || cleaned.chars().count() > 60 {
@@ -1426,6 +1443,8 @@ fn strip_md_links(l: &str) -> String {
 /// `extra_system` — дополнительные строки системного промпта (план-инструкция для
 /// сессий, запущенных из Todo). `ws` — воркспейс задачи: ad-hoc из workspace_path,
 /// без переключения активного проекта.
+// Tauri-команда: аргументы приходят из IPC-вызова, не сжать в структуру без потерь
+#[allow(clippy::too_many_arguments)]
 async fn run_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1537,7 +1556,9 @@ async fn run_text(
                 "question",
                 "Агент ждёт ответа",
                 q,
-                Some(json!({ "event": "question", "ws": ws.name, "sid": session_id, "ask": payload["items"] })),
+                Some(
+                    json!({ "event": "question", "ws": ws.name, "sid": session_id, "ask": payload["items"] }),
+                ),
             );
         }
         api::bus_send("moh://event", payload.clone());
@@ -1560,10 +1581,22 @@ async fn run_text(
         Ok(_) => {
             let body = notify_excerpt(&acc.lock().unwrap_or_else(|e| e.into_inner()), 140);
             if !body.is_empty() {
-                send_notify(&app, "answer", "Ответ готов", &body, Some(json!({ "event": "turn_done" })));
+                send_notify(
+                    &app,
+                    "answer",
+                    "Ответ готов",
+                    &body,
+                    Some(json!({ "event": "turn_done" })),
+                );
             }
         }
-        Err(e) => send_notify(&app, "error", "Ошибка хода", &format!("{e:#}"), Some(json!({ "event": "turn_error" }))),
+        Err(e) => send_notify(
+            &app,
+            "error",
+            "Ошибка хода",
+            &format!("{e:#}"),
+            Some(json!({ "event": "turn_error" })),
+        ),
     }
     result.map_err(err)
 }
@@ -1639,7 +1672,13 @@ async fn run_turn(
     attachments: Vec<harness::attachments::Attachment>,
     max_rounds: Option<usize>,
 ) -> Result<(), String> {
-    eprintln!("[cmd] dispatch run_turn ws={workspace_id} sid={session_id} text={:?}", harness::redact::redact(&text).chars().take(20).collect::<String>());
+    eprintln!(
+        "[cmd] dispatch run_turn ws={workspace_id} sid={session_id} text={:?}",
+        harness::redact::redact(&text)
+            .chars()
+            .take(20)
+            .collect::<String>()
+    );
     let ws = find_ws(&state, &workspace_id)?;
     run_text(
         app,
@@ -1876,7 +1915,13 @@ async fn todo_start(id: i64, state: State<'_, AppState>) -> Result<Value, String
     // фолбэк — эвристика из заголовка), потом запускаем: db::start увидит
     // готовый путь, и хук автосоздания останется no-op
     if let Some(task) = harness::db::get(id).map_err(err)? {
-        if task.workspace_path.as_deref().unwrap_or("").trim().is_empty() {
+        if task
+            .workspace_path
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+        {
             let name = llm_project_name(&state, &task.title)
                 .await
                 .unwrap_or_else(|| project_name_from(&task.title, task.id));
@@ -2180,7 +2225,13 @@ pub(crate) async fn secretary_send_inner(
             let q = payload["items"][0]["question"]
                 .as_str()
                 .unwrap_or("нужен твой ответ");
-            send_notify(&app, "question", "Ассистент ждёт ответа", q, Some(json!({ "event": "secretary_question" })));
+            send_notify(
+                &app,
+                "question",
+                "Ассистент ждёт ответа",
+                q,
+                Some(json!({ "event": "secretary_question" })),
+            );
         }
         api::bus_send("secretary://event", payload.clone());
         app.emit("secretary://event", payload).ok();
@@ -2206,7 +2257,13 @@ pub(crate) async fn secretary_send_inner(
                 Some(json!({ "event": "secretary_done" })),
             );
         }
-        Err(e) => send_notify(&app, "error", "Ошибка ассистента", &format!("{e:#}"), Some(json!({ "event": "secretary_error" }))),
+        Err(e) => send_notify(
+            &app,
+            "error",
+            "Ошибка ассистента",
+            &format!("{e:#}"),
+            Some(json!({ "event": "secretary_error" })),
+        ),
         _ => {}
     }
     // TTS: озвучить ответ; звук помечен scope — каждый клиент играет только свой.
@@ -2701,7 +2758,7 @@ fn main() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(move || {
-            let _h = tauri::Builder::default()
+            tauri::Builder::default()
                 .any_thread()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -2738,11 +2795,10 @@ fn main() {
                 api.prevent_close();
                 window.hide().ok();
             }
-            WindowEvent::Destroyed => {
-                if window.label() == FLOAT_LABEL {
+            WindowEvent::Destroyed
+                if window.label() == FLOAT_LABEL => {
                     eprintln!("[float] окно уничтожено");
                 }
-            }
             _ => {}
         })
         .setup(|app| {
@@ -2870,7 +2926,7 @@ fn main() {
             // Встроенный браузер: child webview в главном окне + мост для
             // инструментов preview_html и self_test_browser.
             embedded_browser::create(app).map_err(|e| anyhow::anyhow!("{e}"))?;
-            harness::shell_bridge::set_preview_html(|html| embedded_browser::preview_html_inner(html));
+            harness::shell_bridge::set_preview_html(embedded_browser::preview_html_inner);
             harness::shell_bridge::set_self_test(|action, args, out_dir| {
                 Box::pin(async move { self_test_browser::run(action, args, out_dir).await })
             });
@@ -2993,7 +3049,7 @@ fn main() {
                     )
                     .await
                     {
-                        eprintln!("ход задачи Todo: {}", harness::redact::redact(&format!("{e}")));
+                        eprintln!("ход задачи Todo: {}", harness::redact::redact(&e.to_string()));
                         // ошибка хода видна и в GUI: баннер сверху, не только в консоли
                         harness::events::emit(
                             "task_error",
@@ -3146,7 +3202,10 @@ mod tests {
         );
         // один пункт отвечен: вызов остаётся с неотвеченным пунктом
         assert_eq!(prune_answered(&mut map, "q1").as_deref(), Some("a"));
-        assert_eq!(map["a"], vec![json!({"id": "call1", "items": [{"id": "q2"}]})]);
+        assert_eq!(
+            map["a"],
+            vec![json!({"id": "call1", "items": [{"id": "q2"}]})]
+        );
         // последний пункт: вызов и сессия уходят
         assert_eq!(prune_answered(&mut map, "q2").as_deref(), Some("a"));
         assert!(!map.contains_key("a"));
@@ -3155,7 +3214,10 @@ mod tests {
     #[test]
     fn answered_single_call_is_removed_and_other_sessions_untouched() {
         let mut map: HashMap<String, Vec<Value>> = HashMap::new();
-        map.insert("a".to_string(), vec![json!({"id": "call1", "items": [{"id": "q1"}]})]);
+        map.insert(
+            "a".to_string(),
+            vec![json!({"id": "call1", "items": [{"id": "q1"}]})],
+        );
         map.insert(
             "b".to_string(),
             vec![json!({"id": "call2", "items": [{"id": "q2"}, {"id": "q3"}]})],

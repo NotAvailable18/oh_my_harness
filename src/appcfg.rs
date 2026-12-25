@@ -194,6 +194,18 @@ pub fn load() -> AppCfg {
         .unwrap_or_default()
 }
 
+/// Сохранить атомарно: temp + rename.
+pub fn save(cfg: &AppCfg) -> anyhow::Result<()> {
+    let p = path();
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(cfg)?)?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,16 +271,4 @@ mod tests {
         let back: AppCfg = serde_json::from_str(r#"{"float_enabled":false}"#).unwrap();
         assert_eq!(back.subagents, SubagentCfg::default());
     }
-}
-
-/// Сохранить атомарно: temp + rename.
-pub fn save(cfg: &AppCfg) -> anyhow::Result<()> {
-    let p = path();
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(cfg)?)?;
-    std::fs::rename(&tmp, &p)?;
-    Ok(())
 }

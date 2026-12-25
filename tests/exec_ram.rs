@@ -9,8 +9,10 @@ fn rss_bytes() -> usize {
             GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
         };
         use windows::Win32::System::Threading::GetCurrentProcess;
-        let mut pmc = PROCESS_MEMORY_COUNTERS::default();
-        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut pmc = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
         if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb).is_ok() {
             pmc.WorkingSetSize
         } else {

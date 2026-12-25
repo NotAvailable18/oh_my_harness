@@ -1,4 +1,4 @@
-﻿//! Library face of the harness core: everything the REPL and the Tauri shell share.
+//! Library face of the harness core: everything the REPL and the Tauri shell share.
 //! The bin (`main.rs`) and `src-tauri` both depend on this; the agent state lives
 //! in Rust, the frontend is only a renderer.
 
@@ -16,10 +16,10 @@ pub mod compact;
 pub mod config;
 pub mod db;
 pub mod events;
-pub mod job;
 pub mod fake;
 pub mod fileindex;
 pub mod files;
+pub mod job;
 pub mod llm;
 pub mod loopguard;
 pub mod mcp;

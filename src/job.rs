@@ -43,12 +43,12 @@ struct BasicLimit {
     _pad1: u32,
     min_work_set: usize,
     max_work_set: usize,
-        active_processes: u32,
-        _pad2: u32,
-        affinity: usize,
-        priority_class: u32,
-        scheduling_class: u32,
-    }
+    active_processes: u32,
+    _pad2: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
 
 #[cfg(windows)]
 #[repr(C)]
@@ -94,12 +94,12 @@ impl JobHandle {
                     _pad1: 0,
                     min_work_set: 0,
                     max_work_set: 0,
-                            active_processes: 0,
-                            _pad2: 0,
-                            affinity: 0,
-                            priority_class: 0,
-                            scheduling_class: 0,
-                        },
+                    active_processes: 0,
+                    _pad2: 0,
+                    affinity: 0,
+                    priority_class: 0,
+                    scheduling_class: 0,
+                },
                 io_counters: [0; 6],
                 process_memory_limit: 0,
                 job_memory_limit: 0,
@@ -198,7 +198,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
-                if let Some(pid) = text.trim().parse::<u32>().ok() {
+                if let Ok(pid) = text.trim().parse::<u32>() {
                     return Some(pid);
                 }
             }
@@ -238,7 +238,10 @@ mod tests {
         assert!(job.is_open());
 
         // Закрытие хендла — единственное действие: ни taskkill, ни kill по PID.
-        assert!(job.kill_tree(), "хендл был открыт — kill_tree обязан его закрыть");
+        assert!(
+            job.kill_tree(),
+            "хендл был открыт — kill_tree обязан его закрыть"
+        );
         assert!(!job.is_open());
 
         // Acceptance-критерий: дерево исчезает в течение 2 с после закрытия.
@@ -260,7 +263,7 @@ mod tests {
         job.assign(0); // несуществующий PID — не паника
         assert!(job.is_open());
         drop(job); // Drop закрывает хендл; повторного CloseHandle нет
-        // второй job создаётся независимо
+                   // второй job создаётся независимо
         let job2 = JobHandle::create().expect("второй job");
         assert!(job2.is_open());
     }

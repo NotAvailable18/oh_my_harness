@@ -49,7 +49,10 @@ pub fn load_or_create(dir: &Path) -> Result<TlsIdentity> {
         if server_config(&ident).is_ok() {
             return Ok(ident);
         }
-        eprintln!("TLS: пара cert/key в {} не сходится, сертификат перевыпущен", dir.display());
+        eprintln!(
+            "TLS: пара cert/key в {} не сходится, сертификат перевыпущен",
+            dir.display()
+        );
     }
     regenerate(dir)
 }
@@ -131,7 +134,10 @@ pub fn pem_to_der(pem: &str, label: &str) -> Result<Vec<u8>> {
         .find(&end)
         .ok_or_else(|| anyhow!("блок {label} не закрыт"))?
         + start;
-    let body: String = pem[start..stop].chars().filter(|c| !c.is_whitespace()).collect();
+    let body: String = pem[start..stop]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     base64::engine::general_purpose::STANDARD
         .decode(body)
         .context("base64 внутри PEM")
@@ -140,10 +146,12 @@ pub fn pem_to_der(pem: &str, label: &str) -> Result<Vec<u8>> {
 /// Байты в hex нижнего регистра.
 pub fn hex_lower(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// Запись через tmp-файл и rename: при сбое старый файл не портится.
@@ -151,8 +159,8 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("pem.tmp");
     {
-        let mut f = std::fs::File::create(&tmp)
-            .with_context(|| format!("создание {}", tmp.display()))?;
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("создание {}", tmp.display()))?;
         f.write_all(data)
             .with_context(|| format!("запись {}", tmp.display()))?;
         f.sync_all().ok();
@@ -177,7 +185,8 @@ pub(crate) fn test_scratch_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[cfg(test)]
-mod tests {    use super::*;
+mod tests {
+    use super::*;
 
     fn tmp_dir(tag: &str) -> std::path::PathBuf {
         test_scratch_dir(tag)

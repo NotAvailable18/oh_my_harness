@@ -58,8 +58,8 @@ async fn fake_turn_streams_everything() {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     };
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 

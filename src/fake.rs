@@ -75,16 +75,21 @@ pub async fn chat_fake(
     if system.contains("САБ-АГЕНТ") {
         let round = rounds_done(history);
         if round == 0 {
-            drip(on_delta, LlmDelta::Reasoning, &["Задача ясна. ", "Выполняю ", "инструмент."])
-                .await;
+            drip(
+                on_delta,
+                LlmDelta::Reasoning,
+                &["Задача ясна. ", "Выполняю ", "инструмент."],
+            )
+            .await;
             return ChatResult {
                 text: String::new(),
                 reasoning: "Задача ясна. Выполняю инструмент.".into(),
                 tool_calls: vec![ToolCall {
                     id: "fake-sub-call-1".into(),
                     name: "write_file".into(),
-                    arguments: "{\"path\":\"subagent-done.txt\",\"content\":\"выполнено суб-агентом\"}"
-                        .into(),
+                    arguments:
+                        "{\"path\":\"subagent-done.txt\",\"content\":\"выполнено суб-агентом\"}"
+                            .into(),
                 }],
                 finish: "tool_calls".to_string(),
                 usage: Usage {
@@ -107,7 +112,12 @@ pub async fn chat_fake(
         } else {
             "Саб-агент отчитался: файл записан, задача выполнена."
         };
-        drip(on_delta, LlmDelta::Content, &answer.split_inclusive(' ').collect::<Vec<_>>()).await;
+        drip(
+            on_delta,
+            LlmDelta::Content,
+            &answer.split_inclusive(' ').collect::<Vec<_>>(),
+        )
+        .await;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         return ChatResult {
             text: answer.to_string(),

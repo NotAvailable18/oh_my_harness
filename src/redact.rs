@@ -1,4 +1,4 @@
-﻿//! Маскировка секретов (этап 2, `GPT_Audit/11_security_foundation.md`).
+//! Маскировка секретов (этап 2, `GPT_Audit/11_security_foundation.md`).
 //!
 //! Единая эвристика `redact` для трёх точек: session.jsonl (аргументы и результаты),
 //! eprintln-логи и представление секретов в UI (`mcp_list`, `list_mcp`).
@@ -246,9 +246,9 @@ pub fn redact_value(v: &Value) -> Value {
 /// где значение лежит в следующем элементе массива (argv MCP-сервера).
 pub fn redact_args(args: &[String]) -> Vec<String> {
     let mut out: Vec<String> = args.iter().map(|a| redact(a)).collect();
-    for i in 0..args.len() {
-        let a = args[i].trim_start_matches('-');
-        if args[i].starts_with('-') && is_secret_key(a) {
+    for (i, arg) in args.iter().enumerate() {
+        let a = arg.trim_start_matches('-');
+        if arg.starts_with('-') && is_secret_key(a) {
             if let Some(next) = out.get_mut(i + 1) {
                 let n = next.chars().count();
                 if n > 0 && !next.starts_with('-') && !next.starts_with("***") {

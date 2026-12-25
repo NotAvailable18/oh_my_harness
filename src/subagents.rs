@@ -423,7 +423,8 @@ impl SubagentHub {
 
     pub fn get(&self, id: &str) -> Option<SubagentInfo> {
         let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(id).and_then(|e| e.info.lock().ok().map(|i| i.clone()))
+        map.get(id)
+            .and_then(|e| e.info.lock().ok().map(|i| i.clone()))
     }
 
     fn entry(&self, id: &str) -> Result<Arc<Entry>> {
@@ -480,7 +481,9 @@ impl SubagentHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-            .ok_or_else(|| anyhow!("суб-агент «{id}»: конфиг потерян — возобновление невозможно"))?;
+            .ok_or_else(|| {
+                anyhow!("суб-агент «{id}»: конфиг потерян — возобновление невозможно")
+            })?;
         let mut cfg = cfg;
         // старый «стоп» не переносится: возобновлённый цикл стартует чистым
         entry.stop.reset();
@@ -644,7 +647,11 @@ impl SubagentHub {
             };
             // сон с просыпом на смену статуса; без таймаута — порция 250 мс,
             // иначе wait без deadline висел бы до конца хода
-            let _ = tokio::time::timeout(slept.min(Duration::from_millis(250)), entry.notify.notified()).await;
+            let _ = tokio::time::timeout(
+                slept.min(Duration::from_millis(250)),
+                entry.notify.notified(),
+            )
+            .await;
         }
     }
 
@@ -669,14 +676,26 @@ impl SubagentHub {
         name: &str,
         args: &Value,
     ) -> ToolOutcome {
-        let arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let arg = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
         let outcome = match name {
-            "spawn_subagent" => match self.spawn(parent, arg("task"), Some(arg("name")).filter(|n| !n.is_empty())) {
+            "spawn_subagent" => match self.spawn(
+                parent,
+                arg("task"),
+                Some(arg("name")).filter(|n| !n.is_empty()),
+            ) {
                 Ok(info) => format!(
                     "Суб-агент запущен: id={} имя «{}».\n\
                      Он работает в фоне. Отслеживание: subagent_status(id='{id}'); \
                      итог — subagent_wait(id='{id}', timeout_s=…). Чат — subagent_chat(id='{id}').",
-                    info.id, info.name, id = info.id
+                    info.id,
+                    info.name,
+                    id = info.id
                 ),
                 Err(e) => format!("ERROR: {e:#}"),
             },
@@ -755,7 +774,14 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
     let mut session = match Session::load(cfg.session_path.clone()) {
         Ok(s) => s,
         Err(e) => {
-            finish(&hub, &entry, &cfg, ST_FAILED, String::new(), Some(format!("не удалось открыть сессию суб-агента: {e:#}")));
+            finish(
+                &hub,
+                &entry,
+                &cfg,
+                ST_FAILED,
+                String::new(),
+                Some(format!("не удалось открыть сессию суб-агента: {e:#}")),
+            );
             return;
         }
     };
@@ -906,12 +932,19 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                 "content": out
             }));
             let _ = session.push(crate::session::tool_call_line(
-                &call.name, args.clone(), ok, 0, outcome.truncated, None,
+                &call.name,
+                args.clone(),
+                ok,
+                0,
+                outcome.truncated,
+                None,
             ));
-            if matches!(guard.see(&call.name, &args, &out), crate::loopguard::Verdict::Loop) {
+            if matches!(
+                guard.see(&call.name, &args, &out),
+                crate::loopguard::Verdict::Loop
+            ) {
                 status = ST_STOPPED.to_string();
-                result = "остановлен: цикл — тот же вызов повторяется с тем же результатом"
-                    .into();
+                result = "остановлен: цикл — тот же вызов повторяется с тем же результатом".into();
                 interrupted = true;
                 break;
             }
@@ -1185,7 +1218,10 @@ mod tests {
         assert_eq!(hub.opts().max_concurrent, 3);
         let text = hub.status_text(None);
         assert!(text.contains("максимум одновременных — 3"), "{text}");
-        assert!(text.contains("уровень рассуждений — как у основной"), "{text}");
+        assert!(
+            text.contains("уровень рассуждений — как у основной"),
+            "{text}"
+        );
         assert!(text.contains("модель — та же, что в чате"), "{text}");
         // применённые настройки видны основной модели через subagent_status
         hub.set_opts(SubagentOpts {
@@ -1205,10 +1241,7 @@ mod tests {
         let text = hub.status_text(None);
         assert!(text.contains("максимум одновременных — 5"), "{text}");
         assert!(text.contains("уровень рассуждений — high"), "{text}");
-        assert!(
-            text.contains("mdl (провайдер «Провайдер X»)"),
-            "{text}"
-        );
+        assert!(text.contains("mdl (провайдер «Провайдер X»)"), "{text}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

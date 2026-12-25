@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: ui dependencies
+        run: npm ci
+        working-directory: ui
+
+      - name: security gate
+        shell: pwsh
+        run: pwsh -ExecutionPolicy Bypass -NoProfile -File scripts/check.ps1

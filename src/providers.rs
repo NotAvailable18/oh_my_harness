@@ -505,10 +505,7 @@ pub fn context_budget(model: Option<&ModelInfo>, fallback: usize) -> usize {
             // «Максимум токенов генерации» 200000 при окне 262144 схлопывает
             // бюджет в 62k, и автосжатие начинается почти сразу. Реалистичные
             // значения (≤ win/4) вычитаются как раньше, без изменений.
-            let reserve = model
-                .and_then(|m| m.max_output)
-                .unwrap_or(0)
-                .min(win / 4);
+            let reserve = model.and_then(|m| m.max_output).unwrap_or(0).min(win / 4);
             win.saturating_sub(reserve).max(MIN_CONTEXT_BUDGET)
         }
         _ => fallback,
@@ -525,7 +522,9 @@ pub fn context_source(model: Option<&ModelInfo>) -> &'static str {
 
 impl GuiSettings {
     pub fn provider(&self) -> Option<&Provider> {
-        self.providers.iter().find(|p| p.id == self.active_provider && p.enabled)
+        self.providers
+            .iter()
+            .find(|p| p.id == self.active_provider && p.enabled)
     }
 
     /// Модель, которая реально будет использована в этом тре.
@@ -618,7 +617,7 @@ impl GuiSettings {
             audio: model.and_then(|m| m.audio).unwrap_or(false),
             stt: self.stt.clone(),
             web: self.web.clone(),
-            stop: stop,
+            stop,
             profile_id: profile
                 .map(|x| x.id.clone())
                 .unwrap_or_else(|| self.profile_id.clone()),
@@ -829,9 +828,11 @@ mod tests {
             .join("test-tmp")
             .join("settings");
         std::fs::create_dir_all(&root).ok();
-        let mut s = GuiSettings::default();
-        s.fake = true;
-        s.selected_model = Some("scripted-1".into());
+        let s = GuiSettings {
+            fake: true,
+            selected_model: Some("scripted-1".into()),
+            ..Default::default()
+        };
         save_settings(&root, &s).unwrap();
         let loaded = load_settings(&root);
         assert!(loaded.fake);
@@ -853,37 +854,39 @@ mod tests {
         // и чат утверждает, что модель «не принимает» картинки
         let mut vision_model = ModelInfo::new("vision-x");
         vision_model.images = Some(true);
-        let mut s = GuiSettings::default();
-        s.providers = vec![
-            Provider {
-                id: "text".into(),
-                name: "Text".into(),
-                base_url: "http://x/v1".into(),
-                api_key: Some("k".into()),
-                api_key_env: None,
-                models: vec![ModelInfo::new("text-only")],
-                selected_model: Some("text-only".into()),
-                send_images: None,
-                protocol: "openai".into(),
-                kind: None,
-                enabled: true,
-            },
-            Provider {
-                id: "vision".into(),
-                name: "Vision".into(),
-                base_url: "http://y/v1".into(),
-                api_key: Some("k".into()),
-                api_key_env: None,
-                models: vec![vision_model],
-                selected_model: Some("vision-x".into()),
-                send_images: None,
-                protocol: "openai".into(),
-                kind: None,
-                enabled: true,
-            },
-        ];
-        s.active_provider = "text".into();
-        s.selected_model = Some("vision-x".into());
+        let s = GuiSettings {
+            providers: vec![
+                Provider {
+                    id: "text".into(),
+                    name: "Text".into(),
+                    base_url: "http://x/v1".into(),
+                    api_key: Some("k".into()),
+                    api_key_env: None,
+                    models: vec![ModelInfo::new("text-only")],
+                    selected_model: Some("text-only".into()),
+                    send_images: None,
+                    protocol: "openai".into(),
+                    kind: None,
+                    enabled: true,
+                },
+                Provider {
+                    id: "vision".into(),
+                    name: "Vision".into(),
+                    base_url: "http://y/v1".into(),
+                    api_key: Some("k".into()),
+                    api_key_env: None,
+                    models: vec![vision_model],
+                    selected_model: Some("vision-x".into()),
+                    send_images: None,
+                    protocol: "openai".into(),
+                    kind: None,
+                    enabled: true,
+                },
+            ],
+            active_provider: "text".into(),
+            selected_model: Some("vision-x".into()),
+            ..Default::default()
+        };
         let m = s
             .active_model()
             .expect("модель находится по всем провадерам");

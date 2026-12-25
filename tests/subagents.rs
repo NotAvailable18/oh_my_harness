@@ -5,7 +5,7 @@
 use harness::config::Config;
 use harness::subagents::{SubagentHub, SubagentOpts, ST_DONE, ST_RUNNING};
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,16 +20,16 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn cfg_for(dir: &PathBuf, allowed: Vec<&str>) -> Config {
+fn cfg_for(dir: &Path, allowed: Vec<&str>) -> Config {
     Config {
         extra_system: None,
         name: "Test".into(),
         base_url: "http://unused.invalid/v1".into(),
         model: "scripted".into(),
         api_key: "local".into(),
-        workspace: dir.clone(),
+        workspace: dir.to_path_buf(),
         session_path: dir.join("main.jsonl"),
-        media_dir: dir.clone(),
+        media_dir: dir.to_path_buf(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
         auto_compact: false,
@@ -59,8 +59,8 @@ fn cfg_for(dir: &PathBuf, allowed: Vec<&str>) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     }
 }
 
@@ -68,11 +68,17 @@ language: None,
 async fn wait_done(hub: &SubagentHub, id: &str) -> String {
     let t0 = Instant::now();
     loop {
-        let text = hub.wait(id, Some(Duration::from_secs(2)), None).await.unwrap();
+        let text = hub
+            .wait(id, Some(Duration::from_secs(2)), None)
+            .await
+            .unwrap();
         if !text.starts_with("TIMEOUT") {
             return text;
         }
-        assert!(t0.elapsed() < Duration::from_secs(30), "суб-агент так и не завершился");
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "суб-агент так и не завершился"
+        );
     }
 }
 
@@ -117,7 +123,9 @@ async fn parent_message_is_delivered_and_heard() {
     let hub = Arc::new(SubagentHub::new(dir.join("subagents")));
     let cfg = cfg_for(&dir, vec!["write_file"]);
 
-    let info = hub.spawn(&cfg, "выполни задачу".into(), Some("отчётчик".into())).unwrap();
+    let info = hub
+        .spawn(&cfg, "выполни задачу".into(), Some("отчётчик".into()))
+        .unwrap();
     assert_eq!(info.name, "отчётчик");
     // сообщение сразу после запуска: fake-цикл успевает принять его до итога
     hub.send(&info.id, "учти: отчитайся словами «сообщение принято»")
@@ -161,7 +169,11 @@ async fn status_text_tracks_everything_and_registry_survives_restart() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, info.id);
     assert_eq!(items[0].status, ST_DONE);
-    assert!(items[0].result.clone().unwrap_or_default().contains("задача выполнена"));
+    assert!(items[0]
+        .result
+        .clone()
+        .unwrap_or_default()
+        .contains("задача выполнена"));
     // registry.json валиден и содержит карточку
     let raw = std::fs::read_to_string(dir.join("subagents").join("registry.json")).unwrap();
     let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -185,7 +197,10 @@ async fn send_to_finished_and_unknown_ids_are_rejected() {
         "завершённому сообщение не уходит: {e:#}"
     );
     let e = hub.send("sub-нет-такого", "текст").unwrap_err();
-    assert!(format!("{e:#}").contains("не найден"), "неизвестный id: {e:#}");
+    assert!(
+        format!("{e:#}").contains("не найден"),
+        "неизвестный id: {e:#}"
+    );
     // stop по завершённому — не ошибка, просто «уже не исполняется»
     assert!(!hub.stop(&info.id).unwrap());
     // пустая задача не запускается
@@ -219,7 +234,10 @@ async fn wait_is_interrupted_by_the_turn_stop_flag() {
             assert_eq!(s, "stopped");
             break;
         }
-        assert!(t0.elapsed() < Duration::from_secs(30), "суб-агент не остановился");
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "суб-агент не остановился"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 

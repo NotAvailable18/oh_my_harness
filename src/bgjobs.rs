@@ -14,10 +14,10 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 /// Статусы фоновой задачи в реестре.
@@ -92,15 +92,12 @@ pub fn init(data_dir: &Path) {
 }
 
 fn registry_path() -> PathBuf {
-    REG_PATH
-        .get()
-        .cloned()
-        .unwrap_or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|e| e.parent().map(|p| p.join("bgjobs.json")))
-                .unwrap_or_else(|| PathBuf::from("bgjobs.json"))
-        })
+    REG_PATH.get().cloned().unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.join("bgjobs.json")))
+            .unwrap_or_else(|| PathBuf::from("bgjobs.json"))
+    })
 }
 
 /// Записать реестр на диск: tmp → rename, чтобы вылет в момент записи не оставил
@@ -186,11 +183,20 @@ fn load_into(path: &Path) {
     // новые id не должны столкнуться с восстановленными: сеем счётчик по максимальному суффиксу
     let mut max_seq = 0u32;
     for info in infos {
-        if let Some(n) = info.id.rsplit('-').next().and_then(|s| s.parse::<u32>().ok()) {
+        if let Some(n) = info
+            .id
+            .rsplit('-')
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+        {
             max_seq = max_seq.max(n);
         }
         let info = restore_info(info);
-        map.entry(info.id.clone()).or_insert(Rec { info, child: None, job: None });
+        map.entry(info.id.clone()).or_insert(Rec {
+            info,
+            child: None,
+            job: None,
+        });
     }
     drop(map);
     let mut s = seq().lock().unwrap_or_else(|e| e.into_inner());
@@ -223,11 +229,7 @@ pub fn spawn_with_env(
     let id = {
         let mut s = seq().lock().unwrap_or_else(|e| e.into_inner());
         *s += 1;
-        format!(
-            "bg-{}-{}",
-            chrono::Local::now().format("%Y%m%d-%H%M%S"),
-            s
-        )
+        format!("bg-{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), s)
     };
     let log = dir.join(format!("{id}.log"));
     let logf = std::fs::File::create(&log).with_context(|| format!("create {}", log.display()))?;
@@ -268,9 +270,9 @@ pub fn spawn_with_env(
     cmd.stderr(Stdio::from(logf.try_clone()?));
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: без моргающей консоли
-    // Этап 3: job-объект создаём ДО spawn: членство в job потомки наследуют в
-    // момент создания процесса, поэтому привязка должна случиться до первого
-    // внука. На не-Windows — заглушка (no-op).
+                                     // Этап 3: job-объект создаём ДО spawn: членство в job потомки наследуют в
+                                     // момент создания процесса, поэтому привязка должна случиться до первого
+                                     // внука. На не-Windows — заглушка (no-op).
     let job = crate::job::JobHandle::create();
     let child = cmd
         .spawn()
@@ -291,7 +293,14 @@ pub fn spawn_with_env(
     };
     {
         let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(id, Rec { info: info.clone(), child: Some(child), job });
+        map.insert(
+            id,
+            Rec {
+                info: info.clone(),
+                child: Some(child),
+                job,
+            },
+        );
         save_registry_locked(&map);
     }
     Ok(info)
@@ -371,7 +380,9 @@ pub fn list() -> Vec<BgJobInfo> {
 pub fn stop(id: &str) -> Result<bool> {
     let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
     if !map.contains_key(id) {
-        return Err(anyhow!("фоновая задача «{id}» не найдена; список — bg_list"));
+        return Err(anyhow!(
+            "фоновая задача «{id}» не найдена; список — bg_list"
+        ));
     }
     let changed = {
         let rec = map.get_mut(id).expect("проверено выше");
@@ -450,12 +461,15 @@ pub fn stop(id: &str) -> Result<bool> {
 
 /// Статус + лог задачи текстом (для инструмента `bg_output` и GUI).
 pub fn output(id: &str, tail_lines: Option<usize>) -> Result<String> {
-    let info = get(id).ok_or_else(|| anyhow!("фоновая задача «{id}» не найдена; список — bg_list"))?;
+    let info =
+        get(id).ok_or_else(|| anyhow!("фоновая задача «{id}» не найдена; список — bg_list"))?;
     let mut head = format!(
         "[задача {}] {} | pid: {} | запущена: {}",
         info.id,
         info.status,
-        info.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".into()),
+        info.pid
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "—".into()),
         info.started_at
     );
     if let Some(code) = info.exit_code {
@@ -471,7 +485,10 @@ pub fn output(id: &str, tail_lines: Option<usize>) -> Result<String> {
             let from = lines.len().saturating_sub(n);
             let mut s = String::new();
             if lines.len() > n {
-                s.push_str(&format!("(показаны последние {n} строк из {})\n", lines.len()));
+                s.push_str(&format!(
+                    "(показаны последние {n} строк из {})\n",
+                    lines.len()
+                ));
             }
             s.push_str(&lines[from..].join("\n"));
             s
@@ -479,7 +496,10 @@ pub fn output(id: &str, tail_lines: Option<usize>) -> Result<String> {
         None => text,
     };
     if body.chars().count() > OUTPUT_CAP {
-        let tail: String = body.chars().skip(body.chars().count() - OUTPUT_CAP).collect();
+        let tail: String = body
+            .chars()
+            .skip(body.chars().count() - OUTPUT_CAP)
+            .collect();
         body = format!("(…обрезано до последних {OUTPUT_CAP} символов…)\n{tail}");
     }
     if body.trim().is_empty() {
@@ -524,7 +544,9 @@ pub fn exec_tool(name: &str, args: &Value, root: &Path, log_dir: &Path) -> Resul
                      Вывод: bg_output(id='{}', tail_lines?); список: bg_list; \
                      остановка: bg_stop(id='{}').\nЛог: {}",
                     info.id,
-                    info.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".into()),
+                    info.pid
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
                     info.id,
                     info.id,
                     info.log_path
@@ -537,7 +559,10 @@ pub fn exec_tool(name: &str, args: &Value, root: &Path, log_dir: &Path) -> Resul
             if id.is_empty() {
                 return Ok("ERROR: укажи id задачи (список — bg_list)".to_string());
             }
-            let tail = args.get("tail_lines").and_then(Value::as_u64).map(|v| v as usize);
+            let tail = args
+                .get("tail_lines")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
             match output(&id, tail) {
                 Ok(text) => Ok(text),
                 Err(e) => Ok(format!("ERROR: {e:#}")),
@@ -620,7 +645,10 @@ mod tests {
         assert_eq!(done.status, ST_DONE, "код возврата 0 → done");
         let text = output(&info.id, None).unwrap();
         assert!(text.contains("hello-bg-test"), "лог содержит вывод: {text}");
-        assert!(text.contains(&info.id) && text.contains(&done.status), "шапка статуса: {text}");
+        assert!(
+            text.contains(&info.id) && text.contains(&done.status),
+            "шапка статуса: {text}"
+        );
         // задача видна в списке
         assert!(list().iter().any(|i| i.id == info.id));
         std::fs::remove_dir_all(&dir).ok();
@@ -688,7 +716,7 @@ mod tests {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             loop {
                 if let Ok(text) = std::fs::read_to_string(&pidfile) {
-                    if let Some(pid) = text.trim().parse::<u32>().ok() {
+                    if let Ok(pid) = text.trim().parse::<u32>() {
                         break pid;
                     }
                 }
@@ -717,7 +745,10 @@ mod tests {
     #[test]
     fn safety_and_empty_rejected() {
         let dir = scratch("safety");
-        assert!(spawn(&dir, &dir, "rm -rf /", None).is_err(), "стоп-лист общий с exec");
+        assert!(
+            spawn(&dir, &dir, "rm -rf /", None).is_err(),
+            "стоп-лист общий с exec"
+        );
         assert!(spawn(&dir, &dir, "   ", None).is_err(), "пустая команда");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -726,7 +757,13 @@ mod tests {
     fn exec_tool_dispatch() {
         let dir = scratch("dispatch");
         // bg_exec → ответ с id; bg_list → карточка; bg_stop → остановка
-        let t = exec_tool("bg_exec", &json!({"command": "echo dispatch-ok"}), &dir, &dir).unwrap();
+        let t = exec_tool(
+            "bg_exec",
+            &json!({"command": "echo dispatch-ok"}),
+            &dir,
+            &dir,
+        )
+        .unwrap();
         assert!(t.contains("Фоновая задача запущена"), "{t}");
         let id = t
             .split("id=")
@@ -739,9 +776,15 @@ mod tests {
         let o = exec_tool("bg_output", &json!({"id": id}), &dir, &dir).unwrap();
         assert!(o.contains("dispatch-ok") || o.contains(ST_RUNNING), "{o}");
         let s = exec_tool("bg_stop", &json!({"id": id}), &dir, &dir).unwrap();
-        assert!(s.contains("остановлена") || s.contains("уже не исполняется"), "{s}");
+        assert!(
+            s.contains("остановлена") || s.contains("уже не исполняется"),
+            "{s}"
+        );
         let e = exec_tool("bg_output", &json!({"id": "bg-x"}), &dir, &dir).unwrap();
-        assert!(e.contains("ERROR"), "неизвестный id — ERROR, не паника: {e}");
+        assert!(
+            e.contains("ERROR"),
+            "неизвестный id — ERROR, не паника: {e}"
+        );
         let e2 = exec_tool("bg_чепуха", &json!({}), &dir, &dir).unwrap_err();
         assert!(format!("{e2:#}").contains("неизвестный инструмент"));
         std::fs::remove_dir_all(&dir).ok();
@@ -760,7 +803,10 @@ mod tests {
         // файл реестра на диске: задача есть, статус завершён
         let raw = std::fs::read_to_string(&reg).expect("реестр записан на диск");
         let parsed: Vec<BgJobInfo> = serde_json::from_str(&raw).unwrap();
-        let card = parsed.iter().find(|i| i.id == info.id).expect("задача в реестре");
+        let card = parsed
+            .iter()
+            .find(|i| i.id == info.id)
+            .expect("задача в реестре");
         assert_eq!(card.status, ST_DONE);
         assert!(card.log_path.ends_with(".log"));
 
@@ -776,7 +822,10 @@ mod tests {
         alive.status = ST_RUNNING.to_string();
         alive.pid = Some(std::process::id()); // тестовый процесс жив
         let restored2 = restore_info(alive);
-        assert_eq!(restored2.status, ST_RUNNING, "живой процесс → сирота running");
+        assert_eq!(
+            restored2.status, ST_RUNNING,
+            "живой процесс → сирота running"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

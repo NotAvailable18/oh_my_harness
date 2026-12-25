@@ -5,7 +5,7 @@ use harness::agent::{run_turn, StreamEvent};
 use harness::config::Config;
 use harness::metrics::TurnStats;
 use harness::session::Session;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -17,7 +17,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn cfg(dir: &PathBuf, rounds: usize) -> Config {
+fn cfg(dir: &Path, rounds: usize) -> Config {
     Config {
         extra_system: None,
         name: "Test".into(),
@@ -26,7 +26,7 @@ fn cfg(dir: &PathBuf, rounds: usize) -> Config {
         api_key: "local".into(),
         workspace: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         session_path: dir.join("s.jsonl"),
-        media_dir: dir.clone(),
+        media_dir: dir.to_path_buf(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
         auto_compact: true,
@@ -56,8 +56,8 @@ fn cfg(dir: &PathBuf, rounds: usize) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     }
 }
 
@@ -128,9 +128,12 @@ async fn round_cap_ends_with_a_text_only_wrap_up() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn default_round_budget_is_enough_for_a_docs_build() {
-    // раньше лимит 12 заканчивался на середине «собери информацию о проекте»
-    assert!(harness::config::DEFAULT_MAX_ROUNDS >= 24);
-    assert!(harness::config::DEFAULT_MAX_ROUNDS >= harness::projectinfo::DOCS_ROUNDS);
+    // раньше лимит 12 заканчивался на середине «собери информацию о проекте»;
+    // const-блок: если константы понизят в будущем, тест не соберётся
+    const {
+        assert!(harness::config::DEFAULT_MAX_ROUNDS >= 24);
+        assert!(harness::config::DEFAULT_MAX_ROUNDS >= harness::projectinfo::DOCS_ROUNDS);
+    };
     let dir = scratch("docs-rounds");
     let cfg = cfg(&dir, 12);
     // GUI не может дать меньше, чем просит сборка документации

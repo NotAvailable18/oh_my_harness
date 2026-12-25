@@ -3,17 +3,7 @@ use crate::tools;
 
 /// Буллит пропкта про карточки GenUI. Отдельная константа: внутри literal'а
 /// формат-строки фигурные скобки пришлось бы удваивать, здесь их не экранируем.
-const GENU_RULES: &str = concat!(
-    "- Структурируй ответы: сравнения, числа, шаги, статусы, риски — карточками в fence-блоке\n\
-     ```moh-ui с JSON-спекой {\"items\":[…]} (GUI рисует карточки, консоль показывает как есть).\n\
-     Типы: text{content}, callout{tone,content,title?}, list{items}, table{columns,rows},\n\
-     keyvalue{pairs:[{key,value}]}, stat{label,value,delta?}, progress{value,label?},\n\
-     badge{label,tone?}, steps{steps:[{title,desc?}]}, timeline{items:[{title,desc?,time?}]},\n\
-     divider{label?}, code{code,lang?}, link{label,href}, chart{kind:bars|line|donut,data:[{label,value}]},\n\
-     plot{series:[{expr}],xMin?,xMax?}, svg{code}, quiz{question,options:[{label,correct?}]},\n\
-     button/input/select/checkbox/radio/switch/slider/textarea/submit{…} — интерактив, только\n\
-     когда нужен ввод пользователя; JSON строгий, внутри текстовых полей без markdown и вложенных fence.\n",
-);
+const GENU_RULES: &str = "- Структурируй ответы: сравнения, числа, шаги, статусы, риски — карточками в fence-блоке\n```moh-ui с JSON-спекой {\"items\":[…]} (GUI рисует карточки, консоль показывает как есть).\nТипы: text{content}, callout{tone,content,title?}, list{items}, table{columns,rows},\nkeyvalue{pairs:[{key,value}]}, stat{label,value,delta?}, progress{value,label?},\nbadge{label,tone?}, steps{steps:[{title,desc?}]}, timeline{items:[{title,desc?,time?}]},\ndivider{label?}, code{code,lang?}, link{label,href}, chart{kind:bars|line|donut,data:[{label,value}]},\nplot{series:[{expr}],xMin?,xMax?}, svg{code}, quiz{question,options:[{label,correct?}]},\nbutton/input/select/checkbox/radio/switch/slider/textarea/submit{…} — интерактив, только\nкогда нужен ввод пользователя; JSON строгий, внутри текстовых полей без markdown и вложенных fence.\n";
 
 /// Identity + task + workspace context. Deliberately ~1k tokens, not 14k:
 /// tool schemas travel separately in the `tools` parameter.
@@ -59,10 +49,7 @@ pub fn build_system_prompt(cfg: &Config) -> String {
     let tools_line = if note.is_empty() {
         format!("Allowed tools: {}.{sub_note}", allowed.join(", "))
     } else {
-        format!(
-            "Allowed tools: {}.\n{note}{sub_note}",
-            allowed.join(", ")
-        )
+        format!("Allowed tools: {}.\n{note}{sub_note}", allowed.join(", "))
     };
 
     let body = match cfg.profile_prompt.as_deref() {
@@ -204,11 +191,14 @@ mod tests {
         let mut c = cfg(None, vec![]);
         assert!(!build_system_prompt(&c).contains("spawn_subagent"));
         let dir = std::env::temp_dir().join(format!("moh-prompt-sub-{}", std::process::id()));
-        c.subagents = Some(std::sync::Arc::new(
-            crate::subagents::SubagentHub::new(dir.clone()),
-        ));
+        c.subagents = Some(std::sync::Arc::new(crate::subagents::SubagentHub::new(
+            dir.clone(),
+        )));
         let p = build_system_prompt(&c);
-        assert!(p.contains("spawn_subagent"), "модель знает про делегирование");
+        assert!(
+            p.contains("spawn_subagent"),
+            "модель знает про делегирование"
+        );
         assert!(p.contains("subagent_chat"));
         std::fs::remove_dir_all(&dir).ok();
     }

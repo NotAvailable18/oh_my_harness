@@ -7,7 +7,7 @@ use harness::config::Config;
 use harness::loopguard::DEFAULT_LOOP_REPEATS;
 use harness::metrics::TurnStats;
 use harness::session::Session;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -19,7 +19,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn cfg(dir: &PathBuf, rounds: usize, repeats: usize) -> Config {
+fn cfg(dir: &Path, rounds: usize, repeats: usize) -> Config {
     Config {
         extra_system: None,
         name: "Test".into(),
@@ -28,7 +28,7 @@ fn cfg(dir: &PathBuf, rounds: usize, repeats: usize) -> Config {
         api_key: "local".into(),
         workspace: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
         session_path: dir.join("s.jsonl"),
-        media_dir: dir.clone(),
+        media_dir: dir.to_path_buf(),
         temp_dir: dir.join("temp"),
         context_budget_tokens: 8_000,
         auto_compact: true,
@@ -58,8 +58,8 @@ fn cfg(dir: &PathBuf, rounds: usize, repeats: usize) -> Config {
         responder: harness::ask::Responder::Event,
         skills: None,
         subagents: None,
-extra_tools: None,
-language: None,
+        extra_tools: None,
+        language: None,
     }
 }
 

@@ -532,8 +532,8 @@ mod tests {
         std::fs::write(root.join(dir).join("SKILL.md"), content).unwrap();
     }
 
-    fn root_of(p: &PathBuf) -> &Path {
-        p.as_path()
+    fn root_of(p: &Path) -> &Path {
+        p
     }
 
     const GOOD: &str = "---\nname: git-workflow\ndescription: Как вести ветки и коммиты\nrequires_tools: [run_cmd]\n---\n\n# Git workflow\n1. Ветки feature/*\n2. Коммиты через Conventional Commits\n";

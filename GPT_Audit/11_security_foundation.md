@@ -206,6 +206,24 @@ serde_json 1.0.154 (RUSTSEC-2026-0649/-0650 stack-overflow/-0659), chrono
 
 ## Этап 5. CI и автоматические проверки (P1, можно параллельно)
 
+**Статус: реализовано 25.12.2026.** Гейт — `scripts/check.ps1`: одна команда,
+10 шагов (fmt/clippy/test для обоих workspace, vitest + tsc для ui, audit обоих
+Cargo.lock), exit 0 на чистом дереве, сводка проваленных шагов при exit 1.
+CI — `.github/workflows/ci.yml`, делегирует той же команде (раннера GitHub
+есть в remote). Документ по запуску — `12_zapusk.md` (в контракте назван
+`04_zapusk.md`, но нумерация 00–11 занята — отклонение).
+
+Разбор warning'ов: 23 clippy-warning + unrformatted файлы → 0 в обоих
+workspace (`clippy --fix` + ручные правки: инициализаторы структур с
+`..Default::default()`, `enumerate()`, `sort_by_key`, литеральные паттерны в
+match вместо guards, const-блоки для ассертов-констант, `#[allow]` на
+`fileindex::walk` (рекурсия) и `main::run_text` (11 IPC-аргументов)).
+`cargo audit`: root — исключение chrono RUSTSEC-2026-0543 (фикса нет);
+src-tauri — serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649/-0650/-0659),
+остались 11 неблокирующих warnings (unmaintained/yanked/unsound glib —
+Linux-зависимости tauri). Приёмка: гейт exit 0 (root tests, src-tauri 62,
+ui 257, tsc, оба audit).
+
 **Текущее состояние.** CI нет вообще; 23 clippy-warning, 23 unrformatted файла,
 падающий тест живут в master.
 

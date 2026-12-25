@@ -252,9 +252,9 @@ pub fn set_session_profile(
     let existing = raw
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .find(|v| crate::session::is_meta(v));
+        .find(crate::session::is_meta);
     let line = crate::session::patch_meta(existing.as_ref(), Some(profile), None, None, None);
-    std::fs::write(&path, format!("{}\n", line.to_string()))?;
+    std::fs::write(&path, format!("{}\n", line))?;
     Ok(true)
 }
 
@@ -570,7 +570,7 @@ pub fn list_archived_sessions(data_root: &Path, ws: &Workspace) -> Result<Vec<Se
             out.push(session_meta(&p)?);
         }
     }
-    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    out.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
     Ok(out)
 }
 
@@ -604,7 +604,7 @@ pub fn create_session(
         &path,
         format!(
             "{}\n",
-            crate::session::meta_line(profile, provider, model, title.as_deref()).to_string()
+            crate::session::meta_line(profile, provider, model, title.as_deref())
         ),
     )?;
     // GUI-клиенты (десктоп и телефон) обновляют списки сессий без ожидания хода:
@@ -651,11 +651,11 @@ pub fn set_session_model(
     let first_meta = lines
         .next()
         .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| crate::session::is_meta(v));
+        .filter(crate::session::is_meta);
     let patched =
         crate::session::patch_meta(first_meta.as_ref(), None, Some(provider), Some(model), None);
     let rest: String = lines.map(|l| format!("{l}\n")).collect();
-    std::fs::write(&path, format!("{}\n{}", patched.to_string(), rest))?;
+    std::fs::write(&path, format!("{}\n{}", patched, rest))?;
     Ok(true)
 }
 
@@ -683,11 +683,11 @@ pub fn set_session_subagents(
     let first_meta = lines
         .next()
         .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| crate::session::is_meta(v));
+        .filter(crate::session::is_meta);
     let mut patched = crate::session::patch_meta(first_meta.as_ref(), None, None, None, None);
     patched["subagents"] = serde_json::Value::Bool(enabled);
     let rest: String = lines.map(|l| format!("{l}\n")).collect();
-    std::fs::write(&path, format!("{}\n{}", patched.to_string(), rest))?;
+    std::fs::write(&path, format!("{}\n{}", patched, rest))?;
     Ok(true)
 }
 
@@ -739,7 +739,11 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
             if let Some(c) = v.get("content").and_then(serde_json::Value::as_str) {
                 // короткое название: максимум 20 символов, длинное — с многоточием
                 let t: String = c.trim().chars().take(20).collect();
-                title = if c.trim().chars().count() > 20 { format!("{t}…") } else { t };
+                title = if c.trim().chars().count() > 20 {
+                    format!("{t}…")
+                } else {
+                    t
+                };
             }
         }
     }
@@ -790,7 +794,7 @@ pub fn list_sessions(data_root: &Path, ws: &Workspace) -> Result<Vec<SessionMeta
             }
         }
     }
-    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    out.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
     Ok(out)
 }
 

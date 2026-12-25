@@ -757,7 +757,11 @@ mod tests {
             .join("target/test-tmp/timeline-att");
         let media = dir.join("media");
         std::fs::create_dir_all(&media).unwrap();
-        std::fs::write(media.join("20260101-000000.000_pic.png"), [137u8, 80, 78, 71]).unwrap();
+        std::fs::write(
+            media.join("20260101-000000.000_pic.png"),
+            [137u8, 80, 78, 71],
+        )
+        .unwrap();
 
         let msgs = vec![
             json!({"role": "user", "content": "прикрепи картинку"}),
@@ -938,12 +942,14 @@ mod tests {
             meta_line("codex", None, None, None),
             json!({"role": "user", "content": "вопрос"}),
         ];
-        let mut live = crate::metrics::TurnStats::default();
-        live.turn_id = 1;
-        live.partial = true;
-        live.rounds = 1;
-        live.prompt_tokens = 900;
-        live.completion_tokens = 120;
+        let mut live = crate::metrics::TurnStats {
+            turn_id: 1,
+            partial: true,
+            rounds: 1,
+            prompt_tokens: 900,
+            completion_tokens: 120,
+            ..Default::default()
+        };
         msgs.push(turn_stats_line(&live)); // метрика после первого раунда
         live.rounds = 2;
         live.prompt_tokens = 1800;
