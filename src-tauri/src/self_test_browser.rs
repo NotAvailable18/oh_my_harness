@@ -97,7 +97,6 @@ mod job {
         affinity: usize,
         priority_class: u32,
         scheduling_class: u32,
-        _pad3: u32,
     }
 
     #[repr(C)]
@@ -154,7 +153,6 @@ mod job {
                             affinity: 0,
                             priority_class: 0,
                             scheduling_class: 0,
-                            _pad3: 0,
                         },
                         io_counters: [0; 6],
                         process_memory_limit: 0,

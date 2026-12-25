@@ -527,6 +527,9 @@ pub async fn run_turn(
                     &cfg.stt,
                     &cfg.web,
                     session_id.as_deref(),
+                    // Этап 3: stop во время исполняющегося exec убивает дерево
+                    // процессов и возвращает cancelled (а не timed out / успех).
+                    Some(&cfg.stop),
                 )
                 .await
                 {

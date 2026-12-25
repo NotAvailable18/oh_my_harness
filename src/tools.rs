@@ -76,7 +76,7 @@ pub fn schemas() -> Value {
         }},
         {"type": "function", "function": {
             "name": "bg_stop",
-            "description": "Остановить фоновую задачу: убивает всё дерево процессов (Windows: taskkill /T /F). \
+            "description": "Остановить фоновую задачу: убивает всё дерево процессов (Windows: job object KILL_ON_JOB_CLOSE; сироты после перезапуска — taskkill). \
      Возврат: остановлена или уже не исполняется.",
             "parameters": {"type": "object", "properties": {
                 "id": {"type": "string"}
@@ -686,13 +686,15 @@ pub async fn execute_in_out(
 ) -> Result<ToolOutcome> {
     // без отдельной media_dir: temp/ покрывает оба случая (тесты и старый вызов)
     execute_in_out_session(
-        root, out_dir, out_dir, out_prefix, name, args, stt, web, None,
+        root, out_dir, out_dir, out_prefix, name, args, stt, web, None, None,
     )
     .await
 }
 
 /// То же, но с id текущей сессии — нужно plan-инструментам (план принадлежит сессии).
 /// `media_dir` — папка данных проекта: `transcribe` читает оттуда `media/*.wav`.
+/// `stop` — флаг отмены хода (этап 3): исполняющийся `exec` прерывается по нему,
+/// дерево процессов убивается job-объектом, результат — cancelled.
 #[allow(clippy::too_many_arguments)] // настройки STT и поиска идут параметрами, как в agent.rs
 pub async fn execute_in_out_session(
     root: &Path,
@@ -704,6 +706,7 @@ pub async fn execute_in_out_session(
     stt: &crate::stt::SttSettings,
     web: &crate::websearch::WebSettings,
     session_id: Option<&str>,
+    stop: Option<&crate::cancel::StopRef>,
 ) -> Result<ToolOutcome> {
     // Список проектов (реестр GUI): для выбора workspace_path при создании задач.
     if name == "project_list" {
@@ -953,12 +956,22 @@ pub async fn execute_in_out_session(
             // консоль PowerShell/иначе не моргает перед агентом: окно не создаём
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            // Этап 3: Job Object — по таймауту/отмене ОС убивает ВСЁ дерево
+            // (kill_on_drop убивает только шелл, внуки под pwsh переживали).
+            // Хендл закрывается Drop-ом в конце ветки: по успеху доживают внуки,
+            // по таймауту/отмене дерево гибнет сразу, без taskkill.
+            #[cfg(windows)]
+            let job = crate::job::JobHandle::create();
             // Потоковый читатель: храним максимум MAX_OUTPUT_BYTES на поток, остальное
             // дренируем и выбрасываем — дочерний процесс не блокируется на переполненном
-            // пайпе и завершается штатно (таймаут — как раньше, через kill_on_drop).
+            // пайпе и завершается штатно.
             let mut child = cmd
                 .spawn()
                 .with_context(|| format!("spawn failed: {} ({})", command, prog))?;
+            #[cfg(windows)]
+            if let (Some(j), Some(pid)) = (&job, child.id()) {
+                j.assign(pid);
+            }
             let out_pipe = child
                 .stdout
                 .take()
@@ -967,7 +980,7 @@ pub async fn execute_in_out_session(
                 .stderr
                 .take()
                 .ok_or_else(|| anyhow!("no stderr pipe"))?;
-            let (out_b, err_b, status) =
+            let wait_fut =
                 tokio::time::timeout(Duration::from_secs(timeout as u64), async move {
                     let mut child = child;
                     let (a, b) = tokio::join!(
@@ -976,9 +989,37 @@ pub async fn execute_in_out_session(
                     );
                     let st = child.wait().await.context("wait for child process")?;
                     anyhow::Ok((a, b, st))
-                })
-                .await
-                .map_err(|_| anyhow!("exec timed out after {}s: {}", timeout, command))??;
+                });
+            // Этап 3: stop во время исполняющегося exec. StopFlag — AtomicBool,
+            // канала нет: опрос 100 мс (acceptance — ≤ 2 с до статуса cancelled).
+            let stop_fut = async {
+                match stop {
+                    Some(s) => loop {
+                        if s.stopped() {
+                            return true;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    },
+                    None => std::future::pending::<bool>().await,
+                }
+            };
+            let (out_b, err_b, status) = tokio::select! {
+                r = wait_fut => match r {
+                    Ok(inner) => inner?,
+                    Err(_) => return Err(anyhow!("exec timed out after {}s: {}", timeout, command)),
+                },
+                _cancelled = stop_fut => {
+                    // Отмена: wait_fut дропается вместе с child (kill_on_drop гасит
+                    // шелл), хендл job-а закрывается Drop-ом — ОС снимает дерево.
+                    // Возвращаем cancelled: НЕ timed out и НЕ успех.
+                    return Ok(ToolOutcome {
+                        text: format!(
+                            "cancelled: ход остановлен пользователем; дерево процессов убито через job object (команда: {command})"
+                        ),
+                        truncated: false,
+                    });
+                }
+            };
             let byte_truncated = out_b.1 || err_b.1;
             let mut text = decode_console(&trim_partial_utf8(out_b.0, out_b.1));
             let err = decode_console(&trim_partial_utf8(err_b.0, err_b.1));
@@ -1687,6 +1728,92 @@ mod tests {
         assert_eq!(allowed_names(&["nope".to_string()]), Vec::<String>::new());
     }
 
+    /// Этап 3 (acceptance): stop во время исполняющегося exec → «cancelled»
+    /// (НЕ timed out, НЕ успех), дерево процессов убивается job-объектом:
+    /// внук (cmd → ping) исчезает по PID в течение 2 с.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn exec_stop_returns_cancelled_and_kills_tree() {
+        use std::os::windows::process::CommandExt;
+        fn pid_alive(pid: u32) -> bool {
+            let Ok(out) = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .creation_flags(0x0800_0000)
+                .output()
+            else {
+                return false;
+            };
+            String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-tmp/execstop");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let pidfile = dir.join("tree_pid.txt");
+        // Шелл поднимает cmd → ping -t (внук, не заканчивается никогда) и
+        // блокируется на Wait-Process; PID внука пишет в файл сразу.
+        let command = format!(
+            "$p = Start-Process cmd.exe -ArgumentList '/c ping -t 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content '{}' $p.Id; Wait-Process -Id $p.Id",
+            pidfile.display()
+        );
+        let stop = crate::cancel::stop_ref();
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            // PowerShell стартует ~0.3–1 с: даём шеллу время запустить cmd и
+            // записать PID внука, иначе stop убьёт дерево до Set-Content.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            flag.stop();
+        });
+        let t0 = std::time::Instant::now();
+        let outcome = execute_in_out_session(
+            &dir,
+            &dir,
+            &dir,
+            "temp",
+            "exec",
+            &json!({"command": command, "timeout_s": 60, "shell": "powershell"}),
+            &crate::stt::SttSettings::default(),
+            &crate::websearch::WebSettings::default(),
+            None,
+            Some(&stop),
+        )
+        .await
+        .unwrap();
+        let elapsed = t0.elapsed();
+        assert!(
+            outcome.text.starts_with("cancelled"),
+            "ожидали cancelled, получили: {}",
+            outcome.text
+        );
+        // Не ждём 60-секундный таймаут: флаг остановки возвращает результат сразу.
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "слишком долго: {elapsed:?}"
+        );
+        // Дерево мертво: внук (cmd/ping) исчез по PID в течение 2 с.
+        let grandchild = {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&pidfile) {
+                    if let Some(pid) = text.trim().parse::<u32>().ok() {
+                        break pid;
+                    }
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "внук не записал PID (команда не стартовала)"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while pid_alive(grandchild) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!pid_alive(grandchild), "внук пережил отмену");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn attach_file_reads_text_inline_and_saves_media() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/attachfile");
@@ -1703,7 +1830,9 @@ mod tests {
             web: &crate::websearch::WebSettings,
             args: &Value,
         ) -> String {
-            execute_in_out_session(dir, dir, dir, "temp", "attach_file", args, stt, web, None)
+            execute_in_out_session(
+                dir, dir, dir, "temp", "attach_file", args, stt, web, None, None,
+            )
                 .await
                 .unwrap()
                 .text

@@ -39,7 +39,8 @@ pub struct BgJobInfo {
     pub command: String,
     /// running | done | failed | stopped
     pub status: String,
-    /// PID корневого процесса (на Windows — по нему taskkill /T убивает дерево)
+    /// PID корневого процесса. Этап 3: дерево убивает job-объект; PID нужен
+    /// только для taskkill сирот после перезапуска (хендла уже нет).
     pub pid: Option<u32>,
     pub started_at: String,
     pub finished_at: Option<String>,
@@ -53,6 +54,11 @@ struct Rec {
     /// None — «сирота», восстановленный из реестра после перезапуска: процесс
     /// не наш потомок, его можно проверить только по PID и убить только по PID.
     child: Option<Child>,
+    /// Этап 3: job-объект с KILL_ON_JOB_CLOSE. Держится открытым, пока задача
+    /// считается нашей (есть хендл потомка): stop() закрывает его — ОС убивает
+    /// всё дерево без taskkill. None — job не создался либо сирота после
+    /// рестарта (тогда остаётся taskkill по PID).
+    job: Option<crate::job::JobHandle>,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<String, Rec>>> = OnceLock::new();
@@ -184,7 +190,7 @@ fn load_into(path: &Path) {
             max_seq = max_seq.max(n);
         }
         let info = restore_info(info);
-        map.entry(info.id.clone()).or_insert(Rec { info, child: None });
+        map.entry(info.id.clone()).or_insert(Rec { info, child: None, job: None });
     }
     drop(map);
     let mut s = seq().lock().unwrap_or_else(|e| e.into_inner());
@@ -262,10 +268,17 @@ pub fn spawn_with_env(
     cmd.stderr(Stdio::from(logf.try_clone()?));
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: без моргающей консоли
+    // Этап 3: job-объект создаём ДО spawn: членство в job потомки наследуют в
+    // момент создания процесса, поэтому привязка должна случиться до первого
+    // внука. На не-Windows — заглушка (no-op).
+    let job = crate::job::JobHandle::create();
     let child = cmd
         .spawn()
         .with_context(|| format!("spawn failed: {command} ({prog})"))?;
-    let pid = child.id();
+    let pid = child.id(); // std::process::Child::id() → u32 (rustc 1.99)
+    if let Some(j) = &job {
+        j.assign(pid);
+    }
     let info = BgJobInfo {
         id: id.clone(),
         command: display,
@@ -278,7 +291,7 @@ pub fn spawn_with_env(
     };
     {
         let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(id, Rec { info: info.clone(), child: Some(child) });
+        map.insert(id, Rec { info: info.clone(), child: Some(child), job });
         save_registry_locked(&map);
     }
     Ok(info)
@@ -351,8 +364,10 @@ pub fn list() -> Vec<BgJobInfo> {
 }
 
 /// Остановить задачу: убить всё дерево процесса (иначе тестовый сервер,
-/// запущенный через шелл, переживёт свой шелл). Сироту после перезапуска —
-/// по PID. true — была в работе.
+/// запущенный через шелл, переживёт свой шелл). Этап 3: свои задачи глушатся
+/// job-объектом (закрытие хендла — ОС снимает дерево, без taskkill); taskkill
+/// остаётся для сирот после перезапуска и как запасной путь, если job не
+/// создался. true — была в работе.
 pub fn stop(id: &str) -> Result<bool> {
     let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
     if !map.contains_key(id) {
@@ -374,16 +389,25 @@ pub fn stop(id: &str) -> Result<bool> {
     }
     #[cfg(windows)]
     {
-        if let Some(pid) = map.get(id).and_then(|r| r.info.pid) {
-            // taskkill /T — дерево: pwsh → сервер → его дети
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .creation_flags(0x0800_0000)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        // Этап 3: дерево убивает job-объект — закрытие хендла снимает всё
+        // дерево средствами ОС. taskkill остаётся только сиротам после
+        // перезапуска (хендла нет) и как запасной путь, если job не создался.
+        let killed_by_job = {
+            let rec = map.get_mut(id).expect("проверено выше");
+            rec.job.as_mut().map(|j| j.kill_tree()).unwrap_or(false)
+        };
+        if !killed_by_job {
+            if let Some(pid) = map.get(id).and_then(|r| r.info.pid) {
+                // сирота после рестарта либо job не создался — taskkill по PID
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(0x0800_0000)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
         }
-        // не доверять taskkill: если процесс жив — гасим напрямую (у сирот хендла нет)
+        // подкоманду снимаем ОС; kill/wait — страховка и реаппинг корня
         let rec = map.get_mut(id).expect("проверено выше");
         if let Some(child) = rec.child.as_mut() {
             if child.try_wait().ok().flatten().is_none() {
@@ -644,6 +668,49 @@ mod tests {
         assert_eq!(get(&info.id).unwrap().status, ST_STOPPED);
         assert!(!stop(&info.id).unwrap(), "повторный стоп — не ошибка");
         assert!(stop("bg-нет-такой").is_err(), "неизвестный id — ошибка");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Этап 3 (acceptance): stop убивает ВЕСЬ дерево без taskkill — закрытие
+    /// job-хендла снимает и шелл, и внука (cmd → ping). Дерево исчезает ≤ 2 с.
+    #[cfg(windows)]
+    #[test]
+    fn stop_kills_grandchildren_via_job() {
+        let dir = scratch("jobtree");
+        let pidfile = dir.join("tree_pid.txt");
+        let script = format!(
+            "$p = Start-Process cmd.exe -ArgumentList '/c ping -t 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content '{}' $p.Id; Wait-Process -Id $p.Id",
+            pidfile.display()
+        );
+        let info = spawn(&dir, &dir, &script, Some("powershell")).unwrap();
+        // Ждём PID внука: команда пишет его сразу после Start-Process.
+        let grandchild = {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&pidfile) {
+                    if let Some(pid) = text.trim().parse::<u32>().ok() {
+                        break pid;
+                    }
+                }
+                assert!(
+                    get(&info.id).unwrap().status == ST_RUNNING,
+                    "шелл умер раньше времени"
+                );
+                if std::time::Instant::now() >= deadline {
+                    panic!("внук не записал свой PID");
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        assert!(pid_alive(grandchild), "внук жив до stop()");
+        assert!(stop(&info.id).unwrap(), "исполнявшуюся гасим");
+        // Acceptance-критерий: дерево исчезает в течение 2 с после stop().
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while pid_alive(grandchild) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!pid_alive(grandchild), "внук пережил stop()");
+        assert_eq!(get(&info.id).unwrap().status, ST_STOPPED);
         std::fs::remove_dir_all(&dir).ok();
     }
 

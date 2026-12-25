@@ -886,6 +886,8 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                     &cfg.stt,
                     &cfg.web,
                     session_id.as_deref(),
+                    // Этап 3: у суб-агента свой флаг остановки (entry.stop).
+                    Some(&entry.stop),
                 )
                 .await
                 {
