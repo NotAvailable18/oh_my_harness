@@ -20,6 +20,42 @@ npm run ui:build                 # ui/dist
 npm run mobile:build             # ui-mobile/dist (для moh-shell)
 ```
 
+### Полный релиз (портативная папка)
+
+Канонический путь — `npm run tauri build` из корня: он прогоняет
+`beforeBuildCommand` (сборка `ui/dist` и `ui-mobile/dist`) и собирает
+`moh-shell.exe` с фичей `custom-protocol` (фича уже зафиксирована в
+`src-tauri/Cargo.toml`; `bundle.active = false`, поэтому инсталлятор не
+создаётся — только exe). Вручную то же самое:
+
+```bash
+npm run ui:build
+npm run mobile:build
+cd src-tauri && cargo build --release   # ВАЖНО: изнутри src-tauri/, см. ниже
+```
+
+**Ловушка `--manifest-path`:** `cargo build --release --manifest-path
+src-tauri\Cargo.toml` из корня НЕ работает. Cargo ищет `.cargo/config.toml`
+от текущей директории, а не от манифеста, поэтому `target-dir = "../target"`
+из `src-tauri/.cargo/config.toml` не применяется: объектные файлы уезжают в
+длинный путь `src-tauri\target\release\build\ring-*\...` и `cl.exe` падает
+с `error D8050` на C-коде ring (curve25519.c). Лечится только сборкой из
+внутри `src-tauri/` (или tauri CLI, который сам делает cwd в манифест).
+
+После ЛЮБОЙ пересборки exe линкер затирает метку целостности — заново
+применить `icacls` (подробности в `harness.md`):
+
+```
+icacls "target\release\moh-shell.exe" /setintegritylevel Medium
+icacls "target\release" /setintegritylevel "(OI)(CI)M"
+```
+
+Портативный пакет складывается в `release\moh-v<версия>-<дата>\`:
+`moh-shell.exe`, `harness.json` (конфиг модели — из корня), `harness.md`,
+`ЗАПУСК.txt`, `ui-mobile\dist` (для LAN-версии с телефона). Рабочие каталоги
+(`.moh\`, `data\`, `webview2-data\`) создаются рядом с exe при первом запуске
+и в репозиторий не кладутся. Метку `icacls Medium` применить и к exe в пакете.
+
 ## Запуск
 
 ```bash

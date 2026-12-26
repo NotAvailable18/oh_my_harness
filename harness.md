@@ -43,10 +43,16 @@ icacls "target\release" /setintegritylevel "(OI)(CI)M"
 
 ## Быстрый справочник команд
 - Сборка: см. `Project_Docs/04_zapusk.md#сборка`
+- Полный релиз (портативная папка): см.
+  `Project_Docs/04_zapusk.md#полный-релиз-портативная-папка`
 - Запуск: см. `Project_Docs/04_zapusk.md#запуск`
 - Тесты: см. `Project_Docs/04_zapusk.md#тестирование`
 - Переменные окружения: `.env.example` + `Project_Docs/04_zapusk.md#запуск`
 
 ## Отпечатки источников
-- `Cargo.toml`: 4ce3dede04d51bb0
-- `package.json`: 102e457e98c2c2c0
+Метод: первые 16 hex-символов SHA-256 файла (строчными). Старые значения
+(до 26.12.2026) были в формате, не воспроизводящемся стандартными
+алгоритмами — заменены на проверяемый sha256-16.
+
+- `Cargo.toml`: 9c951daaeb692058
+- `package.json`: e80b21714b24d305
