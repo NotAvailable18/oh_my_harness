@@ -935,6 +935,7 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                 // поэтому GUI отвечает по глобальному id; событие уходит через хаб.
                 let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                crate::audit::set_session_audit(audit.clone());
                 let subagent_id = entry.info.lock().map(|i| i.id.clone()).unwrap_or_default();
                 let actor = format!("subagent:{subagent_id}");
                 let target = crate::audit::target_of(&call.name, &args);

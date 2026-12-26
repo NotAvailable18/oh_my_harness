@@ -10,10 +10,32 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Глобальная сериализация дозаписи: все AuditLog в процессе пишут по очереди.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Журнал текущей сессии (этап 10b): `tools.rs` пишет `computer_action` без
+/// изменения сигнатур execute. Устанавливается при создании сессии (agent.rs,
+/// subagents.rs); до установки — None, записи молча пропускаются.
+static SESSION_AUDIT: OnceLock<Mutex<Option<AuditLog>>> = OnceLock::new();
+
+fn session_slot() -> &'static Mutex<Option<AuditLog>> {
+    SESSION_AUDIT.get_or_init(|| Mutex::new(None))
+}
+
+/// Установить журнал текущей сессии (вызывается при создании сессии).
+pub fn set_session_audit(audit: AuditLog) {
+    *session_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(audit);
+}
+
+/// Журнал текущей сессии, если установлен.
+pub fn session() -> Option<AuditLog> {
+    session_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// Журнал одной сессии: файл `<каталог сессии>/audit.jsonl`.
 #[derive(Debug, Clone)]
@@ -165,6 +187,26 @@ impl AuditLog {
             "action": action,
             "target": target,
             "result": if ok { "ok" } else { "error" },
+        }));
+    }
+
+    /// Действие Computer Use (этап 10b): result = "dispatched" | "verified" |
+    /// "failed" | "uncertain" — статус Action Verifier, не «успех по умолчанию».
+    pub fn computer_action(
+        &self,
+        actor: &str,
+        action: &str,
+        target: Option<&str>,
+        result: &str,
+        detail: &str,
+    ) {
+        self.record(json!({
+            "event": "computer_action",
+            "actor": actor,
+            "action": action,
+            "target": target,
+            "result": result,
+            "detail": detail,
         }));
     }
 

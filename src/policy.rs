@@ -169,6 +169,18 @@ pub fn decide(tool: &str, args: &Value, workspace: &Path, levels: &PolicyLevels)
         "web_fetch" | "preview_html" | "self_test_browser" => Verdict::Ask {
             reason: "обращение к сети/браузеру требует подтверждения".into(),
         },
+        "computer" => {
+            // Этап 10b (контракт): чтение состояния — window_list/tree/focus/move
+            // — Allow; ввод координат в окно (click/double_click/type/key/
+            // scroll/drag) — Ask. Неизвестное действие — Ask (консервативно).
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "window_list" | "tree" | "focus" | "move" => Verdict::Allow,
+                _ => Verdict::Ask {
+                    reason: "computer use: ввод в окно требует подтверждения".into(),
+                },
+            }
+        }
         _ => {
             // 5) профиль явно пометил инструмент как требующий подтверждения.
             if levels.ask.iter().any(|t| t == tool) {
@@ -425,5 +437,51 @@ mod tests {
             }
         ));
         assert!(!inside_workspace(w, ""));
+    }
+
+    #[test]
+    fn computer_read_is_allow_input_is_ask() {
+        // Этап 10b: чтение состояния (window_list/tree/focus/move) — Allow.
+        for action in ["window_list", "tree", "focus", "move"] {
+            let v = decide(
+                "computer",
+                &json!({"action": action}),
+                &pb(),
+                &PolicyLevels::default(),
+            );
+            assert_eq!(v, Verdict::Allow, "чтение {action} должно быть Allow");
+        }
+        // Ввод (click/double_click/type/key/scroll/drag) и неизвестное — Ask.
+        for action in ["click", "double_click", "type", "key", "scroll", "drag", "что-то"] {
+            let v = decide(
+                "computer",
+                &json!({"action": action}),
+                &pb(),
+                &PolicyLevels::default(),
+            );
+            assert!(
+                matches!(v, Verdict::Ask { .. }),
+                "ввод {action} должен быть Ask, получено {v:?}"
+            );
+        }
+        // Без поля action — консервативный Ask.
+        let v = decide("computer", &json!({}), &pb(), &PolicyLevels::default());
+        assert!(matches!(v, Verdict::Ask { .. }));
+    }
+
+    #[test]
+    fn computer_deny_pattern_beats_read_allow() {
+        // deny_patterns — раньше всего: «notepad» в аргументе запрещает и чтение.
+        let lv = PolicyLevels {
+            deny_patterns: vec!["notepad".into()],
+            ..Default::default()
+        };
+        let v = decide(
+            "computer",
+            &json!({"action": "tree", "window": "notepad"}),
+            &pb(),
+            &lv,
+        );
+        assert!(matches!(v, Verdict::Deny { .. }), "получено {v:?}");
     }
 }

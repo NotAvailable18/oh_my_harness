@@ -445,6 +445,7 @@ pub async fn run_turn(
                 // Этап 7: MCP-вызовы не проходят через decide, поэтому решение
                 // и сам факт вызова фиксируются здесь — по событию на операцию.
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                crate::audit::set_session_audit(audit.clone());
                 let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
                 let target = crate::audit::target_of(&call.name, &args);
                 audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "allow", "");
@@ -551,6 +552,7 @@ pub async fn run_turn(
                 // аргументы, таймаут/стоп = отказ. Каждое решение — в audit.jsonl.
                 let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
+                crate::audit::set_session_audit(audit.clone());
                 let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
                 let target = crate::audit::target_of(&call.name, &args);
                 let denied: Option<String> = match verdict {
@@ -761,6 +763,10 @@ pub async fn run_turn(
                         None => cfg.workspace.join(rel),
                     };
                     if let Some(url) = crate::screenshots::png_data_url_resized(&path, 2_000_000) {
+                        // Этап 10b: регистрируем снимок для Computer Use — координаты
+                        // привязаны к последнему снимку окна (SCREENSHOT_REQUIRED /
+                        // STALE_SNAPSHOT в `computer`).
+                        register_computer_capture(&call.arguments, &url);
                         session.push(json!({
                             "role": "user",
                             "content": [
@@ -932,6 +938,28 @@ fn selftest_shot_path(out: &str) -> Option<&str> {
         .and_then(|l| l.strip_prefix("скриншот сохранён: "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// Этап 10b: зарегистрировать снимок в реестре computer_use (hwnd окна + размеры
+/// изображения, которое увидит модель). target=screen или окно не найдено — без
+/// регистрации: `computer` ответит SCREENSHOT_REQUIRED и модель снимет окно заново.
+fn register_computer_capture(arguments: &str, url: &str) {
+    let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+        return;
+    };
+    let target = args.get("target").and_then(Value::as_str).unwrap_or("screen");
+    if target == "screen" {
+        return;
+    }
+    let Some((w, h)) = crate::computer_use::png_dims_from_data_url(url) else {
+        return;
+    };
+    let pid = args.get("pid").and_then(Value::as_i64);
+    let title = args.get("title").and_then(Value::as_str);
+    let Some(win) = crate::computer_use::resolve_window(pid, title) else {
+        return;
+    };
+    crate::computer_use::register_capture(win.hwnd, w, h);
 }
 
 /// Из вывода `attach_file`: (относительный путь медиа, исходное имя файла).
