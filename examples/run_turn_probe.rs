@@ -48,6 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs: 5,
         computer_auto_approve: false,
+        approval_mode: Default::default(),
+
         language: None,
     };
     let session = harness::session::Session::load(session_path.clone()).unwrap_or(

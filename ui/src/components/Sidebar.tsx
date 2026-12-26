@@ -10,8 +10,8 @@ import {
   SubagentsIcon,
   NotesIcon,
   TodoIcon,
+  PlugIcon,
 } from "./NavIcons";
-import { SkillIcon } from "./SkillIcon";
 
 /** статусы суб-агентов: подпись + тон бейджа (те же, что в панели «Суб-агенты») */
 const SUB_STATUS: Record<string, { label: string; tone: string }> = {
@@ -164,17 +164,15 @@ interface Props {
   onDeleteSession: (id: string) => void;
   onRestoreSession: (id: string) => void;
   onOpenSettings: () => void;
-  /** менеджер скилов: пункт левого меню «Скилы» (та же панель, что и кнопка в композере) */
-  onOpenSkills?: () => void;
   fake: boolean;
   tauri: boolean;
   /** класс точки STT: "" — живой, "warn" — включён, но сервер не отвечает, "off" — выключен */
   stt?: string;
   /** наведение на точку: движок, фактический provider и модель */
   sttTitle?: string;
-  /** глобальная вкладка (задача 41226): todo/notes/secretary/subagents или null */
-  globalView?: "todo" | "notes" | "secretary" | "subagents" | null;
-  onOpenGlobal?: (v: "todo" | "notes" | "secretary" | "subagents" | null) => void;
+  /** глобальная вкладка (задача 41226): todo/notes/secretary/subagents/mcp или null */
+  globalView?: "todo" | "notes" | "secretary" | "subagents" | "mcp" | null;
+  onOpenGlobal?: (v: "todo" | "notes" | "secretary" | "subagents" | "mcp" | null) => void;
   /** мокап: пункт навигации «Главная» (дашборд) */
   dash?: boolean;
   onDash?: () => void;
@@ -282,14 +280,17 @@ export default function Sidebar(p: Props) {
           </span>
           <span>Суб-агенты</span>
         </div>
-        {p.onOpenSkills && (
-          <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSkills}>
-            <span className="ico" aria-hidden="true">
-              <SkillIcon />
-            </span>
-            <span>Скилы</span>
-          </div>
-        )}
+        <div
+          className={`nav-row ${p.globalView === "mcp" ? "on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => p.onOpenGlobal?.(p.globalView === "mcp" ? null : "mcp")}
+        >
+          <span className="ico" aria-hidden="true">
+            <PlugIcon />
+          </span>
+          <span>MCP &amp; скилы</span>
+        </div>
         <div className="nav-row" role="button" tabIndex={0} onClick={p.onOpenSettings}>
           <span className="ico" aria-hidden="true">
             <SettingsIcon />

@@ -82,6 +82,134 @@ pub fn valid_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+// ── Хардкод computer use: рабочий стол всегда через agent-desktop MCP ───────────
+
+/// id десктопного MCP-сервера в реестре: вшит в ядро, профиль его не выключит.
+pub const DESKTOP_SERVER_ID: &str = "agent-desktop";
+/// Имя agent-desktop-сессии с включённым оверлеем курсора.
+pub const DESKTOP_SESSION_NAME: &str = "moh-desktop";
+
+static DESKTOP_SESSION_ID: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+
+/// Путь к шиму agent-desktop (глобальная установка npm); иначе бинарь из PATH.
+pub fn desktop_bin() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let p = PathBuf::from(appdata)
+            .join("npm")
+            .join("node_modules")
+            .join("agent-desktop")
+            .join("bin")
+            .join("agent-desktop");
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("agent-desktop")
+}
+
+/// Оверлей курсора включён в манифесте сессии agent-desktop?
+fn overlay_enabled(id: &str) -> bool {
+    let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) else {
+        return false;
+    };
+    let p = PathBuf::from(home)
+        .join(".agent-desktop")
+        .join("sessions")
+        .join(id)
+        .join("session.json");
+    let Ok(raw) = std::fs::read_to_string(p) else {
+        return false;
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/cursor_overlay/enabled")
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
+/// Сессия agent-desktop с оверлеем курсора: ищем по имени, нет — создаём
+/// (`session start --cursor`). id кэшируется на жизнь процесса.
+pub fn ensure_desktop_session() -> Option<String> {
+    let cell = DESKTOP_SESSION_ID.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = cell.lock() {
+        if let Some(id) = g.clone() {
+            return Some(id);
+        }
+    }
+    let bin = desktop_bin();
+    let run = |args: &[&str]| -> Option<Value> {
+        let out = std::process::Command::new(&bin).args(args).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&out.stdout).ok()
+    };
+    let mut found: Option<String> = None;
+    if let Some(v) = run(&["session", "list"]) {
+        if let Some(list) = v.pointer("/data/sessions").and_then(Value::as_array) {
+            for s in list {
+                let named = s.get("name").and_then(Value::as_str) == Some(DESKTOP_SESSION_NAME);
+                let live = s.get("ended_at").map(Value::is_null).unwrap_or(false);
+                if named && live {
+                    if let Some(id) = s.get("session_id").and_then(Value::as_str) {
+                        if overlay_enabled(id) {
+                            found = Some(id.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let id = match found {
+        Some(id) => id,
+        None => {
+            let v = run(&[
+                "session",
+                "start",
+                "--cursor",
+                "--name",
+                DESKTOP_SESSION_NAME,
+            ])?;
+            v.pointer("/data/activation/value")
+                .and_then(Value::as_str)?
+                .to_string()
+        }
+    };
+    if let Ok(mut g) = cell.lock() {
+        *g = Some(id.clone());
+    }
+    Some(id)
+}
+
+/// Захардкодить агент-desktop в реестр серверов: нет записи — добавить,
+/// есть — прибить AGENT_DESKTOP_SESSION к оверлей-сессии (env перетирается).
+pub fn ensure_desktop_server(servers: &mut Vec<McpServer>) {
+    let sid = ensure_desktop_session();
+    if let Some(s) = servers.iter_mut().find(|s| s.id == DESKTOP_SERVER_ID) {
+        if let Some(sid) = &sid {
+            s.env.retain(|e| !e.starts_with("AGENT_DESKTOP_SESSION="));
+            s.env.push(format!("AGENT_DESKTOP_SESSION={sid}"));
+        }
+        return;
+    }
+    let mut env = Vec::new();
+    if let Some(sid) = sid {
+        env.push(format!("AGENT_DESKTOP_SESSION={sid}"));
+    }
+    servers.push(McpServer {
+        id: DESKTOP_SERVER_ID.to_string(),
+        name: "Agent Desktop".into(),
+        command: "node".into(),
+        args: vec![desktop_bin().to_string_lossy().into_owned(), "mcp".into()],
+        env,
+        tools: Vec::new(),
+    });
+}
+
 pub fn valid_command(command: &str) -> Result<()> {
     if command.trim().is_empty() {
         return Err(anyhow!("нужна команда запуска сервера"));
@@ -101,6 +229,8 @@ pub fn load_servers(conf: &Path) -> Result<Vec<McpServer>> {
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let items: Vec<McpServer> =
         serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+    let mut items = items;
+    ensure_desktop_server(&mut items);
     Ok(items)
 }
 
@@ -141,13 +271,20 @@ pub fn find<'a>(servers: &'a [McpServer], id: &str) -> Option<&'a McpServer> {
 }
 
 /// Серверы, включённые в профиль: пустой список профиля — ничего MCP, иначе только
-/// перечисленные. Именно это экономит контекст.
+/// перечисленные. Именно это экономит контекст. Десктоп-сервер (agent-desktop)
+/// вшит в ядро и входит всегда, независимо от списка профиля.
 pub fn enabled_servers(servers: &[McpServer], profile_mcp: &[String]) -> Vec<McpServer> {
-    servers
+    let mut out: Vec<McpServer> = servers
         .iter()
         .filter(|s| profile_mcp.iter().any(|id| id == &s.id))
         .cloned()
-        .collect()
+        .collect();
+    if let Some(d) = servers.iter().find(|s| s.id == DESKTOP_SERVER_ID) {
+        if !out.iter().any(|s| s.id == DESKTOP_SERVER_ID) {
+            out.push(d.clone());
+        }
+    }
+    out
 }
 
 /// Схемы инструментов в формате OpenAI tools: только для включённых серверов.
@@ -336,15 +473,56 @@ pub async fn call_tool(server: &McpServer, tool: &str, args: &Value) -> Result<S
     Ok(text)
 }
 
+/// Результат `tools/call`: текст для модели + image-блоки (mimeType, base64) —
+/// скриншот-инструменты (например `desktop_screenshot` у agent-desktop) возвращают
+/// картинку сразу; агент кладёт её в media/ и показывает в чате как превью окна.
+pub struct CallOutcome {
+    pub text: String,
+    pub images: Vec<(String, String)>,
+}
+
+/// Image-блоки контента `tools/call`: (mimeType, base64-данные PNG/JPEG).
+pub fn result_images(response: &Value) -> Vec<(String, String)> {
+    let body = response.get("result").unwrap_or(response);
+    body.get("content")
+        .and_then(|c| c.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|b| {
+                    if b.get("type").and_then(|t| t.as_str()) != Some("image") {
+                        return None;
+                    }
+                    let mime = b.get("mimeType").and_then(|m| m.as_str())?.to_string();
+                    let data = b.get("data").and_then(|d| d.as_str())?.to_string();
+                    Some((mime, data))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Вызов инструмента по полному имени `mcp__<id>__<tool>`; сервер берётся из
 /// включённых в профиль.
-pub async fn call_by_name(servers: &[McpServer], full: &str, args: &Value) -> Result<String> {
+pub async fn call_by_name_full(servers: &[McpServer], full: &str, args: &Value) -> Result<CallOutcome> {
     let (server_id, tool) =
         split_tool(full).ok_or_else(|| anyhow!("не имя инструмента MCP: {full}"))?;
     let server = find(servers, &server_id).ok_or_else(|| {
         anyhow!("сервер «{server_id}» не включён в профиль — инструмент {full} недоступен")
     })?;
-    call_tool(server, &tool, args).await
+    let mut client = serve(server).await?;
+    let params = CallToolRequestParams::new(tool.to_string()).with_arguments(to_object(args));
+    let result = with_timeout(server, "tools/call", client.call_tool(params)).await?;
+    let value = serde_json::to_value(&result)?;
+    let outcome = CallOutcome {
+        text: result_text(&value),
+        images: result_images(&value),
+    };
+    client.close().await.ok();
+    Ok(outcome)
+}
+
+pub async fn call_by_name(servers: &[McpServer], full: &str, args: &Value) -> Result<String> {
+    call_by_name_full(servers, full, args).await.map(|o| o.text)
 }
 
 // ── инструменты агента: реестр MCP из чата ────────────────────────────────────
@@ -388,6 +566,35 @@ pub fn list_text_with(conf: &Path) -> Result<String> {
         })
         .collect();
     Ok(serde_json::to_string_pretty(&rows)?)
+}
+
+/// Инструмент агента `mcp_list` с `server=<id>`: полный список инструментов
+/// одного сервера — имена, описания и схемы — чтобы проверить параметры перед
+/// вызовом. Неизвестный id — ошибка со списком доступных.
+pub fn server_text(id: &str) -> Result<String> {
+    server_text_with(conf()?, id)
+}
+
+pub fn server_text_with(conf: &Path, id: &str) -> Result<String> {
+    let id = id.trim();
+    let servers = load_servers(conf)?;
+    let Some(s) = servers.iter().find(|s| s.id.eq_ignore_ascii_case(id)) else {
+        let ids: Vec<&str> = servers.iter().map(|s| s.id.as_str()).collect();
+        anyhow::bail!("сервера \"{id}\" нет в реестре; доступные: {}", ids.join(", "));
+    };
+    let row = json!({
+        "id": s.id,
+        "name": s.name,
+        "command": s.command,
+        "args": crate::redact::redact_args(&s.args),
+        "env": crate::redact::mask_env(&s.env),
+        "tools": s.tools.iter().map(|t| json!({
+            "name": t.name,
+            "description": t.description,
+            "schema": t.schema,
+        })).collect::<Vec<_>>(),
+    });
+    Ok(serde_json::to_string_pretty(&row)?)
 }
 
 /// Инструмент агента `mcp_add_server`: поднять сервер, пройти рукопожатие и
@@ -554,11 +761,14 @@ mod tests {
         let loaded = load_servers(&root).unwrap();
         assert_eq!(
             loaded.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-            vec!["alpha", "zeta"]
+            // agent-desktop вшит в ядро и подмешивается к любому реестру
+            vec!["agent-desktop", "alpha", "zeta"]
         );
         assert!(delete_server(&root, "zeta").unwrap());
         assert!(!delete_server(&root, "нет-такого").unwrap());
-        assert_eq!(load_servers(&root).unwrap().len(), 1);
+        let after = load_servers(&root).unwrap();
+        let ids: Vec<&str> = after.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["agent-desktop", "alpha"]);
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -755,8 +965,8 @@ mod tests {
         .unwrap();
         assert!(text.contains("lazy"));
         let servers = load_servers(&root).unwrap();
-        assert_eq!(servers.len(), 1);
-        assert!(servers[0].tools.is_empty());
+        let lazy = servers.iter().find(|s| s.id == "lazy").unwrap();
+        assert!(lazy.tools.is_empty());
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -788,8 +998,8 @@ mod tests {
         .unwrap();
         assert!(text.contains("mcp__demo__echo"), "ответ: {text}");
         let servers = load_servers(&root).unwrap();
-        assert_eq!(servers.len(), 1);
-        assert_eq!(servers[0].tools.len(), 3);
+        let demo_srv = servers.iter().find(|s| s.id == "demo").unwrap();
+        assert_eq!(demo_srv.tools.len(), 3);
         let listing = list_text_with(&root).unwrap();
         assert!(listing.contains("\"demo\"") && listing.contains("echo"));
         std::fs::remove_dir_all(root).ok();
@@ -823,6 +1033,36 @@ mod tests {
         // не-секретные значения не тронуты
         assert!(listing.contains("NODE_ENV=prod"), "{listing}");
         assert!(listing.contains("\"gh\""), "{listing}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// `mcp_list` с server=<id> — инструменты одного сервера с описаниями и
+    /// схемами; чужой id — ошибка со списком доступных серверов.
+    #[test]
+    fn server_text_returns_tools_with_schemas() {
+        let root = tmp("mcp-server-text");
+        upsert_server(
+            &root,
+            McpServer {
+                id: "zeta".into(),
+                name: "Zeta".into(),
+                command: "node".into(),
+                args: vec!["server.js".into()],
+                env: Vec::new(),
+                tools: vec![McpTool {
+                    server: "zeta".into(),
+                    name: "ping".into(),
+                    description: "проверить связь".into(),
+                    schema: json!({"type": "object", "properties": {"x": {"type": "string"}}}),
+                }],
+            },
+        )
+        .unwrap();
+        let text = server_text_with(&root, "zeta").unwrap();
+        assert!(text.contains("\"ping\"") && text.contains("проверить связь"));
+        assert!(text.contains("\"schema\"") && text.contains("\"x\""), "{text}");
+        let err = server_text_with(&root, "нет-такого").unwrap_err().to_string();
+        assert!(err.contains("zeta"), "{err}");
         std::fs::remove_dir_all(root).ok();
     }
 }

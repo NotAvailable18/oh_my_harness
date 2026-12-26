@@ -1,0 +1,30 @@
+MOH v0.1.0 — портативный релиз (сборка 26.12.2026 18:08, rustc release;
+включает ретраи LLM, таймаут MCP-вызовов, ремонт сессии из переноса DSH)
+
+Запуск:
+  1. Двойной клик по moh-shell.exe (папку можно перенести куда угодно).
+  2. Конфиг модели — harness.json рядом с exe (сейчас: http://127.0.0.1:8080/v1,
+     ключ "local"). Ключи LLM через переменные окружения вида <PROVIDER>_API_KEY.
+  3. Рядом с exe создаются рабочие данные: .moh\ (проекты, GUI-настройки),
+     data\ (todo.db, TLS для LAN-моста), webview2-data\ (кеш WebView2).
+
+Мобильная версия (LAN):
+  moh-shell сам слушает 0.0.0.0:8787 и раздаёт ui-mobile\dist.
+  Телефон: QR-код сопряжения в GUI или http://<ip-ПК>:8787.
+
+Важно (после любой пересборки exe):
+  линкер затирает метку целостности — заново применить:
+  icacls "moh-shell.exe" /setintegritylevel Medium
+  Без метки Medium трей-иконка не вылезает (UIPI), работает только с админом.
+  В этой папке метка уже применена.
+
+Состав пакета:
+  moh-shell.exe   — оболочка (Tauri 2, custom-protocol: ui/dist внутри exe)
+  harness.json    — конфиг модели
+  harness.md      — заметки и предупреждения по сборке/запуску
+  ui-mobile\dist  — мобильный UI для LAN-версии
+
+Сборка (подробности — Project_Docs/04_zapusk.md, раздел «Сборка»):
+  npm run tauri build   (из корня; или npm run ui:build + npm run mobile:build,
+  затем cargo build --release ИЗНУТРИ src-tauri/ — из корня через
+  --manifest-path не собирать: cl.exe падает с D8050 на ring)

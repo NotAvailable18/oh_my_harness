@@ -64,6 +64,8 @@ fn cfg_for(dir: &Path, allowed: Vec<&str>) -> Config {
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs: 5,
         computer_auto_approve: false,
+        approval_mode: Default::default(),
+
         language: None,
     }
 }

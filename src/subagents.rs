@@ -933,7 +933,16 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                 // Policy engine (этап 6): единая точка решения и для суб-агентов.
                 // Реестр подтверждений наследуется от родителя (Arc внутри),
                 // поэтому GUI отвечает по глобальному id; событие уходит через хаб.
-                let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
+                let verdict = crate::policy::decide(
+                    &call.name,
+                    &args,
+                    &cfg.workspace,
+                    &cfg.policy,
+                    cfg.approval_mode,
+                );
+                // Как в agent.rs: фулл-доступ — выход разрешён, внешняя
+                // запись/чтение — после карточки или запомненного правила.
+                let mut escape = cfg.approval_mode == crate::policy::ApprovalMode::Full;
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
                 crate::audit::set_session_audit(audit.clone());
                 let subagent_id = entry.info.lock().map(|i| i.id.clone()).unwrap_or_default();
@@ -954,6 +963,7 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                     crate::policy::Verdict::Ask { reason } => {
                         // Запомненное правило или `computer_auto_approve` — без карточки.
                         if crate::approval::auto_allowed(&cfg, &call.name, &args) {
+                            escape = true;
                             audit.policy_decision(
                                 &actor,
                                 &call.name,
@@ -983,6 +993,7 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                             }
                             match crate::approval::wait(&cfg, rx).await {
                                 crate::approval::Decision::Approved => {
+                                    escape = true;
                                     audit.approval_result(
                                         &actor, &call.name, &aid, "approved", "",
                                     );
@@ -1040,6 +1051,7 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                         session_id.as_deref(),
                         // Этап 3: у суб-агента свой флаг остановки (entry.stop).
                         Some(&entry.stop),
+                        escape,
                     )
                     .await
                     {

@@ -110,6 +110,10 @@ pub struct Config {
     /// а инструменту нужно другое окно). По умолчанию false: спросим один раз,
     /// дальше работают запомненные правила «на сессию»/«для этого окна».
     pub computer_auto_approve: bool,
+    /// Уровень подтверждений сессии (только чтение / запись в папку проекта /
+    /// фулл доступ). По умолчанию — Project; GUI переопределяет мета-строкой
+    /// сессии `approval_mode` (выбор прямо в чате).
+    pub approval_mode: crate::policy::ApprovalMode,
     /// Response language for the model: None/"user" — answer in the language
     /// the user writes in; "program" — the program's language (Russian).
     /// Reaches the model through the system prompt (prompt.rs).
@@ -326,6 +330,7 @@ impl Config {
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 300,
             computer_auto_approve: file_cfg.computer_auto_approve.unwrap_or(false),
+            approval_mode: Default::default(),
             language: file_cfg.language.clone(),
         })
     }

@@ -6,6 +6,17 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+/// Сбой запроса с классификацией ретрая (по мотивам DSH llm-retry):
+/// экспоненциальный бэкофф только для 429/5xx/сети/обрыва потока.
+#[derive(Debug)]
+pub struct LlmFail {
+    pub retryable: bool,
+    pub msg: String,
+}
+
+/// Потолк попыток: 1 исходная + 2 повтора. Бэкофф 1с → 2с + джиттер 0–500мс.
+const MAX_RETRIES: u32 = 2;
+
 #[derive(Debug, Clone)]
 pub struct ToolCall {
     pub id: String,
@@ -315,7 +326,9 @@ pub async fn chat_stream_opts(
     let started = Instant::now();
     let mut first_reasoning: Option<Instant> = None;
     let mut first_content: Option<Instant> = None;
+    let emitted = std::sync::atomic::AtomicBool::new(false);
     let mut track = |d: &LlmDelta| {
+        emitted.store(true, std::sync::atomic::Ordering::Relaxed);
         match d {
             LlmDelta::Reasoning(_) => {
                 if first_reasoning.is_none() {
@@ -334,7 +347,25 @@ pub async fn chat_stream_opts(
     let mut result = if cfg.fake {
         crate::fake::chat_fake(system, history, &mut track).await
     } else {
-        http_stream(cfg, system, history, &mut track, send_tools).await?
+        // Ретраи: только если ничего ещё не отдано модели/GUI (иначе дубли
+        // контента) и ход не остановлен.
+        let mut attempt = 0u32;
+        loop {
+            match http_stream(cfg, system, history, &mut track, send_tools).await {
+                Ok(r) => break r,
+                Err(f) if f.retryable && attempt < MAX_RETRIES && !emitted.load(std::sync::atomic::Ordering::Relaxed) && !cfg.stop.stopped() => {
+                    attempt += 1;
+                    let jitter = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_millis() as u64 % 500)
+                        .unwrap_or(0);
+                    let delay = Duration::from_millis(500 * 2u64.pow(attempt) + jitter);
+                    eprintln!("[llm] повтор {}/{} через {:?}: {}", attempt, MAX_RETRIES, delay, f.msg);
+                    tokio::time::sleep(delay).await;
+                }
+                Err(f) => return Err(anyhow!(f.msg)),
+            }
+        }
     };
 
     let end = Instant::now();
@@ -366,11 +397,14 @@ async fn http_stream(
     history: &[Value],
     on_delta: &mut (dyn FnMut(&LlmDelta) + Send),
     send_tools: bool,
-) -> Result<ChatResult> {
+) -> Result<ChatResult, LlmFail> {
     if cfg.api_key.is_empty() {
-        return Err(anyhow!(
+        return Err(LlmFail {
+            retryable: false,
+            msg: anyhow!(
             "API key is empty — set the env var named by harness.json api_key_env"
-        ));
+            ).to_string(),
+        });
     }
 
     let mut messages = vec![json!({ "role": "system", "content": system })];
@@ -392,7 +426,10 @@ async fn http_stream(
     if let Some(secs) = cfg.http_pool_idle_secs {
         builder = builder.pool_idle_timeout(Duration::from_secs(secs));
     }
-    let client = builder.build()?;
+    let client = builder.build().map_err(|e| LlmFail {
+        retryable: false,
+        msg: format!("клиент: {e:#}"),
+    })?;
     let url = format!("{}/chat/completions", cfg.base_url);
     eprintln!("[llm] POST {}", crate::redact::redact(&url));
     let resp = client
@@ -400,13 +437,21 @@ async fn http_stream(
         .bearer_auth(&cfg.api_key)
         .json(&body)
         .send()
-        .await?;
+        .await
+        .map_err(|e| LlmFail {
+            retryable: true,
+            msg: format!("сеть: {e:#}"),
+        })?;
     eprintln!("[llm] status {}", resp.status());
 
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        return Err(anyhow!("HTTP {}: {}", status, trunc(text, 600)));
+        let retryable = status.as_u16() == 429 || status.is_server_error();
+        return Err(LlmFail {
+            retryable,
+            msg: format!("HTTP {}: {}", status, trunc(text, 600)),
+        });
     }
 
     let mut parser = SseParser::default();
@@ -419,7 +464,10 @@ async fn http_stream(
             cancelled = true;
             break;
         }
-        let chunk = chunk?;
+        let chunk = chunk.map_err(|e| LlmFail {
+            retryable: true,
+            msg: format!("обрыв потока: {e:#}"),
+        })?;
         for delta in parser.feed(&chunk) {
             if cfg.stop.stopped() {
                 cancelled = true;
@@ -438,7 +486,10 @@ async fn http_stream(
     }
     eprintln!("[llm] stream done cancelled={cancelled}");
     if let Some(msg) = parser.error.clone() {
-        return Err(anyhow!("сервер: {msg}"));
+        return Err(LlmFail {
+            retryable: false,
+            msg: format!("сервер: {msg}"),
+        });
     }
     let mut result = parser.into_result();
     if cancelled {
@@ -446,11 +497,14 @@ async fn http_stream(
         return Ok(result);
     }
     if result.text.is_empty() && result.reasoning.is_empty() && result.tool_calls.is_empty() {
-        return Err(anyhow!(
+        return Err(LlmFail {
+            retryable: true,
+            msg: anyhow!(
             "сервер вернул пустой ответ ({}/chat/completions, модель {})",
             cfg.base_url,
             cfg.model
-        ));
+            ).to_string(),
+        });
     }
     Ok(result)
 }
@@ -586,6 +640,7 @@ mod tests {
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 5,
             computer_auto_approve: false,
+            approval_mode: Default::default(),
             language: None,
         }
     }

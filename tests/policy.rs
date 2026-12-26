@@ -66,6 +66,8 @@ fn cfg_for(dir: &Path, approval_timeout_secs: u64) -> Config {
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs,
         computer_auto_approve: false,
+        approval_mode: Default::default(),
+
         language: None,
     }
 }
@@ -96,7 +98,10 @@ fn has_content(messages: &[Value], needle: &str) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn exec_goes_through_ask_and_runs_after_approval() {
     let dir = scratch("policy-ask");
-    let cfg = cfg_for(&dir, 30);
+    // в Project-режиме exec уже авто-одобрен политикой; Ask на команду живёт
+    // в режиме «только чтение» — на него тест и переключён
+    let mut cfg = cfg_for(&dir, 30);
+    cfg.approval_mode = harness::policy::ApprovalMode::Read;
     let approval = cfg.approval.clone();
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 
@@ -256,7 +261,8 @@ async fn dangerous_exec_is_denied_before_execution() {
 #[tokio::test(flavor = "multi_thread")]
 async fn approval_timeout_denies_and_turn_continues() {
     let dir = scratch("policy-timeout");
-    let cfg = cfg_for(&dir, 1); // 1 с — тест не должен ждать долго
+    let mut cfg = cfg_for(&dir, 1); // 1 с — тест не должен ждать долго
+    cfg.approval_mode = harness::policy::ApprovalMode::Read;
     let mut session = Session::load(cfg.session_path.clone()).unwrap();
 
     let mut approvals = 0;

@@ -11,14 +11,16 @@
 //!    даже если она стоит в `always_allow`.
 //! 2. `exec`/`bg_exec` — статический стоп-лист `tools::check_exec_safety`
 //!    (`format …`, `rm -rf /`, download-and-execute и т. п.) → Deny, тоже до
-//!    `always_allow`: у_stop-лист — жёсткая сетка, а не рекомендация.
-//! 3. `always_allow` — точное имя инструмента → Allow.
-//! 4. Специфика: `exec`/`bg_exec` → Ask; `write_file`/`edit_file` — путь ВНЕ
-//!    рабочей папки → Ask, ВНУТРИ → Allow (лексическая проверка, см. ниже);
-//!    `web_fetch`/`preview_html`/`self_test_browser` → Ask.
-//! 5. `levels.ask` содержит имя → Ask; иначе Allow. Неизвестный инструмент
-//!    (включая MCP-вызовы вида `server__tool`, которые до decide всё равно не
-//!    доходят) → Allow: их гейтит профиль/сервер.
+//!    `always_allow`: стоп-лист — жёсткая сетка, а не рекомендация.
+//! 3. Режим подтверждений ([`ApprovalMode`], выбирается в чате сессии):
+//!    `Full` → Allow; `Read` → только read-инструменты ([`is_read_tool`]) и
+//!    `always_allow` проходят, остальное → Ask; `Project` → read + `always_allow`
+//!    проходят, запись ВНУТРИ рабочей папки и `exec`/`bg_exec` → Allow,
+//!    запись СНАРУЖИ и сеть (`web_fetch`/`preview_html`/`self_test_browser`) →
+//!    Ask, `levels.ask` → Ask; прочее → Allow.
+//!
+//! MCP-вызовы гейтит [`decide_mcp`] (диспетчер `agent.rs`): `Full` → Allow,
+//! read-only имена ([`mcp_read_only`]) → Allow, остальное → Ask.
 //!
 //! Проверка «внутри рабочей папки» ЛЕКСИЧЕСКАЯ (нормализация `.`/`..`,
 //! регистронезависимая): symlink-побег она не поймает — каноническая защита
@@ -29,6 +31,103 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Component, Path};
+
+/// Три уровня подтверждений сессии (выбираются прямо в чате, живут в мета-
+/// строке сессии `approval_mode`). [`decide`] и [`decide_mcp`] фильтруют
+/// вердикты по режиму: чтение всегда пропускается, запись — по режиму.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalMode {
+    /// Только чтение: всё, кроме read-инструментов, — с подтверждением.
+    Read,
+    /// Запись в папку проекта: чтение и запись ВНУТРИ рабочей папки — без
+    /// вопросов; всё, что вне рабочей папки (сеть, внешние пути, MCP-действия),
+    /// — спрашивает. Команды исполняются внутри проекта: жёсткая стоп-лист-
+    /// сетка `tools::check_exec_safety` остаётся, подтверждение не нужно.
+    #[default]
+    Project,
+    /// Фулл доступ: без вопросов (кроме deny-паттернов и стоп-листа команд).
+    Full,
+}
+
+/// Короткая подпись режима для карточек подтверждения и журнала решений.
+pub fn mode_label(mode: ApprovalMode) -> &'static str {
+    match mode {
+        ApprovalMode::Read => "только чтение",
+        ApprovalMode::Project => "запись в папку проекта",
+        ApprovalMode::Full => "фулл доступ",
+    }
+}
+
+/// Инструкция режима для системного промпта: модель должна знать, что её
+/// спросят, и не обещать пользователю «всё пройдёт само».
+pub fn mode_prompt_note(mode: ApprovalMode) -> &'static str {
+    match mode {
+        ApprovalMode::Read => "Режим подтверждений: только чтение. Чтение и списки проходят сами; всё остальное (запись, команды, сеть, действия на рабочем столе) требует подтверждения пользователя.",
+        ApprovalMode::Project => "Режим подтверждений: запись в папку проекта. Чтение и запись внутри рабочей папки проходят сами; вопросы касаются только того, что вне рабочей папки (сеть, внешние пути, действия на рабочем столе).",
+        ApprovalMode::Full => "Режим подтверждений: фулл доступ. Все инструменты исполняются без вопросов.",
+    }
+}
+
+/// Read-инструменты: проходят в любом режиме без подтверждения. Сюда же —
+/// служебное состояние приложения (планы/заметки/todo на чтение, статусы
+/// суб-агентов) и снимок экрана: они ничего не меняют в проекте.
+pub fn is_read_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "read_file"
+            | "list_dir"
+            | "search"
+            | "task_watch"
+            | "project_list"
+            | "bg_output"
+            | "bg_list"
+            | "bg_stop"
+            | "todo_list"
+            | "todo_get"
+            | "note_list"
+            | "note_get"
+            | "plan_get"
+            | "list_skills"
+            | "load_skill"
+            | "mcp_list"
+            | "screenshot"
+            | "web_search"
+            | "ask_user"
+            | "subagent_status"
+            | "subagent_chat"
+            | "subagent_wait"
+    )
+}
+
+/// Эвристика «read-only» для MCP-имени `mcp__<id>__<tool>`: инструмент лишь
+/// смотрит (screenshot/snapshot/list/get/find/…), а не действует. Имена
+/// действий (click/type/press/launch/set/…) под него не попадают.
+pub fn mcp_read_only(full: &str) -> bool {
+    let name = full.rsplit("__").next().unwrap_or(full).to_lowercase();
+    [
+        "screenshot", "snapshot", "list", "get", "find", "read", "status",
+        "wait", "search", "describe", "show", "count", "observe", "locate",
+    ]
+    .iter()
+    .any(|k| name.contains(k))
+}
+
+/// Решение для MCP-вызова по режиму подтверждений. Полный доступ — Allow;
+/// read-only имена — Allow; остальное — Ask (карточку показывает GUI).
+pub fn decide_mcp(full: &str, mode: ApprovalMode) -> Verdict {
+    if mode == ApprovalMode::Full || mcp_read_only(full) {
+        Verdict::Allow
+    } else {
+        Verdict::Ask {
+            reason: format!(
+                "режим «{}»: MCP-вызов «{}» действует вне папки проекта — подтверди",
+                mode_label(mode),
+                full
+            ),
+        }
+    }
+}
 
 /// Уровни политики инструмента: настраиваются профилем (`profiles.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,8 +222,15 @@ pub enum Verdict {
     Deny { reason: String },
 }
 
-/// Решить: можно ли исполнять этот вызов инструмента.
-pub fn decide(tool: &str, args: &Value, workspace: &Path, levels: &PolicyLevels) -> Verdict {
+/// Решить: можно ли исполнять этот вызов инструмента (см. порядок в шапке
+/// модуля; `mode` — уровень подтверждений сессии).
+pub fn decide(
+    tool: &str,
+    args: &Value,
+    workspace: &Path,
+    levels: &PolicyLevels,
+    mode: ApprovalMode,
+) -> Verdict {
     // 1) deny_patterns — раньше всего, в том числе поверх always_allow.
     let haystack = args_text(tool, args);
     for pat in &levels.deny_patterns {
@@ -143,15 +249,48 @@ pub fn decide(tool: &str, args: &Value, workspace: &Path, levels: &PolicyLevels)
             }
         }
     }
-    // 3) always_allow — точное совпадение имени.
-    if levels.always_allow.iter().any(|t| t == tool) {
+    // 3) фулл доступ: всё остальное — без вопросов.
+    if mode == ApprovalMode::Full {
         return Verdict::Allow;
     }
-    // 4) специфические правила.
+    // 3.5) Пути вне рабочей папки — вопрос во всех режимах, кроме фулла:
+    // песочница инструмента (tools::resolve) пропускает только то, что
+    // политика подтвердила, иначе карточка обещала запись, а инструмент
+    // отвечал «path escapes the workspace».
+    if matches!(
+        tool,
+        "read_file" | "write_file" | "edit_file" | "restore_file" | "list_dir"
+    ) {
+        if let Some(rel) = args.get("path").and_then(Value::as_str) {
+            let p = std::path::PathBuf::from(rel);
+            if p.is_absolute() {
+                let wl = crate::tools::normalize(workspace);
+                let lex = crate::tools::normalize(&p);
+                if !lex.starts_with(&wl) {
+                    return Verdict::Ask {
+                        reason: format!("путь вне рабочей папки: {rel} — подтверди"),
+                    };
+                }
+            }
+        }
+    }
+    // 4) чтение и доверенные профилем имена — в любом режиме без вопроса.
+    if is_read_tool(tool) || levels.always_allow.iter().any(|t| t == tool) {
+        return Verdict::Allow;
+    }
+    // 5) только чтение: всё, что меняет состояние, — с подтверждением.
+    if mode == ApprovalMode::Read {
+        return Verdict::Ask {
+            reason: format!(
+                "режим «только чтение»: инструмент «{tool}» меняет состояние — подтверди"
+            ),
+        };
+    }
+    // 6) режим «запись в папку проекта»: вопросы — только про то, что ВНЕ
+    //    рабочей папки. Команды исполняются внутри проекта (жёсткая сетка уже
+    //    проверена выше), запись внутрь папки — без вопроса, наружу — спрашиваем.
     match tool {
-        "exec" | "bg_exec" => Verdict::Ask {
-            reason: "команда вне списка always_allow".into(),
-        },
+        "exec" | "bg_exec" => Verdict::Allow,
         "write_file" | "edit_file" | "restore_file" => {
             let outside = args
                 .get("path")
@@ -160,36 +299,23 @@ pub fn decide(tool: &str, args: &Value, workspace: &Path, levels: &PolicyLevels)
                 .unwrap_or(true);
             if outside {
                 Verdict::Ask {
-                    reason: "запись вне рабочей папки проекта".into(),
+                    reason: "вне рабочей папки проекта — подтверди запись".into(),
                 }
             } else {
                 Verdict::Allow
             }
         }
         "web_fetch" | "preview_html" | "self_test_browser" => Verdict::Ask {
-            reason: "обращение к сети/браузеру требует подтверждения".into(),
+            reason: "сеть — вне папки проекта, подтверди".into(),
         },
-        "computer" => {
-            // Этап 10b (контракт): чтение состояния — window_list/tree/focus/move
-            // — Allow; ввод координат в окно (click/double_click/type/key/
-            // scroll/drag) — Ask. Неизвестное действие — Ask (консервативно).
-            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
-            match action {
-                "window_list" | "tree" | "focus" | "move" => Verdict::Allow,
-                _ => Verdict::Ask {
-                    reason: "computer use: ввод в окно требует подтверждения".into(),
-                },
-            }
-        }
         _ => {
-            // 5) профиль явно пометил инструмент как требующий подтверждения.
+            // профиль явно пометил инструмент как требующий подтверждения.
             if levels.ask.iter().any(|t| t == tool) {
                 Verdict::Ask {
                     reason: "инструмент помечен профилем как требующий подтверждения".into(),
                 }
             } else {
-                // неизвестный инструмент (MCP-вызовы до decide не доходят):
-                // их гейтит профиль/сервер.
+                // неизвестный инструмент: их гейтит профиль/сервер.
                 Verdict::Allow
             }
         }
@@ -258,26 +384,25 @@ mod tests {
     }
 
     #[test]
-    fn exec_outside_always_allow_is_ask() {
+    fn exec_asks_in_read_mode_and_passes_in_project() {
+        // только чтение: команда — изменение состояния, спрашиваем
         let v = decide(
             "exec",
             &json!({"command": "echo hi"}),
             &pb(),
             &PolicyLevels::default(),
+            ApprovalMode::Read,
         );
-        assert_eq!(
-            v,
-            Verdict::Ask {
-                reason: "команда вне списка always_allow".into()
-            }
-        );
+        assert!(matches!(v, Verdict::Ask { .. }), "получено {v:?}");
+        // запись в папку проекта: команда исполняется внутри проекта — пропускаем
         let v = decide(
             "bg_exec",
             &json!({"command": "ping -t localhost"}),
             &pb(),
             &PolicyLevels::default(),
+            ApprovalMode::Project,
         );
-        assert!(matches!(v, Verdict::Ask { .. }));
+        assert_eq!(v, Verdict::Allow);
     }
 
     #[test]
@@ -286,22 +411,30 @@ mod tests {
             always_allow: vec!["exec".into()],
             ..Default::default()
         };
+        // в режиме «только чтение» always_allow профиля — мостик доверия:
+        // exec по-прежнему проходит без вопроса
         assert_eq!(
-            decide("exec", &json!({"command": "cargo test"}), &pb(), &lv),
+            decide(
+                "exec",
+                &json!({"command": "cargo test"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Read
+            ),
             Verdict::Allow
         );
     }
 
     #[test]
     fn exec_safety_net_beats_always_allow() {
-        // даже «доверенный» профиль не исполнит format/rm -rf /
+        // даже «доверенный» профиль и фулл доступ не исполнят format/rm -rf /
         let lv = PolicyLevels {
             always_allow: vec!["exec".into()],
             ..Default::default()
         };
-        let v = decide("exec", &json!({"command": "format c:"}), &pb(), &lv);
+        let v = decide("exec", &json!({"command": "format c:"}), &pb(), &lv, ApprovalMode::Full);
         assert!(matches!(v, Verdict::Deny { .. }), "получено {v:?}");
-        let v = decide("exec", &json!({"command": "rm -rf /"}), &pb(), &lv);
+        let v = decide("exec", &json!({"command": "rm -rf /"}), &pb(), &lv, ApprovalMode::Full);
         assert!(matches!(v, Verdict::Deny { .. }), "получено {v:?}");
     }
 
@@ -317,6 +450,7 @@ mod tests {
             &json!({"command": "git push origin main"}),
             &pb(),
             &lv,
+            ApprovalMode::Full,
         );
         assert!(matches!(v, Verdict::Deny { .. }), "получено {v:?}");
         // подстрока ищется и в имени инструмента
@@ -324,7 +458,7 @@ mod tests {
             deny_patterns: vec!["exec_".into()],
             ..Default::default()
         };
-        let v2 = decide("exec_rm", &json!({}), &pb(), &lv2);
+        let v2 = decide("exec_rm", &json!({}), &pb(), &lv2, ApprovalMode::Full);
         assert!(matches!(v2, Verdict::Deny { .. }), "получено {v2:?}");
     }
 
@@ -336,7 +470,8 @@ mod tests {
                 "write_file",
                 &json!({"path": "src/main.rs", "content": "x"}),
                 &pb(),
-                &lv
+                &lv,
+                ApprovalMode::Project
             ),
             Verdict::Allow
         );
@@ -345,18 +480,31 @@ mod tests {
                 "write_file",
                 &json!({"path": "src/deep/../../x.txt"}),
                 &pb(),
-                &lv
+                &lv,
+                ApprovalMode::Project
             ),
             Verdict::Allow,
             "лексическая нормализация схлопывает .."
         );
         assert!(matches!(
-            decide("write_file", &json!({"path": "..\\secret.txt"}), &pb(), &lv),
+            decide(
+                "write_file",
+                &json!({"path": "..\\secret.txt"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Project
+            ),
             Verdict::Ask { .. }
         ));
         assert!(
             matches!(
-                decide("edit_file", &json!({"path": r"D:\other\a.txt"}), &pb(), &lv),
+                decide(
+                    "edit_file",
+                    &json!({"path": r"D:\other\a.txt"}),
+                    &pb(),
+                    &lv,
+                    ApprovalMode::Project
+                ),
                 Verdict::Ask { .. }
             ),
             "абсолютный путь вне workspace"
@@ -367,13 +515,20 @@ mod tests {
                 "write_file",
                 &json!({"path": r"D:\projects\a.txt"}),
                 &pb(),
-                &lv
+                &lv,
+                ApprovalMode::Project
             ),
             Verdict::Ask { .. }
         ));
         // пустой путь — вне workspace
         assert!(matches!(
-            decide("write_file", &json!({"path": ""}), &pb(), &lv),
+            decide(
+                "write_file",
+                &json!({"path": ""}),
+                &pb(),
+                &lv,
+                ApprovalMode::Project
+            ),
             Verdict::Ask { .. }
         ));
     }
@@ -382,7 +537,13 @@ mod tests {
     fn network_tools_are_ask() {
         let lv = PolicyLevels::default();
         for t in ["web_fetch", "preview_html", "self_test_browser"] {
-            let v = decide(t, &json!({"url": "https://example.com"}), &pb(), &lv);
+            let v = decide(
+                t,
+                &json!({"url": "https://example.com"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Project,
+            );
             assert!(matches!(v, Verdict::Ask { .. }), "{t} → {v:?}");
         }
     }
@@ -393,28 +554,120 @@ mod tests {
             ask: vec!["screenshot".into()],
             ..Default::default()
         };
-        // screenshot по умолчанию в always_allow: профильный ask не может
-        // отменить always_allow — это documented-порядок (п.3 раньше п.5)
-        assert_eq!(decide("screenshot", &json!({}), &pb(), &lv), Verdict::Allow);
+        // screenshot — read-инструмент: профильный ask не может его остановить
+        assert_eq!(
+            decide("screenshot", &json!({}), &pb(), &lv, ApprovalMode::Project),
+            Verdict::Allow
+        );
         let lv2 = PolicyLevels {
             ask: vec!["mcp_add_server".into()],
             always_allow: Vec::new(),
             ..Default::default()
         };
         assert!(matches!(
-            decide("mcp_add_server", &json!({}), &pb(), &lv2),
+            decide(
+                "mcp_add_server",
+                &json!({}),
+                &pb(),
+                &lv2,
+                ApprovalMode::Project
+            ),
             Verdict::Ask { .. }
         ));
-        // неизвестный инструмент (MCP) — allow
+        // неизвестный инструмент — allow (в режиме проекта)
         assert_eq!(
             decide(
                 "ue5__spawn_plugin",
                 &json!({}),
                 &pb(),
-                &PolicyLevels::default()
+                &PolicyLevels::default(),
+                ApprovalMode::Project
             ),
             Verdict::Allow
         );
+    }
+
+    #[test]
+    fn read_mode_passes_only_reads() {
+        let lv = PolicyLevels::default();
+        for t in ["read_file", "list_dir", "search", "screenshot", "bg_list"] {
+            let v = decide(t, &json!({"path": "a.txt"}), &pb(), &lv, ApprovalMode::Read);
+            assert_eq!(v, Verdict::Allow, "{t} → {v:?}");
+        }
+        // note_create/todo_add не здесь: они в default always_allow — профильный
+        // мостик доверия пропускает их даже в режиме только чтения
+        for t in ["write_file", "exec", "web_fetch", "preview_html"] {
+            let v = decide(t, &json!({"path": "a.txt"}), &pb(), &lv, ApprovalMode::Read);
+            assert!(matches!(v, Verdict::Ask { .. }), "{t} → {v:?}");
+        }
+    }
+
+    #[test]
+    fn full_mode_allows_everything_except_hard_net() {
+        let lv = PolicyLevels {
+            deny_patterns: vec!["git push".into()],
+            ..Default::default()
+        };
+        // запись наружу и сеть — без вопросов
+        assert_eq!(
+            decide(
+                "write_file",
+                &json!({"path": "..\\x.txt"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Full
+            ),
+            Verdict::Allow
+        );
+        assert_eq!(
+            decide(
+                "web_fetch",
+                &json!({"url": "https://example.com"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Full
+            ),
+            Verdict::Allow
+        );
+        // но deny-паттерн и стоп-лист команд остаются
+        assert!(matches!(
+            decide(
+                "exec",
+                &json!({"command": "git push"}),
+                &pb(),
+                &lv,
+                ApprovalMode::Full
+            ),
+            Verdict::Deny { .. }
+        ));
+    }
+
+    #[test]
+    fn mcp_decide_follows_mode() {
+        // read-only имена проходят в любом режиме
+        for t in [
+            "mcp__agent-desktop__desktop_screenshot",
+            "mcp__agent-desktop__desktop_list_windows",
+            "mcp__agent-desktop__desktop_snapshot",
+        ] {
+            for m in [ApprovalMode::Read, ApprovalMode::Project] {
+                assert_eq!(decide_mcp(t, m), Verdict::Allow, "{t} / {m:?}");
+            }
+        }
+        // действия — подтверждение, кроме фулла
+        for t in [
+            "mcp__agent-desktop__desktop_click",
+            "mcp__agent-desktop__desktop_type",
+            "mcp__agent-desktop__desktop_set_value",
+        ] {
+            for m in [ApprovalMode::Read, ApprovalMode::Project] {
+                assert!(
+                    matches!(decide_mcp(t, m), Verdict::Ask { .. }),
+                    "{t} / {m:?}"
+                );
+            }
+            assert_eq!(decide_mcp(t, ApprovalMode::Full), Verdict::Allow);
+        }
     }
 
     #[test]
@@ -439,49 +692,4 @@ mod tests {
         assert!(!inside_workspace(w, ""));
     }
 
-    #[test]
-    fn computer_read_is_allow_input_is_ask() {
-        // Этап 10b: чтение состояния (window_list/tree/focus/move) — Allow.
-        for action in ["window_list", "tree", "focus", "move"] {
-            let v = decide(
-                "computer",
-                &json!({"action": action}),
-                &pb(),
-                &PolicyLevels::default(),
-            );
-            assert_eq!(v, Verdict::Allow, "чтение {action} должно быть Allow");
-        }
-        // Ввод (click/double_click/type/key/scroll/drag) и неизвестное — Ask.
-        for action in ["click", "double_click", "type", "key", "scroll", "drag", "что-то"] {
-            let v = decide(
-                "computer",
-                &json!({"action": action}),
-                &pb(),
-                &PolicyLevels::default(),
-            );
-            assert!(
-                matches!(v, Verdict::Ask { .. }),
-                "ввод {action} должен быть Ask, получено {v:?}"
-            );
-        }
-        // Без поля action — консервативный Ask.
-        let v = decide("computer", &json!({}), &pb(), &PolicyLevels::default());
-        assert!(matches!(v, Verdict::Ask { .. }));
-    }
-
-    #[test]
-    fn computer_deny_pattern_beats_read_allow() {
-        // deny_patterns — раньше всего: «notepad» в аргументе запрещает и чтение.
-        let lv = PolicyLevels {
-            deny_patterns: vec!["notepad".into()],
-            ..Default::default()
-        };
-        let v = decide(
-            "computer",
-            &json!({"action": "tree", "window": "notepad"}),
-            &pb(),
-            &lv,
-        );
-        assert!(matches!(v, Verdict::Deny { .. }), "получено {v:?}");
-    }
 }

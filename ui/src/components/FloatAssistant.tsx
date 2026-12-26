@@ -55,7 +55,7 @@ function renderFloatBody(content: string) {
  *  окно; иначе виден обрезанный кадр панели в старом размере окна (читается
  *  как зеркало/мусс у края). Порядок: сначала убираем видимое, потом окно,
  *  потом показываем новое состояние. */
-type FloatMode = "open" | "collapsed" | "notify" | "blank";
+type FloatMode = "open" | "collapsed" | "notify" | "cc" | "blank";
 /** вид открытой панели: голос или чат */
 type FloatView = "voice" | "chat";
 
@@ -90,6 +90,19 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   const lastDone = useRef(0);
   /** активные задачи: статус хода виден и во флоате, не только в Todo/секретаре */
   const [tasks, setTasks] = useState<Task[]>([]);
+  /** computer use: цель окна под управлением агента или null. Оверлей мелкий
+   *  и полупрозрачный: спрятан, когда агент ничего не делает, всплывает над
+   *  дергалкой во время его работы. */
+  const [cc, setCc] = useState<string | null>(null);
+  /** app-cast: последний кадр целевого окна (превью над чипом, только в открытом флоате) */
+  const [castFrame, setCastFrame] = useState<{ target: string | null; data: string } | null>(null);
+
+  /** остановить управление компьютером с оверлея флоата */
+  function stopCc() {
+    void backend.computerControlStop().catch(() => {});
+    setCc(null);
+    setCastFrame(null);
+  }
 
   const reload = () => {
     backend.secretaryList().then(setMsgs).catch((e) => setErr(String(e)));
@@ -161,16 +174,34 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => setToast(null), 9000);
     });
+  // computer use: чип над дергалкой живёт только пока агент управляет мышью/клавиатурой
+  const offCc = backend.onNamed("computer_control", (e: any) => {
+    setCc(e?.active ? (e?.target ?? null) : null);
+    if (!e?.active) setCastFrame(null);
+  });
+    const offCast = backend.onNamed("appcast_frame", (e: any) => {
+      if (e?.data) setCastFrame({ target: e?.target ?? null, data: e.data });
+    });
     return () => {
       off();
       offMic();
       offAnswered();
       offNotify();
+      offCc();
+      offCast();
       window.clearTimeout(toastTimer);
       window.clearTimeout(notifyTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
+
+  // computer use: свёрнутый флоат расширяется под чип, а когда агент перестаёт
+  // трогать мышь/клавиатуру — снова складывается в полоску
+  useEffect(() => {
+    if (cc !== null && modeRef.current === "collapsed") void setMode("cc");
+    if (cc === null && modeRef.current === "cc") void setMode("collapsed");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cc]);
 
   // активные задачи: только в работе (status=doing) — как в панели секретаря.
   // Раньше сюда попадали все задачи (todo/done), поэтому во флоате висели
@@ -312,13 +343,27 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
   if (mode !== "open") {
     return (
       <div
-        className={`float-mini${mode === "notify" ? " notify" : ""}`}
+        className={`float-mini${mode === "notify" ? " notify" : ""}${mode === "cc" ? " cc" : ""}`}
         title="Развернуть ассистента"
         onClick={() => setMode("open")}
       >
         {/* стили обязательны и здесь: без них полоска рисуется дефолтной
             (широкая тёмная и неактивная), а не тонкой полупрозрачной */}
         <style>{FLOAT_CSS}</style>
+        {cc !== null && (
+          <span className="float-cc float-cc-abs" title={`Moh управляет компьютером — ${cc}`}>
+            🖱 <span className="float-cc-t">{cc}</span>
+            <button
+              title="остановить управление"
+              onClick={(e) => {
+                e.stopPropagation();
+                stopCc();
+              }}
+            >
+              ■
+            </button>
+          </span>
+        )}
         <span className="float-rail">{mode === "notify" ? notifyGlyph : null}</span>
       </div>
     );
@@ -477,6 +522,14 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
             💬 Чат
           </button>
         </div>
+        {cc !== null && (
+          <span className="float-cc" title={`Moh управляет компьютером — ${cc}`}>
+            🖱 {cc}
+            <button title="остановить управление" onClick={stopCc}>
+              ■
+            </button>
+          </span>
+        )}
         <button className="float-x" title="Свернуть к краю (окно не закрывается)" onClick={() => setMode("collapsed")}>
           –
         </button>
@@ -541,6 +594,13 @@ export default function FloatAssistant({ backend }: { backend: Backend }) {
           </div>
         </div>
       )}
+      {cc !== null && castFrame && (
+        <img
+          className="float-cc-cast"
+          src={`data:image/png;base64,${castFrame.data}`}
+          alt={`превью: ${castFrame.target ?? "экран"}`}
+        />
+      )}
       <div className="float-view">{view === "voice" ? voiceBody : chatBody}</div>
     </div>
   );
@@ -572,6 +632,21 @@ const FLOAT_CSS = `
 .float-mini.notify .float-rail{width:100%;height:100%;border-radius:16px 0 0 16px;
   background:rgba(199,191,255,.85);display:flex;align-items:center;
   justify-content:center;font-size:22px;color:#2a1d74}
+/* чип computer use: мелкий и полупрозрачный; над дергалкой (свёрнутый) и в шапке (открытый) */
+.float-cc{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:9px;
+  background:rgba(29,27,36,.42);color:rgba(231,225,234,.7);font-size:10.5px;line-height:1.3;
+  max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  border:1px solid rgba(199,191,255,.10);flex:0 0 auto}
+.float-cc button{border:0;background:transparent;color:rgba(231,225,234,.7);cursor:pointer;
+  padding:0 2px;font-size:10px;flex:0 0 auto}
+.float-cc button:hover{color:#fff}
+.float-cc-abs{position:fixed;right:6px;bottom:62px;z-index:5}
+.float-cc-cast{position:fixed;right:8px;top:42px;z-index:5;width:180px;border-radius:10px;
+  border:1px solid rgba(199,191,255,.14);box-shadow:0 6px 18px rgba(6,4,14,.4);opacity:.9}
+/* свёрнутый режим cc: чип над полоской — заметный, но полупрозрачный */
+.float-mini.cc .float-cc-abs{right:4px;bottom:60px;max-width:148px;padding:3px 8px;gap:5px;
+  background:rgba(29,27,36,.55);color:rgba(231,225,234,.85);font-size:11.5px;
+  border:1px solid rgba(199,191,255,.22)}
 .float-head{display:flex;align-items:center;gap:6px;padding:4px 8px;
   background:#211f29;user-select:none;flex:0 0 auto}
 .float-mark{width:20px;height:20px;border-radius:6px;flex:0 0 auto}

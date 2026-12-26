@@ -13,6 +13,7 @@ pub struct Session {
 impl Session {
     pub fn load(path: PathBuf) -> Result<Self> {
         let mut messages = Vec::new();
+        let mut repaired = 0usize;
         if path.exists() {
             let raw = std::fs::read_to_string(&path)
                 .with_context(|| format!("read {}", path.display()))?;
@@ -21,10 +22,24 @@ impl Session {
                 if line.is_empty() {
                     continue;
                 }
-                let v: Value = serde_json::from_str(line)
-                    .with_context(|| format!("bad JSON at {}:{} ", path.display(), i + 1))?;
-                messages.push(v);
+                // Ремонт как в DSH session-persistence-jsonl: краш во время записи
+                // оставляет усечённую последнюю строку — раньше это убивало всю
+                // сессию при загрузке. Битые строки пропускаем с предупреждением.
+                match serde_json::from_str::<Value>(line) {
+                    Ok(v) => messages.push(v),
+                    Err(e) => {
+                        repaired += 1;
+                        eprintln!(
+                            "[session] пропущена битая строка {}:{} ({e})",
+                            path.display(),
+                            i + 1
+                        );
+                    }
+                }
             }
+        }
+        if repaired > 0 {
+            eprintln!("[session] восстановлено: пропущено битых строк: {repaired}");
         }
         Ok(Self { path, messages })
     }
@@ -157,6 +172,17 @@ pub fn meta_bool(messages: &[Value], key: &str) -> Option<bool> {
         .find(|m| is_meta(m))
         .and_then(|m| m.get(key))
         .and_then(Value::as_bool)
+}
+
+/// Строковое поле из первой мета-строки сессии (например `approval_mode` —
+/// уровень подтверждений). None — поле отсутствует (старые сессии).
+pub fn meta_str(messages: &[Value], key: &str) -> Option<String> {
+    messages
+        .iter()
+        .find(|m| is_meta(m))
+        .and_then(|m| m.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// base64-вложения не считаем по длине: картинка/аудио стоят константу,

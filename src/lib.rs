@@ -18,7 +18,6 @@ pub mod compact;
 pub mod config;
 pub mod db;
 pub mod computer_control;
-pub mod computer_use;
 pub mod events;
 pub mod fake;
 pub mod fileindex;

@@ -1,0 +1,20 @@
+{
+  "notes": [
+    {
+      "id": "000000000000000018f44512811066f8",
+      "title": "harness_bench workspace probe",
+      "content": "Subagent probe: workspace D:\\AI\\Documents\\harness_bench is broken — all file tools reject paths (\"path escapes the workspace\"), exec fails with os error 267 (spawn cwd invalid).",
+      "tags": [],
+      "created_at": "2026-12-24T18:48:17.004743200+00:00",
+      "updated_at": "2026-12-24T18:48:17.004745600+00:00"
+    },
+    {
+      "id": "000000000000000018f44528ae2393d4",
+      "title": "harness_bench: папку нельзя создать из самого сломанного workspace",
+      "content": "ВНИМАНИЕ: для задачи «создать D:\\AI\\Documents\\harness_bench» суб-агент НЕ смог создать папку — ни один файловый инструмент не сработал (все резолвят cwd относительно несуществующей папки workspace; exec/bg_exec падают с os error 267 до запуска команды).\n\nЧто сработало (не зависят от workspace): preview_html, project_list, todo_list, note_*, web_search.\n\nРекомендуемое решение: создать папку вручную/из другого рабочего проекта (workspace oh_my_harness или gitdewiar тоже под D:\\AI\\Documents — если у них exec работает, там можно выполнить:\n  New-Item -ItemType Directory -Force -Path \"D:\\AI\\Documents\\harness_bench\"\nПосле этого инструменты harness_bench должны заработать без перезапуска.",
+      "tags": [],
+      "created_at": "2026-12-24T18:49:52.250248700+00:00",
+      "updated_at": "2026-12-24T18:49:52.250251100+00:00"
+    }
+  ]
+}

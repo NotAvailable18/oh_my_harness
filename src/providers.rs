@@ -637,6 +637,7 @@ impl GuiSettings {
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 300,
             computer_auto_approve: false,
+            approval_mode: Default::default(),
             language: self.language.clone(),
         }
     }

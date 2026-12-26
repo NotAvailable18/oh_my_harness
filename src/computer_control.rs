@@ -30,6 +30,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static TARGET: Mutex<Option<String>> = Mutex::new(None);
 /// Поток хука запускается один раз на процесс (LL-хук живёт в своём message loop).
 static HOOK_STARTED: AtomicBool = AtomicBool::new(false);
+/// Поколение цикла захвата окон (app-cast превью): begin++ → старый поток
+/// sees изменение и завершается; конец управления тоже ++ → поток гаснет.
+static CAST_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Колбэки прерывания: реальное вводное действие пользователя → сбросить
 /// авто-одобрения (и другие последствия). Регистрируются один раз при старте.
 static INTERRUPT_CBS: OnceLock<Mutex<Vec<Box<dyn Fn() + Send + Sync>>>> = OnceLock::new();
@@ -52,6 +55,7 @@ pub fn begin(target_desc: Option<String>) {
     }
     let was = ACTIVE.swap(true, Ordering::AcqRel);
     ensure_hook();
+    spawn_cast_loop();
     if !was {
         emit_event(true, target(), None);
     }
@@ -65,6 +69,7 @@ pub fn end(reason: Option<&str>) {
     if !ACTIVE.swap(false, Ordering::AcqRel) {
         return;
     }
+    CAST_GEN.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut t) = TARGET.lock() {
         *t = None;
     }
@@ -94,6 +99,60 @@ fn emit_event(active: bool, target: Option<String>, reason: Option<String>) {
         "computer_control",
         json!({ "active": active, "target": target, "reason": reason }),
     );
+}
+
+/// Цикл app-cast превью (по мотивам DSH app-cast): пока управление активно,
+/// раз в ~1.2с снимаем целевое окно (заголовок из цели после «—») и шлём
+/// кадр в GUI событием `appcast_frame`. Ошибка захвата (окно закрылось) —
+/// тихо пропускаем кадр; смена цели/конец управления завершают поток.
+fn spawn_cast_loop() {
+    use base64::Engine;
+    let gen = CAST_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    std::thread::Builder::new()
+        .name("appcast-cast".into())
+        .spawn(move || {
+            let mut last_target: Option<String> = None;
+            loop {
+                if !is_active() || CAST_GEN.load(Ordering::Acquire) != gen {
+                    break;
+                }
+                let cur = target();
+                // Цель сменилась — снимаем заново под новый заголовок.
+                if cur != last_target {
+                    last_target = cur.clone();
+                }
+                let dir = std::env::temp_dir().join("moh-appcast");
+                let req = match cur.as_deref().and_then(|t| t.split_once('—').map(|(_, w)| w.trim().to_string())).filter(|w| !w.is_empty()) {
+                    Some(title) => crate::screenshots::ShotRequest {
+                        target: "window".into(),
+                        title: Some(title),
+                        pid: None,
+                        monitor: None,
+                        label: Some("cast".into()),
+                    },
+                    None => crate::screenshots::ShotRequest::default(),
+                };
+                match crate::screenshots::capture(&dir, "cast", &req) {
+                    Ok(shot) => {
+                        if let Ok(bytes) = std::fs::read(&shot.path) {
+                            crate::events::emit(
+                                "appcast_frame",
+                                json!({
+                                    "target": cur,
+                                    "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                                    "width": shot.width,
+                                    "height": shot.height,
+                                }),
+                            );
+                        }
+                        let _ = std::fs::remove_file(&shot.path);
+                    }
+                    Err(_) => {}
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+            }
+        })
+        .ok();
 }
 
 /// Запустить поток хука один раз. Ошибка установки — не фатальна: управление

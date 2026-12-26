@@ -87,9 +87,8 @@ pub fn window_list() -> Result<String> {
     let windows = Window::all().map_err(|e| anyhow!("xcap: {e}"))?;
     let mut out = String::new();
     for w in windows {
-        if w.is_minimized().unwrap_or(false) {
-            continue;
-        }
+        // свёрнутые окна больше не прячем из списка: PrintWindow снимает и их
+        let minimized = w.is_minimized().unwrap_or(false);
         out.push_str(&format!(
             "pid {} · {:?} · {}x{}\n",
             w.pid().unwrap_or(0),
@@ -97,12 +96,122 @@ pub fn window_list() -> Result<String> {
             w.width().unwrap_or(0),
             w.height().unwrap_or(0)
         ));
+        if minimized {
+            out.push_str("    (свёрнуто — снимется через PrintWindow)\n");
+        }
     }
     Ok(if out.is_empty() {
         "(нет окон, которые можно снять)".into()
     } else {
         out
     })
+}
+
+/// Снимок свёрнутого окна. Сначала PrintWindow в offscreen DIB — окно не
+/// всплывает, z-order не меняется. Chromium/Electron в свёрнутом состоянии
+/// часто не рисуют кадры: тогда окно на мгновение разворачивается, снимок
+/// делается и окно снова сворачивается (состояние запоминается до).
+#[cfg(windows)]
+fn capture_minimized(hwnd: isize) -> Result<image::RgbaImage> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+        SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    };
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsIconic, ShowWindow, SW_MINIMIZE, SW_RESTORE,
+    };
+
+    let hw = HWND(hwnd as *mut core::ffi::c_void);
+
+    /// PrintWindow в offscreen DIB-секцию: (BGRA-пиксели top-down, ширина, высота).
+    fn grab(hw: HWND) -> Result<(Vec<u8>, u32, u32)> {
+        let mut rect = RECT::default();
+        // SAFETY: запросы геометрии и offscreen-DC; буфер держим пока DIB жив.
+        unsafe {
+            GetWindowRect(hw, &mut rect)?;
+            let w = (rect.right - rect.left).max(1);
+            let h = (rect.bottom - rect.top).max(1);
+            let hdc = GetDC(Some(hw));
+            let mem = CreateCompatibleDC(Some(hdc));
+            let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
+            let mut bmi = BITMAPINFO::default();
+            bmi.bmiHeader.biSize = core::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = -h; // top-down, чтобы не переворачивать
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            let hbmp = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let prev = SelectObject(mem, hbmp.into());
+            // PW_RENDERFULLCONTENT=2 — рендерит окно целиком
+            let ok = PrintWindow(hw, mem, PRINT_WINDOW_FLAGS(2)).as_bool();
+            let stride = (w as usize) * 4;
+            let mut buf = vec![0u8; stride * h as usize];
+            if !bits.is_null() && ok {
+                core::ptr::copy_nonoverlapping(bits.cast::<u8>(), buf.as_mut_ptr(), buf.len());
+            }
+            SelectObject(mem, prev);
+            DeleteObject(hbmp.into());
+            DeleteDC(mem);
+            ReleaseDC(Some(hw), hdc);
+            Ok((buf, w as u32, h as u32))
+        }
+    }
+
+    fn to_image(mut buf: Vec<u8>, w: u32, h: u32) -> Result<image::RgbaImage> {
+        if buf.iter().all(|&b| b == 0) {
+            return Err(anyhow!("PrintWindow вернул пустой кадр (свёрнутое окно {w}x{h})"));
+        }
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2); // BGRA -> RGBA
+        }
+        image::RgbaImage::from_raw(w, h, buf)
+            .ok_or_else(|| anyhow!("RgbaImage: размер не совпал с буфером"))
+    }
+
+    let (mut buf, w, h) = grab(hw)?;
+    // У свёрнутого окна GetWindowRect отдаёт rect в -32000-зоне (крошечный 160x28):
+    // PrintWindow на таком размере рисует мусор или пустоту — всегда идём через разворот.
+    let minimized_rect = w < 300 && h < 300;
+    if (buf.iter().all(|&b| b == 0) || minimized_rect) && unsafe { IsIconic(hw).as_bool() } {
+        // Chromium/Electron не рисуют свёрнутое окно: разворачиваем на мгновение,
+        // снимаем и возвращаем в трей.
+        // SAFETY: ShowWindow коротко поднимает окно; DWM успевает отрисовать кадр.
+        unsafe {
+            ShowWindow(hw, SW_RESTORE);
+        }
+        std::thread::sleep(core::time::Duration::from_millis(350));
+        let (buf2, w2, h2) = grab(hw)?;
+        // SAFETY: окно снова уходит в свёрнутое состояние.
+        unsafe {
+            ShowWindow(hw, SW_MINIMIZE);
+        }
+        if !buf2.iter().all(|&b| b == 0) {
+            return to_image(buf2, w2, h2);
+        }
+    }
+    to_image(buf, w, h)
+}
+
+/// Захват окна с учётом свёрнутого состояния: xcap не снимает свёрнутые окна,
+/// там работает PrintWindow (см. `capture_minimized`).
+#[cfg(windows)]
+fn capture_window_img(w: &xcap::Window) -> Result<image::RgbaImage> {
+    if w.is_minimized().unwrap_or(false) {
+        capture_minimized(w.id()? as isize)
+    } else {
+        w.capture_image().map_err(|e| anyhow!("xcap: {e}"))
+    }
+}
+
+#[cfg(not(windows))]
+fn capture_window_img(w: &xcap::Window) -> Result<image::RgbaImage> {
+    if w.is_minimized().unwrap_or(false) {
+        Err(anyhow!("свёрнутые окна снимаются только на Windows"))
+    } else {
+        w.capture_image().map_err(|e| anyhow!("xcap: {e}"))
+    }
 }
 
 /// Синхронный захват (xcap не асинхронный): из `tools::execute` зовётся в spawn_blocking.
@@ -139,7 +248,6 @@ pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> 
             let windows = Window::all().map_err(|e| anyhow!("xcap: {e}"))?;
             let found = windows
                 .iter()
-                .filter(|w| !w.is_minimized().unwrap_or(false))
                 .find(|w| match req.pid {
                     Some(pid) => w.pid().unwrap_or(0) as i64 == pid,
                     None => w.title().unwrap_or_default().contains(&title),
@@ -151,7 +259,7 @@ pub fn capture(dir: &Path, rel_prefix: &str, req: &ShotRequest) -> Result<Shot> 
                 )
             })?;
             let name = w.title().unwrap_or_default();
-            let img = w.capture_image().map_err(|e| anyhow!("xcap: {e}"))?;
+            let img = capture_window_img(w)?;
             (format!("window {name:?}"), img)
         }
         other => return Err(anyhow!("неизвестный target: {other}")),

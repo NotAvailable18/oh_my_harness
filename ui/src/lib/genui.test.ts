@@ -22,6 +22,17 @@ describe("разбор fence-блоков в ответе", () => {
     }
   });
 
+  it("JSON на строке открытия fence — всё равно сегмент карточки", () => {
+    const text =
+      'текст\n```moh-ui {"items":[{"type":"text","content":"ok"}]}\n```\nпосле';
+    const segs = splitSegments(text);
+    expect(segs.map((s) => s.kind)).toEqual(["text", "ui", "text"]);
+    const ui = segs[1];
+    if (ui.kind !== "ui") throw new Error("неверный тип сегмента");
+    expect(ui.complete).toBe(true);
+    expect(ui.spec?.items[0]).toMatchObject({ type: "text", content: "ok" });
+  });
+
   it("незакрытый fence во время стрима — плейсхолдер, без спеки", () => {
     const segs = splitSegments('текст\n```moh-ui\n{"items":[{"type":"tex');
     expect(segs).toHaveLength(2);

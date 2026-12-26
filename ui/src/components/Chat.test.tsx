@@ -102,23 +102,30 @@ describe("карточка подтверждения (policy-движок, эт
   const card = (meta: Record<string, unknown>): Block => ({ kind: "approval", id: 1, meta });
 
   it("показывает ТОЧНЫЕ аргументы (команда exec) и шлёт решение по id", () => {
-    const sent: [string, boolean][] = [];
+    const sent: [string, boolean, (string | undefined)?][] = [];
     const { container } = render(
       <ApprovalCard
         block={card({ id: "ap1", tool: "exec", args: { command: "echo hi" }, reason: "exec вне always-allow" })}
-        onAnswerApproval={(id, allow) => sent.push([id, allow])}
+        onAnswerApproval={(id, allow, scope) => sent.push([id, allow, scope])}
       />,
     );
     expect(container.textContent).toContain("Подтверждение: exec");
     expect(container.textContent).toContain("exec вне always-allow");
     expect(container.querySelector(".approval-args")?.textContent).toBe("$ echo hi");
     const buttons = Array.from(container.querySelectorAll(".qfoot button")) as HTMLButtonElement[];
-    expect(buttons.length).toBe(2);
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "разрешить",
+      "на сессию",
+      "на ход",
+      "отклонить",
+    ]);
     fireEvent.click(buttons[0]);
-    fireEvent.click(buttons[1]);
+    fireEvent.click(buttons[2]);
+    fireEvent.click(buttons[3]);
     expect(sent).toEqual([
-      ["ap1", true],
-      ["ap1", false],
+      ["ap1", true, undefined],
+      ["ap1", true, "turn"],
+      ["ap1", false, undefined],
     ]);
   });
 

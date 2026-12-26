@@ -144,6 +144,33 @@ pub async fn run_turn(
     // Страховка: предыдущий ход мог закончиться аварийно (путь с ошибкой мимо
     // finish_turn) — флаг computer-use снимаем в начале каждого хода.
     crate::computer_control::end(Some("turn_start"));
+    // Разрешения «на ход»: правила с scope=turn живут ровно этот run_turn.
+    // Страж сохраняет id предыдущего хода (суб-агент свой ставит и снимает,
+    // родительский после этого снова действует) и в конце хода гасит его —
+    // разрешение на запрос слетает вместе с ответом.
+    let turn_id = format!(
+        "t-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let prev_turn = cfg.approval.current_turn();
+    cfg.approval.set_turn(Some(turn_id));
+    struct TurnGuard<'a> {
+        reg: &'a crate::approval::ApprovalRegistry,
+        prev: Option<String>,
+    }
+    impl Drop for TurnGuard<'_> {
+        fn drop(&mut self) {
+            self.reg.set_turn(self.prev.clone());
+        }
+    }
+    let _turn_guard = TurnGuard {
+        reg: &cfg.approval,
+        prev: prev_turn,
+    };
     // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
     // ведёт команду сюда: единая точка для REPL и оболочки).
     let trimmed = user_text.trim();
@@ -386,9 +413,17 @@ pub async fn run_turn(
     // запишется служебной мета-строкой — GUI рисует вложение под ответом.
     let mut agent_media: Vec<(String, String)> = Vec::new();
 
+    // остановка по запросу пользователя: итоговый «финальный раунд» не делаем,
+    // иначе после стопа вылезали лишние плашки «лимит раундов» и сам раунд
+    let mut stopped_by_user = false;
     for round in 1..=cap {
+        // стоп между инструментами уже объявлен внутри раунда — второй раз не дублируем
+        if stopped_by_user {
+            break;
+        }
         if cfg.stop.stopped() {
             sink(StreamEvent::Notice("ход остановлен по запросу (до раунда)"));
+            stopped_by_user = true;
             break;
         }
         sink(StreamEvent::RoundStart {
@@ -434,6 +469,7 @@ pub async fn run_turn(
                 sink(StreamEvent::Notice(
                     "ход остановлен по запросу: инструменты не выполняются",
                 ));
+                stopped_by_user = true;
                 break;
             }
             sink(StreamEvent::ToolStart {
@@ -445,22 +481,144 @@ pub async fn run_turn(
             // профиль может запрещать инструменты: отказ вместо исполнения
             let outcome = if crate::mcp::split_tool(&call.name).is_some() {
                 // MCP-инструмент: сервер берётся из включённых в профиль.
-                // Этап 7: MCP-вызовы не проходят через decide, поэтому решение
-                // и сам факт вызова фиксируются здесь — по событию на операцию.
+                // MCP-вызовы не проходят через decide, поэтому решение принимает
+                // decide_mcp по режиму подтверждений сессии (Full — всё проходит;
+                // read-only имена — проходят; действия — Ask с карточкой GUI).
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
                 crate::audit::set_session_audit(audit.clone());
                 let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
                 let target = crate::audit::target_of(&call.name, &args);
-                audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "allow", "");
-                match crate::mcp::call_by_name(&cfg.mcp_servers, &call.name, &args).await {
-                    Ok(text) => tools::ToolOutcome {
-                        text,
+                let mcp_denied: Option<String> =
+                    match crate::policy::decide_mcp(&call.name, cfg.approval_mode) {
+                        crate::policy::Verdict::Allow => {
+                            audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "allow", "");
+                            None
+                        }
+                        crate::policy::Verdict::Ask { reason } => {
+                            // Запомненное правило («на сессию»/«для этого окна»):
+                            // карточка пользователю не показывается.
+                            if crate::approval::auto_allowed(&cfg, &call.name, &args) {
+                                audit.policy_decision(
+                                    &actor,
+                                    &call.name,
+                                    target.as_deref(),
+                                    &args,
+                                    "allow",
+                                    "auto-allow: запомненное правило",
+                                );
+                                None
+                            } else {
+                                audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "ask", &reason);
+                                let (aid, rx) = cfg.approval.register(&call.name, &args);
+                                audit.approval_request(&actor, &call.name, &aid, &args, &reason);
+                                sink(StreamEvent::Approval {
+                                    id: &aid,
+                                    tool: &call.name,
+                                    args: &args,
+                                    reason: &reason,
+                                });
+                                if cfg.responder == crate::ask::Responder::Stdin {
+                                    let allow =
+                                        crate::approval::confirm_stdin(&call.name, &args, &reason)
+                                            .await;
+                                    cfg.approval.answer(&aid, allow);
+                                }
+                                match crate::approval::wait(cfg, rx).await {
+                                    crate::approval::Decision::Approved => {
+                                        audit.approval_result(&actor, &call.name, &aid, "approved", "");
+                                        None
+                                    }
+                                    crate::approval::Decision::Rejected { reason } => {
+                                        audit.approval_result(&actor, &call.name, &aid, "rejected", &reason);
+                                        Some(reason)
+                                    }
+                                }
+                            }
+                        }
+                        crate::policy::Verdict::Deny { reason } => {
+                            audit.policy_decision(&actor, &call.name, target.as_deref(), &args, "deny", &reason);
+                            Some(reason)
+                        }
+                    };
+                if let Some(reason) = mcp_denied {
+                    tools::ToolOutcome {
+                        text: format!("ERROR: DENIED: {reason}"),
                         truncated: false,
+                    }
+                } else {
+                // Кооперативный таймаут (по мотивам DSH guard/timeout-policy):
+                // молча зависший MCP-сервер не должен вешать ход — модель получает
+                // структурированную ошибку и может выбрать другой путь.
+                // Оверлей «Moh управляет»: вызовы agent-desktop поднимают флаг
+                // (цель — инструмент + окно из аргументов); конец хода снимает его.
+                if crate::mcp::split_tool(&call.name).map(|(s, _)| s == "agent-desktop") == Some(true) {
+                    let win = args
+                        .get("window")
+                        .or_else(|| args.get("window_id"))
+                        .or_else(|| args.get("app"))
+                        .and_then(Value::as_str);
+                    let ctl_target = match win {
+                        Some(w) => format!("{} — {w}", call.name.trim_start_matches("mcp__agent-desktop__")),
+                        None => call.name.trim_start_matches("mcp__agent-desktop__").to_string(),
+                    };
+                    crate::computer_control::begin(Some(ctl_target));
+                }
+                const MCP_CALL_TIMEOUT_SECS: u64 = 120;
+                match tokio::time::timeout(
+                    Duration::from_secs(MCP_CALL_TIMEOUT_SECS),
+                    crate::mcp::call_by_name_full(&cfg.mcp_servers, &call.name, &args),
+                )
+                .await
+                {
+                    Ok(Ok(res)) => {
+                        // Image-блоки (скриншоты agent-desktop): файл в media/ —
+                        // превью в чате (событие AgentMedia + мета-строка сессии),
+                        // на vision-моделях — следующим сообщением как image_url.
+                        for (mime, b64) in &res.images {
+                            use base64::Engine;
+                            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
+                            else {
+                                continue;
+                            };
+                            let ext = if mime.contains("jpeg") { "jpg" } else { "png" };
+                            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+                            let fname = format!("{stamp}_{}.{}", call.name.trim_start_matches("mcp__"), ext);
+                            let rel = format!("media/{fname}");
+                            if std::fs::write(cfg.media_dir.join(&fname), &bytes).is_ok() {
+                                agent_media.push((rel.clone(), fname.clone()));
+                                if cfg.vision {
+                                    let url = crate::screenshots::png_data_url_resized(
+                                        &cfg.media_dir.join(&fname),
+                                        2_000_000,
+                                    )
+                                    .unwrap_or_else(|| format!("data:{mime};base64,{b64}"));
+                                    let _ = session.push(json!({
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "text", "text": format!("Скриншот из «{}».", call.name)},
+                                            {"type": "image_url", "image_url": {"url": url}}
+                                        ]
+                                    }));
+                                }
+                            }
+                        }
+                        tools::ToolOutcome {
+                            text: res.text,
+                            truncated: false,
+                        }
                     },
-                    Err(e) => tools::ToolOutcome {
+                    Ok(Err(e)) => tools::ToolOutcome {
                         text: format!("ERROR: {e:#}"),
                         truncated: false,
                     },
+                    Err(_) => tools::ToolOutcome {
+                        text: format!(
+                            "ERROR: TOOL_TIMEOUT: MCP-инструмент «{}» не ответил за {}с — попробуй позже или используй другой инструмент",
+                            call.name, MCP_CALL_TIMEOUT_SECS
+                        ),
+                        truncated: false,
+                    },
+                }
                 }
             } else if call.name == "list_skills" || call.name == "load_skill" {
                 // Скилы: read-only мета-инструменты реестра — проверка профиля
@@ -553,7 +711,11 @@ pub async fn run_turn(
                 // Policy engine (этап 6): единая точка решения перед исполнением.
                 // Deny → инструмент не исполняется; Ask → GUI показывает ТОЧНЫЕ
                 // аргументы, таймаут/стоп = отказ. Каждое решение — в audit.jsonl.
-                let verdict = crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy);
+                let verdict =
+                    crate::policy::decide(&call.name, &args, &cfg.workspace, &cfg.policy, cfg.approval_mode);
+                // Выход за workspace разрешён: фулл-доступ сразу, внешняя
+                // запись/чтение — после карточки или запомненного правила.
+                let mut escape = cfg.approval_mode == crate::policy::ApprovalMode::Full;
                 let audit = crate::audit::AuditLog::near(&cfg.session_path);
                 crate::audit::set_session_audit(audit.clone());
                 let actor = format!("chat:{}", session_id.as_deref().unwrap_or("repl"));
@@ -574,6 +736,7 @@ pub async fn run_turn(
                         // Запомненное правило («на сессию»/«для этого окна») или
                         // `computer_auto_approve`: карточка пользователю не показывается.
                         if crate::approval::auto_allowed(&cfg, &call.name, &args) {
+                            escape = true;
                             audit.policy_decision(
                                 &actor,
                                 &call.name,
@@ -610,6 +773,7 @@ pub async fn run_turn(
                             }
                             match crate::approval::wait(cfg, rx).await {
                                 crate::approval::Decision::Approved => {
+                                    escape = true;
                                     audit.approval_result(
                                         &actor, &call.name, &aid, "approved", "",
                                     );
@@ -669,6 +833,7 @@ pub async fn run_turn(
                         // Этап 3: stop во время исполняющегося exec убивает дерево
                         // процессов и возвращает cancelled (а не timed out / успех).
                         Some(&cfg.stop),
+                        escape,
                     )
                     .await
                     {
@@ -775,33 +940,8 @@ pub async fn run_turn(
                     break;
                 }
             }
-            // Phase 3: на vision-моделях снимок уходит следующим сообщением как image_url.
-            // Префиксы: CLI пишет в shots/, GUI — в temp/; в модель идёт ресайз ≤1568px.
-            if call.name == "screenshot" && cfg.vision && ok {
-                if let Some(rel) = out
-                    .split_whitespace()
-                    .find(|t| t.starts_with("shots/") || t.starts_with("temp/"))
-                {
-                    let rel = rel.trim_end_matches(',');
-                    let path = match rel.strip_prefix("temp/") {
-                        Some(rest) => cfg.temp_dir.join(rest),
-                        None => cfg.workspace.join(rel),
-                    };
-                    if let Some(url) = crate::screenshots::png_data_url_resized(&path, 2_000_000) {
-                        // Этап 10b: регистрируем снимок для Computer Use — координаты
-                        // привязаны к последнему снимку окна (SCREENSHOT_REQUIRED /
-                        // STALE_SNAPSHOT в `computer`).
-                        register_computer_capture(&call.arguments, &url);
-                        session.push(json!({
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": format!("Снимок {rel}, снят инструментом screenshot.")},
-                                {"type": "image_url", "image_url": {"url": url}}
-                            ]
-                        }))?;
-                    }
-                }
-            }
+            // Phase 3: снимки MCP-инструментов (desktop_screenshot) приходят картинками
+            // в ответе сразу; нативный `screenshot` удалён вместе с computer use.
             // Снимок самопроверки (headless Chrome): лежит в temp-каталоге проекта,
             // относительный путь read_file не найдёт. На vision-моделях прикладываем
             // его к следующему раунду — иначе агент «не нашёл сам скрин» и не может
@@ -841,6 +981,11 @@ pub async fn run_turn(
     // Ход остановлен: цикл (топтание на месте) или потолок раундов. Один финальный
     // запрос без инструментов, иначе ход обрывается без итога — как раз то, что
     // происходило на «собери информацию о проекте».
+    if stopped_by_user {
+        push_agent_media(session, &agent_media, &cfg.media_dir, sink)?;
+        finish_turn(session, &mut stats, turn_started, sink)?;
+        return Ok(());
+    }
     let note = if looped {
         stats.looped = true;
         sink(StreamEvent::Notice(&format!(
@@ -963,28 +1108,6 @@ fn selftest_shot_path(out: &str) -> Option<&str> {
         .and_then(|l| l.strip_prefix("скриншот сохранён: "))
         .map(str::trim)
         .filter(|s| !s.is_empty())
-}
-
-/// Этап 10b: зарегистрировать снимок в реестре computer_use (hwnd окна + размеры
-/// изображения, которое увидит модель). target=screen или окно не найдено — без
-/// регистрации: `computer` ответит SCREENSHOT_REQUIRED и модель снимет окно заново.
-fn register_computer_capture(arguments: &str, url: &str) {
-    let Ok(args) = serde_json::from_str::<Value>(arguments) else {
-        return;
-    };
-    let target = args.get("target").and_then(Value::as_str).unwrap_or("screen");
-    if target == "screen" {
-        return;
-    }
-    let Some((w, h)) = crate::computer_use::png_dims_from_data_url(url) else {
-        return;
-    };
-    let pid = args.get("pid").and_then(Value::as_i64);
-    let title = args.get("title").and_then(Value::as_str);
-    let Some(win) = crate::computer_use::resolve_window(pid, title) else {
-        return;
-    };
-    crate::computer_use::register_capture(win.hwnd, w, h);
 }
 
 /// Из вывода `attach_file`: (относительный путь медиа, исходное имя файла).

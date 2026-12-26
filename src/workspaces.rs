@@ -78,6 +78,15 @@ pub struct SessionMeta {
     /// меняется в любой момент (чекбокс у композера)
     #[serde(default)]
     pub subagents: bool,
+    /// уровень подтверждений сессии: "read" | "project" | "full"; запись в
+    /// мета-строке, меняется в любой момент (селектор в чате). По умолчанию —
+    /// "project" (запись в папку проекта).
+    #[serde(default = "default_approval_mode")]
+    pub approval_mode: String,
+}
+
+fn default_approval_mode() -> String {
+    "project".to_string()
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -624,6 +633,7 @@ pub fn create_session(
         provider: provider.map(str::to_string),
         model: model.map(str::to_string),
         subagents: false,
+        approval_mode: default_approval_mode(),
     })
 }
 
@@ -691,6 +701,41 @@ pub fn set_session_subagents(
     Ok(true)
 }
 
+/// Уровень подтверждений сессии («только чтение» / «запись в папку проекта» /
+/// «фулл доступ»): флаг пишется в мета-строку, менять можно в любой момент —
+/// следующий ход этого чата пойдёт уже с новым режимом.
+pub fn set_session_approval_mode(
+    data_root: &Path,
+    ws: &Workspace,
+    session_id: &str,
+    mode: &str,
+) -> Result<bool> {
+    let mode = match mode {
+        "read" | "project" | "full" => mode.to_string(),
+        other => anyhow::bail!("неизвестный режим подтверждений: {other}"),
+    };
+    let dirs = ensure_project(data_root, ws);
+    let name = format!("{session_id}.jsonl");
+    let path = [
+        dirs.sessions.join(&name),
+        legacy_sessions_dir(ws).join(&name),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+    .ok_or_else(|| anyhow!("сессия не найдена: {session_id}"))?;
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let mut lines = raw.lines();
+    let first_meta = lines
+        .next()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(crate::session::is_meta);
+    let mut patched = crate::session::patch_meta(first_meta.as_ref(), None, None, None, None);
+    patched["approval_mode"] = serde_json::Value::String(mode);
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, format!("{}\n{}", patched, rest))?;
+    Ok(true)
+}
+
 /// Summarize one session file for the sidebar row.
 pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
@@ -702,6 +747,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
     let mut provider: Option<String> = None;
     let mut model: Option<String> = None;
     let mut subagents = false;
+    let mut approval_mode = default_approval_mode();
     for line in raw.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -727,6 +773,12 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
                 .get("subagents")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            approval_mode = v
+                .get("approval_mode")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .filter(|m| matches!(m.as_str(), "read" | "project" | "full"))
+                .unwrap_or_else(default_approval_mode);
             meta_title = v
                 .get("title")
                 .and_then(serde_json::Value::as_str)
@@ -774,6 +826,7 @@ pub fn session_meta(path: &Path) -> Result<SessionMeta> {
         provider,
         model,
         subagents,
+        approval_mode,
     })
 }
 

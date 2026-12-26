@@ -22,6 +22,7 @@ import SecretaryPanel from "./components/SecretaryPanel";
 import SubAgentsPanel from "./components/SubAgents";
 import SubAgentChat from "./components/SubAgentChat";
 import SkillsPanel from "./components/SkillsPanel";
+import McpSkillsPanel from "./components/McpSkillsPanel";
 import Toasts from "./components/Toasts";
 import PetOverlay from "./components/PetOverlay";
 import { flashPetError, getPetState, setPetState } from "./lib/pet";
@@ -163,6 +164,8 @@ export default function App() {
   const [draft, setDraft] = useState(false);
   /** командная работа в черновике: при первом сообщении флаг уедет в новую сессию */
   const [draftTeam, setDraftTeam] = useState(false);
+  /** режим подтверждений черновика «Новый чат» (сессии ещё нет) */
+  const [draftMode, setDraftMode] = useState<"read" | "project" | "full">("project");
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<TurnStats | null>(null);
@@ -219,7 +222,7 @@ export default function App() {
   /** сессия, которую подтверждают на удаление */
   const [confirmDel, setConfirmDel] = useState<SessionMeta | null>(null);
   // ── задача 41226: глобальные вкладки и план-события ──
-  const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | "subagents" | null>(null);
+  const [globalView, setGlobalView] = useState<"todo" | "notes" | "secretary" | "subagents" | "mcp" | null>(null);
   /** мокап «Главная»: дашборд показывается поверх остальных вкладок */
   const [dash, setDash] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -235,10 +238,6 @@ export default function App() {
   }, []);
   /** ошибка хода задачи Todo — баннер сверху, чтобы не терять её в консоли */
   const [taskError, setTaskError] = useState<{ title: string; error: string } | null>(null);
-  /** computer use: «Moh управляет компьютером» — цель окна или null (выключено).
-   *  Событие `computer_control` шлёт ядро; прерывание реальным вводом / конец
-   *  хода / кнопка «Остановить» выключают оверлей. */
-  const [computerControl, setComputerControl] = useState<string | null>(null);
   /** очередь сообщений чата: ввод во время хода становится в очередь, а не блокировкой */
   const [queue, setQueue] = useState<QueuedMsg[]>([]);
   const queueRef = useRef<QueuedMsg[]>([]);
@@ -347,10 +346,6 @@ export default function App() {
       b.onNamed("task_error", (e: any) =>
         setTaskError({ title: e?.title ?? "задача", error: e?.error ?? "неизвестная ошибка" }),
       );
-      // computer use: оверлей «Moh управляет компьютером — {цель}» + «Остановить»
-      b.onNamed("computer_control", (e: any) => {
-        setComputerControl(e?.active ? (e?.target ?? null) : null);
-      });
       // пункт трея «Подключить телефон…»: открыть настройки на вкладке «Телефон»
       b.onNamed("moh://open_phone_settings", () => openSettingsAt("phone"));
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
@@ -769,8 +764,8 @@ export default function App() {
    *  false — отклонить. Карточка гаснет только если бэкенд принял решение
    *  (ход мог уже остановиться или решение пришло с другого клиента).
    *  scope — запомнить авто-одобрение: "session" (весь инструмент) /
-   *  "window" (эта цель; для computer — это окно). */
-  async function answerApproval(aid: string, allow: boolean, scope?: "session" | "window") {
+   *  "turn" (только текущий запрос; после ответа слетает). */
+  async function answerApproval(aid: string, allow: boolean, scope?: "session" | "turn") {
     if (!backend) return;
     if (!(await backend.answerApproval(aid, allow, scope))) return;
     setBlocks((b) =>
@@ -1244,6 +1239,13 @@ export default function App() {
           await backend.setSessionSubagents(wsId, created.id, true).catch(() => {});
           setDraftTeam(false);
         }
+        // режим подтверждений, выбранный в черновике, — тоже в новую сессию
+        if (draftMode !== "project") {
+          await backend
+            .setSessionApprovalMode(wsId, created.id, draftMode)
+            .catch(() => {});
+          setDraftMode("project");
+        }
         setSessions(await backend.listSessions(wsId));
         setSessionId(created.id);
         sid = created.id;
@@ -1530,6 +1532,22 @@ export default function App() {
     }
   }
 
+  /** режим подтверждений текущего чата (щит у композера): флаг в мета-строке
+      сессии, действует со следующего хода. Черновик — локальное состояние */
+  async function setSessionApprovalMode(mode: "read" | "project" | "full") {
+    if (!backend || !wsId) return;
+    if (!sessionId) {
+      setDraftMode(mode);
+      return;
+    }
+    try {
+      await backend.setSessionApprovalMode(wsId, sessionId, mode);
+      setSessions(await backend.listSessions(wsId));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   /** подпись модели суб-агентов для строки композера: null — «та же, что в чате» */
   function subagentModelLabel(): string | null {
     const m = appCfg?.subagents?.model;
@@ -1604,34 +1622,6 @@ export default function App() {
           </button>
         </div>
       )}
-      {computerControl !== null && (
-        <div
-          className="warn-note"
-          role="status"
-          style={{
-            position: "fixed",
-            bottom: 10,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 60,
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            maxWidth: "82vw",
-          }}
-        >
-          <span>🖱 Moh управляет компьютером{computerControl ? ` — ${computerControl}` : ""}</span>
-          <button
-            className="btn"
-            onClick={() => {
-              void backend?.computerControlStop();
-              setComputerControl(null);
-            }}
-          >
-            Остановить
-          </button>
-        </div>
-      )}
       <Sidebar
         workspaces={workspaces}
         activeId={wsId}
@@ -1662,7 +1652,6 @@ export default function App() {
         onDeleteSession={(id) => setConfirmDel(sessions.find((s) => s.id === id) ?? null)}
         onRestoreSession={(id) => void restoreSessionNow(id)}
         onOpenSettings={openSettings}
-        onOpenSkills={() => setSkillsOpen(true)}
         fake={settings?.fake ?? false}
         tauri={isTauri()}
         stt={sttDot(settings, sttStatus)}
@@ -1736,6 +1725,8 @@ export default function App() {
         />
       ) : globalView === "subagents" && backend ? (
         <SubAgentsPanel backend={backend} workspaces={workspaces} defaultWsId={wsId} onOpen={openSubAgent} />
+      ) : globalView === "mcp" && backend ? (
+        <McpSkillsPanel backend={backend} workspaceId={wsId} onOpenSkills={() => setSkillsOpen(true)} />
       ) : !wsId ? (
         /* мокап «Проекты»: без выбранного проекта в центре — сетка проектов */
         <ProjectsGrid
@@ -1853,6 +1844,12 @@ export default function App() {
           onPickModel={(providerId, modelId) => void bindSessionModel(providerId, modelId)}
           subagentsOn={sessionId ? (sessions.find((s) => s.id === sessionId)?.subagents ?? false) : draftTeam}
           onToggleSubagents={backend ? (on) => void toggleSessionSubagents(on) : undefined}
+          approvalMode={
+            sessionId
+              ? (sessions.find((s) => s.id === sessionId)?.approval_mode ?? "project")
+              : draftMode
+          }
+          onApprovalMode={backend ? (m) => void setSessionApprovalMode(m) : undefined}
           subagentModelLabel={subagentModelLabel()}
           bg={bgApi}
           subagentBar={

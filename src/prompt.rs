@@ -70,10 +70,20 @@ pub fn build_system_prompt(cfg: &Config) -> String {
              - Долгоживущие процессы (тестовый сервер, ping, долгая сборка) — `bg_exec`: запуск в фон \
              без ожидания, ход продолжается. Вывод потом — `bg_output(id)`, список — `bg_list`, \
              остановка — `bg_stop(id)`. Не держи ход в exec ради таких команд.\n\
-             - Visual evidence: use `screenshot` after GUI changes. target='list' shows capturable
-            windows (pid, title, size); target='window' grabs one by title/pid; target='screen'
-            grabs a monitor. PNGs land in shots/ — on vision models the image is attached to the
-            next round so you can look at it; otherwise cite the path.\n\
+             - Computer use: рабочий стол (чужие программы и окна) управляется ТОЛЬКО MCP-\n\
+             инструментами `mcp__agent-desktop__desktop_*`: `desktop_list_windows` — список\n\
+             окон, `desktop_snapshot` — дерево accessibility (работает и по свёрнутым\n\
+             окнам), `desktop_find` — ref по роли/имени, затем `desktop_click` / `desktop_type`\n\
+             / `desktop_press`; снимки — `desktop_screenshot`. Не запускай CLI agent-desktop\n\
+             через exec и не кликай координатами, если дерева достаточно. Пока идёт MCP-\n\
+             вызов, в GUI висит оверлей «Moh управляет» с кнопкой остановки, а на экране —\n\
+             крашеный курсор.\n\
+             - MCP-инструменты вызывай напрямую по имени `mcp__<id>__<tool>`; CLI серверов\n\
+             (agent-desktop, blender-mcp …) через exec не поднимай — exec вернёт подсказку.\n\
+             Схемы инструментов конкретного сервера — `mcp_list` с `server=<id>`.\n\
+             - Visual evidence: окна — `mcp__agent-desktop__desktop_screenshot`, вёрстку\n\
+             проверяй `self_test_browser`; на vision-моделях снимок прикладывается к\n\
+             следующему раунду сам.\n\
              - Paths are relative to the workspace root; you cannot touch anything outside it.\n\
              - Создаёшь задачу через `todo_add`? `workspace_path` бери из `project_list`, не выдумывай путь.\n\
              - Если для решения не хватает данных — спроси (`ask_user`): 2-6 коротких вариантов, \
@@ -152,6 +162,7 @@ mod tests {
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 5,
             computer_auto_approve: false,
+            approval_mode: Default::default(),
             language: None,
         }
     }

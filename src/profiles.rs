@@ -70,7 +70,6 @@ pub fn default_profiles() -> Vec<Profile> {
             vec![
                 "read_file",
                 "list_dir",
-                "screenshot",
                 "transcribe",
                 "attach_file",
                 "self_test_browser",
@@ -327,7 +326,7 @@ mod tests {
                 name: "Оператор".into(),
                 description: "только exec и снимки".into(),
                 prompt: Some("делай".into()),
-                tools: vec!["exec".into(), "screenshot".into()],
+                tools: vec!["exec".into()],
                 mcp: vec!["fs".into()],
                 policy: None,
                 builtin: false,
@@ -340,7 +339,7 @@ mod tests {
                 .unwrap()
                 .tools
                 .len(),
-            2
+            1
         );
         assert_eq!(
             find(&load_profiles(&root), Some("ops")).unwrap().mcp,

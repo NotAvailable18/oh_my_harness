@@ -56,3 +56,10 @@ android/.kotlin/
 
 # артефакты APK (локальные сборки, в git не коммитим)
 *.apk
+
+# временные артефакты проверок и кэш инкрементальной сборки tsc
+temp/
+ui/tsconfig.tsbuildinfo
+# кэш WebView2 и бинарники в release-каталогах: локальные артефакты сборки
+release/*/webview2-data/
+release/*/moh-shell.exe

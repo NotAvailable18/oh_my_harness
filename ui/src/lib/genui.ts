@@ -43,13 +43,17 @@ export function splitSegments(text: string): Segment[] {
     let lineEnd = text.indexOf("\n", open);
     if (lineEnd < 0) lineEnd = text.length;
     const head = text.slice(open + tagLen, lineEnd);
-    if (!/^[>:\s]*$/.test(head)) {
+    // модель иногда печатает JSON на той же строке, что и тег fence
+    // («```moh-ui {"items":…») — тело тогда начинается сразу после тега.
+    const headTrim = head.trim();
+    const sameLine = headTrim.length > 0 && /^[[{]/.test(headTrim);
+    if (!sameLine && !/^[>:\s]*$/.test(head)) {
       // не наш fence-маркер (например, ```dsh-ui-foo) — пропускаем вхождение
       pos = open + tagLen;
       continue;
     }
     if (open > pos) segs.push({ kind: "text", text: text.slice(pos, open) });
-    const bodyStart = lineEnd + 1;
+    const bodyStart = sameLine ? open + tagLen : lineEnd + 1;
     const close = text.indexOf("\n```", bodyStart);
     if (close < 0) {
       // стримится: показываем плейсхолдер, сырой текст копим для валидации после закрытия

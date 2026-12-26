@@ -352,6 +352,8 @@ const FLOAT_TAB_W: f64 = 6.0;
 const FLOAT_TAB_H: f64 = 56.0;
 /// иконка-уведомление: выдвигается из той же точки, что и полоска
 const FLOAT_BUBBLE: f64 = 56.0;
+/// ширина окна свёрнутого чипа computer use: полоска + читаемый чип сверху
+const FLOAT_CC_W: f64 = 150.0;
 
 fn float_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window(FLOAT_LABEL)
@@ -366,6 +368,8 @@ fn float_geometry(w: &tauri::WebviewWindow, mode: &str) -> Option<(tauri::Size, 
     let (cw, ch) = match mode {
         "collapsed" => (FLOAT_TAB_W, FLOAT_TAB_H),
         "notify" => (FLOAT_BUBBLE, FLOAT_BUBBLE),
+        // чип computer use над дергалкой: полоска + место под чип
+        "cc" => (FLOAT_CC_W, FLOAT_BUBBLE + 26.0),
         _ => (FLOAT_W, FLOAT_H),
     };
     let top = mon.position().y as f64 + (mon.size().height as f64 - FLOAT_H * scale) / 2.0;
@@ -1025,6 +1029,20 @@ fn set_session_subagents(
     workspaces::set_session_subagents(&state.data, &ws, &session_id, enabled).map_err(err)
 }
 
+/// Уровень подтверждений сессии: "read" (только чтение) | "project" (запись
+/// в папку проекта) | "full" (фулл доступ). Селектор в чате: флаг пишется в
+/// мета-строку сессии, следующий ход пойдёт уже с новым режимом.
+#[tauri::command]
+fn set_session_approval_mode(
+    state: State<AppState>,
+    workspace_id: String,
+    session_id: String,
+    mode: String,
+) -> Result<bool, String> {
+    let ws = find_ws(&state, &workspace_id)?;
+    workspaces::set_session_approval_mode(&state.data, &ws, &session_id, &mode).map_err(err)
+}
+
 #[tauri::command]
 fn save_profile(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
     // Этап 7: изменение конфигурации — в глобальный журнал решений.
@@ -1665,6 +1683,15 @@ async fn run_text(
     cfg.mcp_servers = mcp_for(&state.conf, &profiles, &cfg.profile_id);
     cfg.ask = state.ask.clone();
     cfg.approval = state.approval.clone();
+    // режим подтверждений сессии (селектор в чате): мета-строка `approval_mode`
+    // («read» | «project» | «full»); по умолчанию — запись в папку проекта.
+    cfg.approval_mode = match harness::session::meta_str(&session.messages, "approval_mode")
+        .as_deref()
+    {
+        Some("read") => harness::policy::ApprovalMode::Read,
+        Some("full") => harness::policy::ApprovalMode::Full,
+        _ => harness::policy::ApprovalMode::Project,
+    };
     // все файлы хода — в папке данных проекта рядом с exe
     cfg.media_dir = dirs.root.clone();
     cfg.temp_dir = dirs.temp.clone();
@@ -1703,6 +1730,13 @@ async fn run_text(
             None => harness::subagents::TEAM_WORK_NOTE.to_string(),
         });
     }
+    // модель должна знать режим подтверждений — чтобы не обещать пользователю,
+    // что всё пройдёт само, когда его спросят
+    let mode_note = harness::policy::mode_prompt_note(cfg.approval_mode);
+    cfg.extra_system = Some(match cfg.extra_system {
+        Some(prev) => format!("{prev}\n\n{mode_note}"),
+        None => mode_note.to_string(),
+    });
 
     // sid в каждом событии: GUI различает ходы разных сессий (задачи в фоне и чат)
     // acc — накопленный ответ: тело уведомления «ответ готов»
@@ -3144,15 +3178,6 @@ fn main() {
                 }
             });
 
-            // Прерывание computer-use реальным вводом пользователя: сбросить
-            // запомненные авто-одобрения `computer` (counter «курице и яйцу» —
-            // пользователь вмешался, следующий вызов снова спросит подтверждение).
-            // Сам флаг управления опускает computer_control::end до колбэка.
-            {
-                let st = app.state::<AppState>();
-                let approval = st.approval.clone();
-                harness::computer_control::on_interrupt(move || approval.clear_auto("computer"));
-            }
             // Разрешение на тосты Windows живёт в настройках ОС; плагинный
             // request_permission резолвится в Granted без промпта — в старте
             // запрашивать нечего, просто показываем тост когда окно свёрнуто.
@@ -3327,6 +3352,7 @@ fn main() {
             set_session_profile,
             set_session_model,
             set_session_subagents,
+            set_session_approval_mode,
             save_profile,
             delete_profile,
             list_mcp,

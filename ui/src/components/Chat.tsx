@@ -38,6 +38,7 @@ import {
   StopIcon,
   UserGroupIcon,
   ZapIcon,
+  ShieldIcon,
 } from "./ComposerIcons";
 import { ChevronDownIcon } from "./NavIcons";
 
@@ -111,13 +112,19 @@ interface Props {
   onAnswer?: (id: string, answers: Record<string, string>) => void;
   /** решение по подтверждению policy-движка (этап 6): allow — разрешить вызов;
    *  scope — запомнить авто-одобрение ("session" / "window") */
-  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "turn") => void;
   /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
   plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
   /** командная работа (суб-агенты) этого чата: null — данные ещё не загружены */
   subagentsOn?: boolean | null;
   /** переключить командную работу: флаг пишется в мета-строку сессии */
   onToggleSubagents?: (on: boolean) => void;
+  /** режим подтверждений этого чата: "read" | "project" | "full";
+   *  по умолчанию — "project" (запись в папку проекта) */
+  approvalMode?: "read" | "project" | "full";
+  /** сменить режим подтверждений: флаг пишется в мета-строку сессии,
+   *  следующий ход пойдёт уже с новым режимом */
+  onApprovalMode?: (mode: "read" | "project" | "full") => void;
   /** подпись модели суб-агентов: null — «та же, что в чате» */
   subagentModelLabel?: string | null;
   /** фоновые задачи (bg_exec): полоска в шапке сессии; null — не показывать */
@@ -173,6 +180,26 @@ const HINTS = [
   "Объясни разницу между mutex и rwlock в Rust",
   "Напиши обработчик ошибок для async fn",
   "Найди в README места, где нужна проверка",
+];
+
+/** три уровня подтверждений сессии (селектор у композера): флаг `approval_mode`
+ *  в мета-строке сессии; режим действует со следующего хода */
+const APPROVAL_MODES: { id: "read" | "project" | "full"; label: string; note: string }[] = [
+  {
+    id: "read",
+    label: "Только чтение",
+    note: "чтение и списки проходят сами; всё остальное — с подтверждением",
+  },
+  {
+    id: "project",
+    label: "Запись в папку проекта",
+    note: "чтение и запись внутри проекта — сами; вопросы только про то, что вне рабочей папки",
+  },
+  {
+    id: "full",
+    label: "Фулл доступ",
+    note: "все инструменты без вопросов",
+  },
 ];
 
 /** оконный рендеринг ленты: сколько последних блоков держим в DOM — остальное
@@ -628,6 +655,8 @@ export default function Chat(p: Props) {
 
   // уровень размышлений — у каждой модели свой, список берётся из её таблицы уровней
   const [lvlPick, setLvlPick] = useState(false);
+  // меню режима подтверждений (щит): открыто/закрыто
+  const [modePick, setModePick] = useState(false);
   const levels = (model?.reasoning_levels ?? []).filter((l) => l.level !== "off");
   const sel = model?.reasoning_selected ?? null;
   const enabled = model?.reasoning_enabled !== false;
@@ -746,48 +775,11 @@ export default function Chat(p: Props) {
           <span className="head-sub">{p.workspacePath ?? "без проекта"}</span>
         </div>
         <div className="right">
+          {/* выбор модели живёт в шапке: рядом с кнопками сессии, а не в композере */}
+          <ModelPicker settings={p.settings} onPick={p.onPickModel} />
           {/* кнопка «Фон» живёт среди кнопок шапки: раскрывает флоат-список
               исполняющихся фоновых задач */}
           <BgJobs bg={p.bg ?? null} />
-          <div className="pickwrap">
-            <button
-              className={`pill ${picker ? "open" : ""}`}
-              onClick={() => {
-                setProfilePicker(false);
-                setPicker((v) => !v);
-              }}
-            >
-              {p.workspaceName ?? "Без проекта"}
-              <span className="chev" aria-hidden="true">
-                <ChevronDownIcon />
-              </span>
-            </button>
-            {picker && wsMenu}
-          </div>
-          <div className="pickwrap profile">
-            <button
-              className={`pill ${profilePicker ? "open" : ""}`}
-              disabled={p.profileLocked}
-              title={
-                p.profileLocked
-                  ? "Профиль зафиксирован: менять можно только до первого сообщения"
-                  : "Профиль: системный промпт и доступные инструменты"
-              }
-              onClick={() => {
-                setPicker(false);
-                setProfilePicker((v) => !v);
-              }}
-            >
-              ⛁ {profileName}
-              {/* профиль зафиксирован — выбора раскрытия больше нет */}
-              {!p.profileLocked && (
-                <span className="chev" aria-hidden="true">
-                  <ChevronDownIcon />
-                </span>
-              )}
-            </button>
-            {profilePicker && !p.profileLocked && profileMenu}
-          </div>
           <button
             className={`pill ${p.settings?.show_reasoning ? "on" : ""}`}
             title="Показывать блок размышлений в чате (не влияет на то, что уходит модели)"
@@ -926,6 +918,9 @@ export default function Chat(p: Props) {
               </button>
               {profilePicker && profileMenu}
             </div>
+            {/* модель выбирается до первого сообщения: на черновике она рядом
+                с выбором проекта и профиля (в открытой сессии — в шапке) */}
+            <ModelPicker settings={p.settings} onPick={p.onPickModel} />
           </div>
         )}
         <div className="pill-box">
@@ -1239,7 +1234,38 @@ export default function Chat(p: Props) {
                 <UserGroupIcon />
               </button>
             )}
-            <ModelPicker settings={p.settings} onPick={p.onPickModel} />
+            {/* режим подтверждений: щит в ряду кнопок; меню из трёх уровней —
+                флаг пишется в мета-строку сессии, действует со следующего хода */}
+            {p.onApprovalMode && (
+              <div className="pickwrap modepick">
+                <button
+                  className={`cbtn shieldtog ${p.approvalMode === "read" ? "read" : p.approvalMode === "full" ? "full" : ""}`}
+                  aria-label="Режим подтверждений"
+                  title={`Режим подтверждений: ${APPROVAL_MODES.find((m) => m.id === (p.approvalMode ?? "project"))?.label ?? "запись в папку проекта"} — нажми, чтобы сменить`}
+                  onClick={() => setModePick((v) => !v)}
+                >
+                  <ShieldIcon />
+                </button>
+                {modePick && (
+                  <div className="menu">
+                    {APPROVAL_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        className={(p.approvalMode ?? "project") === m.id ? "on" : ""}
+                        onClick={() => {
+                          p.onApprovalMode?.(m.id);
+                          setModePick(false);
+                        }}
+                      >
+                        <b>{m.label}</b>
+                        <span className="sub">{m.note}</span>
+                      </button>
+                    ))}
+                    <div className="menu-note">режим действует со следующего хода</div>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               className={`cbtn mic ${recMs !== null ? "rec" : ""}`}
               title={
@@ -1505,15 +1531,15 @@ function approvalDetail(tool: string, args: Record<string, unknown>): string {
 /** Карточка подтверждения policy-движка (этап 6): инструмент + ТОЧНЫЕ аргументы,
  *  явное «разрешить/отклонить»; после решения карточка гаснет («разрешено/отклонено»).
  *  Ход стоит до решения: таймаут = отклонено (ядро).
- *  Для `computer` — кнопки запоминания (counter «курице и яйцу»): «для этого
- *  окна» (scope=window) и «на сессию» (scope=session) — следующий вызов к этой
- *  цели / этого инструмента пройдёт без вопроса. */
+ *  Кнопки запоминания: «на ход» (scope=turn — разрешение живёт до конца этого
+ *  запроса, после ответа слетает) и «на сессию» (scope=session — до выхода из
+ *  Moh). */
 export function ApprovalCard({
   block,
   onAnswerApproval,
 }: {
   block: Block;
-  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "turn") => void;
 }) {
   const meta = (block.meta ?? {}) as Record<string, unknown>;
   const aid = String(meta.id ?? "");
@@ -1556,30 +1582,25 @@ export function ApprovalCard({
         <button className="btn primary" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, true)}>
           разрешить
         </button>
-        {tool === "computer" && (
-          <>
-            <button
-              className="btn"
-              disabled={!onAnswerApproval}
-              onClick={() => onAnswerApproval?.(aid, true, "window")}
-              title="Запомнить: следующие вызовы к этому окну — без подтверждения"
-            >
-              для этого окна
-            </button>
-            <button
-              className="btn"
-              disabled={!onAnswerApproval}
-              onClick={() => onAnswerApproval?.(aid, true, "session")}
-              title="Запомнить: все вызовы computer на эту сессию — без подтверждения"
-            >
-              на сессию
-            </button>
-          </>
-        )}
+        <button
+          className="btn"
+          disabled={!onAnswerApproval}
+          onClick={() => onAnswerApproval?.(aid, true, "session")}
+          title={`Запомнить: все вызовы «${tool}» до выхода из Moh — без подтверждения`}
+        >
+          на сессию
+        </button>
+        <button
+          className="btn"
+          disabled={!onAnswerApproval}
+          onClick={() => onAnswerApproval?.(aid, true, "turn")}
+          title="Запомнить: остальные вызовы этого запроса — без подтверждения; после ответа разрешение слетает"
+        >
+          на ход
+        </button>
         <button className="btn" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, false)}>
           отклонить
         </button>
-        <span className="qhint">ход ждёт решения; без ответа — отклонено</span>
       </div>
     </div>
   );
@@ -1607,7 +1628,7 @@ export function BlockView({
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
   onAnswer?: (id: string, answers: Record<string, string>) => void;
-  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "turn") => void;
   /** текстовое вложение → превью в правой панели (клик по вложению) */
   onPreviewText?: (a: Attachment) => void;
   /** «Открыть в проводнике» из ПКМ-меню вложения (пункт только если есть path) */

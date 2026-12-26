@@ -1,0 +1,32 @@
+[
+  {
+    "id": "bg-20261224-223455-1",
+    "command": "python -c \"\nimport socket, json\ncode = open(r'temp\\s13_finalrender.py', encoding='utf-8').read()\ns = socket.create_connection(('127.0.0.1', 9876))\ns.sendall(json.dumps({'type':'execute_code','params':{'code':code}}).encode())\ns.settimeout(1800)\ndata=b''\nwhile True:\n    c=s.recv(65536)\n    if not c: break\n    data+=c\n    try: json.loads(data); break\n    except: pass\nprint(data.decode('utf-8','replace')[:2000])\ns.close()\"",
+    "status": "failed",
+    "pid": 11448,
+    "started_at": "2026-12-24T22:34:55+04:00",
+    "finished_at": "2026-12-24T22:42:15+04:00",
+    "exit_code": 1,
+    "log_path": "D:\\AI\\Documents\\oh_my_harness\\release\\moh-v0.1.0-2026-12-23\\.moh\\projects\\blender-project-ws-7ec1d48b\\temp\\bg\\bg-20261224-223455-1.log"
+  },
+  {
+    "id": "bg-20261224-225821-6",
+    "command": "cd lighthouse-scene; python -m http.server 8765",
+    "status": "stopped",
+    "pid": 7524,
+    "started_at": "2026-12-24T22:58:21+04:00",
+    "finished_at": "2026-12-24T23:00:48+04:00",
+    "exit_code": null,
+    "log_path": "D:\\AI\\Documents\\oh_my_harness\\release\\moh-v0.1.0-2026-12-23\\.moh\\projects\\harness-bench-ws-58aa25a0\\temp\\bg\\bg-20261224-225821-6.log"
+  },
+  {
+    "id": "bg-20261224-230836-7",
+    "command": "Set-Location \"D:\\AI\\Documents\\harness_bench\\lighthouse-scene\"; python -m http.server 8765",
+    "status": "stopped",
+    "pid": 19408,
+    "started_at": "2026-12-24T23:08:36+04:00",
+    "finished_at": "2026-12-24T23:51:06+04:00",
+    "exit_code": null,
+    "log_path": "D:\\AI\\Documents\\oh_my_harness\\release\\moh-v0.1.0-2026-12-23\\.moh\\projects\\harness-bench-ws-58aa25a0\\temp\\bg\\bg-20261224-230836-7.log"
+  }
+]

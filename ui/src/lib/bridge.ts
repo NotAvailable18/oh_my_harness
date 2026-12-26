@@ -68,6 +68,9 @@ export interface Backend {
   /** включить/выключить командную работу (суб-агентов) для чата: флаг в мета-строке
    *  сессии, менять можно в любой момент */
   setSessionSubagents(workspaceId: string, sessionId: string, enabled: boolean): Promise<boolean>;
+  /** режим подтверждений чата: "read" | "project" | "full" — флаг в мета-строке
+   *  сессии, действует со следующего хода */
+  setSessionApprovalMode(workspaceId: string, sessionId: string, mode: "read" | "project" | "full"): Promise<boolean>;
   /** имена всех инструментов ядра — для чекбоксов профиля */
   listTools(): Promise<string[]>;
   /** MCP-серверы: реестр, добавление, удаление */
@@ -118,7 +121,7 @@ export interface Backend {
       вызов инструмента с ТОЧНЫМИ аргументами, показанными на карточке.
       `scope` — запомнить авто-одобрение: "session" (весь инструмент) или
       "window" (только эта цель; для computer — это окно) */
-  answerApproval(id: string, allow: boolean, scope?: "session" | "window"): Promise<boolean>;
+  answerApproval(id: string, allow: boolean, scope?: "session" | "window" | "turn"): Promise<boolean>;
   /** открытые подтверждения сессии: перерисовать карточки при входе в сессию */
   pendingApprovals(sessionId: string): Promise<PendingApproval[]>;
   /** кнопка «Остановить» в оверлее «Moh управляет компьютером» (computer use) */
@@ -209,7 +212,7 @@ export interface Backend {
   floatClose(): Promise<void>;
   floatState(): Promise<boolean>;
   /** состояние окна флоата: панель / свёрнутая полоска / иконка-уведомление */
-  floatSetMode(mode: "open" | "collapsed" | "notify"): Promise<void>;
+  floatSetMode(mode: "open" | "collapsed" | "notify" | "cc"): Promise<void>;
   // ── телефон: вкладка «Телефон» в настройках ──
   /** статус мобильного моста: жив ли, порт, отпечаток, адреса, число устройств */
   phoneStatus(): Promise<PhoneStatus>;
@@ -276,6 +279,8 @@ async function tauriBridge(): Promise<Backend> {
       invoke<boolean>("set_session_model", { workspaceId, sessionId, providerId, modelId }),
     setSessionSubagents: (workspaceId, sessionId, enabled) =>
       invoke<boolean>("set_session_subagents", { workspaceId, sessionId, enabled }),
+    setSessionApprovalMode: (workspaceId, sessionId, mode) =>
+      invoke<boolean>("set_session_approval_mode", { workspaceId, sessionId, mode }),
     listTools: () => invoke<string[]>("list_tools"),
     listMcp: () => invoke<McpServer[]>("list_mcp"),
     saveMcp: (server) => invoke<McpServer>("save_mcp", { server }),
@@ -1108,6 +1113,12 @@ export function mockBackend(): Backend {
       const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
       if (!s) throw new Error("сессия не найдена");
       s.subagents = enabled;
+      return true;
+    },
+    setSessionApprovalMode: async (workspaceId, sessionId, mode) => {
+      const s = (sessions[workspaceId] ?? []).find((x) => x.id === sessionId);
+      if (!s) throw new Error("сессия не найдена");
+      s.approval_mode = mode;
       return true;
     },
     listTools: async () => TOOLS,
