@@ -98,6 +98,7 @@ fn cfg_for(dir: &Path, mcp: Vec<McpServer>) -> Config {
         },
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs: 30,
+        computer_auto_approve: false,
         language: None,
     }
 }

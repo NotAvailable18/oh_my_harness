@@ -636,6 +636,7 @@ impl GuiSettings {
             policy: profile.and_then(|x| x.policy.clone()).unwrap_or_default(),
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 300,
+            computer_auto_approve: false,
             language: self.language.clone(),
         }
     }

@@ -952,31 +952,52 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
                         Some(reason)
                     }
                     crate::policy::Verdict::Ask { reason } => {
-                        audit.policy_decision(
-                            &actor,
-                            &call.name,
-                            target.as_deref(),
-                            &args,
-                            "ask",
-                            &reason,
-                        );
-                        let (aid, rx) = cfg.approval.register();
-                        audit.approval_request(&actor, &call.name, &aid, &args, &reason);
-                        hub.emit_approval(&aid, &call.name, &args, &reason, &subagent_id);
-                        if cfg.responder == crate::ask::Responder::Stdin {
-                            let allow =
-                                crate::approval::confirm_stdin(&call.name, &args, &reason).await;
-                            cfg.approval.answer(&aid, allow);
-                        }
-                        match crate::approval::wait(&cfg, rx).await {
-                            crate::approval::Decision::Approved => {
-                                audit.approval_result(&actor, &call.name, &aid, "approved", "");
-                                None
+                        // Запомненное правило или `computer_auto_approve` — без карточки.
+                        if crate::approval::auto_allowed(&cfg, &call.name, &args) {
+                            audit.policy_decision(
+                                &actor,
+                                &call.name,
+                                target.as_deref(),
+                                &args,
+                                "allow",
+                                "auto-allow: запомненное правило или computer_auto_approve",
+                            );
+                            None
+                        } else {
+                            audit.policy_decision(
+                                &actor,
+                                &call.name,
+                                target.as_deref(),
+                                &args,
+                                "ask",
+                                &reason,
+                            );
+                            let (aid, rx) = cfg.approval.register(&call.name, &args);
+                            audit.approval_request(&actor, &call.name, &aid, &args, &reason);
+                            hub.emit_approval(&aid, &call.name, &args, &reason, &subagent_id);
+                            if cfg.responder == crate::ask::Responder::Stdin {
+                                let allow =
+                                    crate::approval::confirm_stdin(&call.name, &args, &reason)
+                                        .await;
+                                cfg.approval.answer(&aid, allow);
                             }
-                            crate::approval::Decision::Rejected { reason } => {
-                                audit
-                                    .approval_result(&actor, &call.name, &aid, "rejected", &reason);
-                                Some(reason)
+                            match crate::approval::wait(&cfg, rx).await {
+                                crate::approval::Decision::Approved => {
+                                    audit.approval_result(
+                                        &actor, &call.name, &aid, "approved", "",
+                                    );
+                                    None
+                                }
+                                crate::approval::Decision::Rejected { reason } => {
+                                    audit.approval_result(
+                                        &actor,
+                                        &call.name,
+                                        &aid,
+                                        "rejected",
+                                        &reason,
+                                    );
+                                    Some(reason)
+                                }
                             }
                         }
                     }
@@ -1092,6 +1113,8 @@ async fn hub_run(hub: Arc<SubagentHub>, entry: Arc<Entry>, cfg: Config, initial:
         status = ST_FAILED.to_string();
         error = Some("суб-агент закончил без ответа".into());
     }
+    // Суб-агент закончил: снять флаг «Moh управляет компьютером», если поднимал.
+    crate::computer_control::end(Some("subagent_done"));
     finish(&hub, &entry, &cfg, &status, result, error);
 }
 

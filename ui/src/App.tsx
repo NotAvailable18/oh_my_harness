@@ -235,6 +235,10 @@ export default function App() {
   }, []);
   /** ошибка хода задачи Todo — баннер сверху, чтобы не терять её в консоли */
   const [taskError, setTaskError] = useState<{ title: string; error: string } | null>(null);
+  /** computer use: «Moh управляет компьютером» — цель окна или null (выключено).
+   *  Событие `computer_control` шлёт ядро; прерывание реальным вводом / конец
+   *  хода / кнопка «Остановить» выключают оверлей. */
+  const [computerControl, setComputerControl] = useState<string | null>(null);
   /** очередь сообщений чата: ввод во время хода становится в очередь, а не блокировкой */
   const [queue, setQueue] = useState<QueuedMsg[]>([]);
   const queueRef = useRef<QueuedMsg[]>([]);
@@ -343,6 +347,10 @@ export default function App() {
       b.onNamed("task_error", (e: any) =>
         setTaskError({ title: e?.title ?? "задача", error: e?.error ?? "неизвестная ошибка" }),
       );
+      // computer use: оверлей «Moh управляет компьютером — {цель}» + «Остановить»
+      b.onNamed("computer_control", (e: any) => {
+        setComputerControl(e?.active ? (e?.target ?? null) : null);
+      });
       // пункт трея «Подключить телефон…»: открыть настройки на вкладке «Телефон»
       b.onNamed("moh://open_phone_settings", () => openSettingsAt("phone"));
       // старт: показываем список проектов; в демо-режиме сразу заходим в первый
@@ -759,10 +767,12 @@ export default function App() {
 
   /** Решение по подтверждению policy-движка (этап 6): true — разрешить,
    *  false — отклонить. Карточка гаснет только если бэкенд принял решение
-   *  (ход мог уже остановиться или решение пришло с другого клиента). */
-  async function answerApproval(aid: string, allow: boolean) {
+   *  (ход мог уже остановиться или решение пришло с другого клиента).
+   *  scope — запомнить авто-одобрение: "session" (весь инструмент) /
+   *  "window" (эта цель; для computer — это окно). */
+  async function answerApproval(aid: string, allow: boolean, scope?: "session" | "window") {
     if (!backend) return;
-    if (!(await backend.answerApproval(aid, allow))) return;
+    if (!(await backend.answerApproval(aid, allow, scope))) return;
     setBlocks((b) =>
       b.map((bl) =>
         bl.kind === "approval" && bl.meta?.id === aid
@@ -1594,6 +1604,34 @@ export default function App() {
           </button>
         </div>
       )}
+      {computerControl !== null && (
+        <div
+          className="warn-note"
+          role="status"
+          style={{
+            position: "fixed",
+            bottom: 10,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 60,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            maxWidth: "82vw",
+          }}
+        >
+          <span>🖱 Moh управляет компьютером{computerControl ? ` — ${computerControl}` : ""}</span>
+          <button
+            className="btn"
+            onClick={() => {
+              void backend?.computerControlStop();
+              setComputerControl(null);
+            }}
+          >
+            Остановить
+          </button>
+        </div>
+      )}
       <Sidebar
         workspaces={workspaces}
         activeId={wsId}
@@ -1777,7 +1815,7 @@ export default function App() {
         skills={skills}
         onOpenSkills={() => setSkillsOpen(true)}
         onAnswer={(id, answer) => void answerQuestion(id, answer)}
-        onAnswerApproval={(id, allow) => void answerApproval(id, allow)}
+        onAnswerApproval={(id, allow, scope) => void answerApproval(id, allow, scope)}
         onOpenSettings={openSettings}
         onTogglePanel={() => setPanelOpen((v) => !v)}
         onReasoningMode={(m) => patchSettings((s) => ({ ...s, reasoning_mode: m }))}

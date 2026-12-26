@@ -19,11 +19,36 @@ pub enum Decision {
     Rejected { reason: String },
 }
 
+/// Область запомненного авто-одобрения. Counter к «курице и яйцу» computer-use:
+/// карточка подтверждения живёт в окне Moh, а инструменту часто нужно окно,
+/// которого там нет (свёрнуто/позади) — каждый ввод требовал клика в Moh.
+/// «На сессию» снимает вопросы со всего инструмента, «для этого окна» — только
+/// с вызовов к той же цели.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoScope {
+    /// Все последующие вызовы этого инструмента — без подтверждения.
+    Tool,
+    /// Только вызовы, у которых цель (`audit::target_of`) равна запомненной.
+    Target(String),
+}
+
+/// Открытый запрос: приёмник решения + имя инструмента и его цель, зафиксированные
+/// при регистрации — чтобы «запомнить» не зависело от клиента, пересылающего аргументы.
+#[derive(Debug)]
+struct PendingReq {
+    tx: oneshot::Sender<Decision>,
+    tool: String,
+    target: Option<String>,
+}
+
 /// Открытые подтверждения: id → приёмник решения. Клонирование делит реестр
 /// (суб-агенты наследуют реестр родителя: GUI отвечает по глобальному id).
 #[derive(Debug, Clone, Default)]
 pub struct ApprovalRegistry {
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<Decision>>>>,
+    pending: Arc<Mutex<HashMap<String, PendingReq>>>,
+    /// Запомненные авто-правила: инструмент → области. Действуют, пока жив
+    /// реестр (процесс Moh); суб-агенты наследуют тот же Arc.
+    auto: Arc<Mutex<HashMap<String, Vec<AutoScope>>>>,
     seq: Arc<AtomicUsize>,
 }
 
@@ -37,18 +62,85 @@ impl ApprovalRegistry {
     }
 
     /// Зарегистрировать подтверждение: id (его видит GUI) и приёмник решения.
-    pub fn register(&self) -> (String, oneshot::Receiver<Decision>) {
+    /// Имя инструмента и его цель пишутся в запрос — они нужны для запоминания.
+    pub fn register(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+    ) -> (String, oneshot::Receiver<Decision>) {
         let id = self.next_id();
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id.clone(), tx);
+        let target = crate::audit::target_of(tool, args);
+        self.pending.lock().unwrap().insert(
+            id.clone(),
+            PendingReq {
+                tx,
+                tool: tool.to_string(),
+                target,
+            },
+        );
         (id, rx)
+    }
+
+    /// Запомнить правило авто-одобрения: последующие решения Ask по этому
+    /// инструменту автоматически становятся Allow (см. `auto_allowed`).
+    pub fn remember_auto(&self, tool: &str, scope: AutoScope) {
+        self.auto
+            .lock()
+            .unwrap()
+            .entry(tool.to_string())
+            .or_default()
+            .push(scope);
+    }
+
+    /// Нужен ли этому вызову вопрос? Правило `Tool` подходит к любым аргументам;
+    /// `Target` — только к аргументам с той же целью.
+    pub fn is_auto_allowed(&self, tool: &str, args: &serde_json::Value) -> bool {
+        let scopes = self.auto.lock().unwrap();
+        let Some(list) = scopes.get(tool) else {
+            return false;
+        };
+        let target = crate::audit::target_of(tool, args);
+        list.iter().any(|s| match s {
+            AutoScope::Tool => true,
+            AutoScope::Target(t) => target.as_deref() == Some(t.as_str()),
+        })
+    }
+
+    /// Решение + опциональное запоминание правила. `scope`: "session" — весь
+    /// инструмент, "window" — только эта цель (для `computer`: окно). Правило
+    /// запоминается ДО удаления запроса из реестра (цель берём из него же).
+    pub fn answer_scoped(&self, id: &str, allow: bool, scope: Option<&str>) -> bool {
+        if allow {
+            let info = self
+                .pending
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|p| (p.tool.clone(), p.target.clone()));
+            if let Some((tool, target)) = info {
+                match scope {
+                    Some("session") | Some("always") => {
+                        self.remember_auto(&tool, AutoScope::Tool)
+                    }
+                    Some("window") | Some("target") => {
+                        if let Some(t) = target {
+                            self.remember_auto(&tool, AutoScope::Target(t));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.answer(id, allow)
     }
 
     /// Решение пользователя: true, если такой запрос действительно открыт.
     pub fn answer(&self, id: &str, allow: bool) -> bool {
-        let tx = self.pending.lock().unwrap().remove(id);
-        match tx {
-            Some(tx) => tx
+        let req = self.pending.lock().unwrap().remove(id);
+        match req {
+            Some(req) => req
+                .tx
                 .send(if allow {
                     Decision::Approved
                 } else {
@@ -61,10 +153,31 @@ impl ApprovalRegistry {
         }
     }
 
+    /// Забыть правила авто-одобрения инструмента. Вызывается, когда управление
+    //  компьютером прервано реальным вводом пользователя: следующий вызов
+    //  `computer` снова спросит подтверждение (правила «на сессию»/«для окна»
+    //  могли быть выданы под автоматический режим).
+    pub fn clear_auto(&self, tool: &str) {
+        self.auto.lock().unwrap().remove(tool);
+    }
+
     /// Сколько подтверждений ждут ответа.
     pub fn open(&self) -> usize {
         self.pending.lock().unwrap().len()
     }
+}
+
+/// Нужен ли этому вызову вопрос пользователя? Два counter к «курице и яйцу»
+/// (карточка подтверждения живёт в окне Moh, а `computer` может need окно не в
+/// переднем плане — каждый ввод требовал клика в Moh):
+/// 1. настройка `computer_auto_approve` — computer одобряется автоматически;
+/// 2. запомненное правило «на сессию» / «для этого окна» (кнопки карточки).
+/// Вызывается ДО регистрации запроса: авто-решение не светится карточкой.
+pub fn auto_allowed(cfg: &crate::config::Config, tool: &str, args: &serde_json::Value) -> bool {
+    if tool == "computer" && cfg.computer_auto_approve {
+        return true;
+    }
+    cfg.approval.is_auto_allowed(tool, args)
 }
 
 /// Ждать решения: таймаут `cfg.approval_timeout_secs` (нет ответа → отказ),
@@ -135,11 +248,16 @@ pub async fn confirm_stdin(tool: &str, args: &serde_json::Value, reason: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn args_exec(cmd: &str) -> serde_json::Value {
+        json!({ "command": cmd })
+    }
 
     #[test]
     fn register_answer_roundtrip() {
         let reg = ApprovalRegistry::new();
-        let (id, _rx) = reg.register();
+        let (id, _rx) = reg.register("exec", &args_exec("echo hi"));
         assert_eq!(id, "ap1");
         assert_eq!(reg.open(), 1);
         assert!(reg.answer(&id, true));
@@ -153,8 +271,8 @@ mod tests {
     #[test]
     fn ids_are_unique() {
         let reg = ApprovalRegistry::new();
-        let (a, _) = reg.register();
-        let (b, _) = reg.register();
+        let (a, _) = reg.register("exec", &args_exec("echo a"));
+        let (b, _) = reg.register("exec", &args_exec("echo b"));
         assert_ne!(a, b);
         assert_eq!(reg.open(), 2);
     }
@@ -162,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn approved_delivers() {
         let reg = ApprovalRegistry::new();
-        let (id, rx) = reg.register();
+        let (id, rx) = reg.register("exec", &args_exec("echo hi"));
         reg.answer(&id, true);
         assert_eq!(
             wait_with(5, &crate::cancel::stop_ref(), rx).await,
@@ -173,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn rejected_delivers() {
         let reg = ApprovalRegistry::new();
-        let (id, rx) = reg.register();
+        let (id, rx) = reg.register("exec", &args_exec("echo hi"));
         reg.answer(&id, false);
         assert_eq!(
             wait_with(5, &crate::cancel::stop_ref(), rx).await,
@@ -186,7 +304,7 @@ mod tests {
     #[tokio::test]
     async fn timeout_rejects() {
         let reg = ApprovalRegistry::new();
-        let (_id, rx) = reg.register();
+        let (_id, rx) = reg.register("exec", &args_exec("echo hi"));
         match wait_with(0, &crate::cancel::stop_ref(), rx).await {
             Decision::Rejected { reason } => assert!(reason.contains("таймаут"), "{reason}"),
             other => panic!("ожидался отказ по таймауту, получено {other:?}"),
@@ -198,10 +316,58 @@ mod tests {
         let stop = crate::cancel::stop_ref();
         stop.stop();
         let reg = ApprovalRegistry::new();
-        let (_id, rx) = reg.register();
+        let (_id, rx) = reg.register("exec", &args_exec("echo hi"));
         match wait_with(30, &stop, rx).await {
             Decision::Rejected { reason } => assert!(reason.contains("остановлен"), "{reason}"),
             other => panic!("ожидался отказ по стоп-флагу, получено {other:?}"),
         }
+    }
+
+    // ── «курица и яйцо» (computer-use): запомненные авто-правила ──
+
+    #[test]
+    fn auto_allow_tool_scope_covers_any_args() {
+        let reg = ApprovalRegistry::new();
+        assert!(!reg.is_auto_allowed("computer", &json!({ "action": "click", "pid": 1 })));
+        reg.remember_auto("computer", AutoScope::Tool);
+        // правило Tool снимает вопросы со ВСЕХ вызовов инструмента
+        assert!(reg.is_auto_allowed(
+            "computer",
+            &json!({ "action": "type", "pid": 2, "text": "x" })
+        ));
+        // чужой инструмент не тронут
+        assert!(!reg.is_auto_allowed("exec", &args_exec("echo hi")));
+    }
+
+    #[test]
+    fn auto_allow_target_scope_matches_only_same_target() {
+        let reg = ApprovalRegistry::new();
+        reg.remember_auto("computer", AutoScope::Target("pid=19220".into()));
+        assert!(reg.is_auto_allowed("computer", &json!({ "action": "click", "pid": 19220 })));
+        // другое окно — правило не действует
+        assert!(!reg.is_auto_allowed("computer", &json!({ "action": "click", "pid": 6484 })));
+    }
+
+    #[test]
+    fn answer_scoped_remembers_session_and_window_rules() {
+        let reg = ApprovalRegistry::new();
+        let (id1, rx1) = reg.register("computer", &json!({ "action": "click", "pid": 19220 }));
+        assert!(reg.answer_scoped(&id1, true, Some("session")));
+        drop(rx1);
+        // «на сессию»: следующий вызов того же инструмента уже без вопроса
+        assert!(reg.is_auto_allowed("computer", &json!({ "action": "type", "pid": 999 })));
+
+        // Target-ветка на чистом реестре: «для этого окна»
+        let reg2 = ApprovalRegistry::new();
+        let (id3, rx3) = reg2.register("computer", &json!({ "action": "click", "pid": 555 }));
+        assert!(reg2.answer_scoped(&id3, true, Some("window")));
+        drop(rx3);
+        assert!(reg2.is_auto_allowed("computer", &json!({ "action": "click", "pid": 555 })));
+        assert!(!reg2.is_auto_allowed("computer", &json!({ "action": "click", "pid": 556 })));
+        // отказ (allow=false) правила не запоминает
+        let (id4, rx4) = reg2.register("computer", &json!({ "action": "scroll", "pid": 777 }));
+        assert!(reg2.answer_scoped(&id4, false, Some("session")));
+        drop(rx4);
+        assert!(reg2.is_auto_allowed("computer", &json!({ "action": "click", "pid": 555 })));
     }
 }

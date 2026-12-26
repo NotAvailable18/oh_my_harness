@@ -105,6 +105,11 @@ pub struct Config {
     pub approval: crate::approval::ApprovalRegistry,
     /// Сколько секунд ждать ответа на подтверждение; таймаут = отказ (deny).
     pub approval_timeout_secs: u64,
+    /// Computer use без подтверждений: каждый вызов `computer` одобряется
+    /// автоматически (counter к «курице и яйцу» — карточка живёт в окне Moh,
+    /// а инструменту нужно другое окно). По умолчанию false: спросим один раз,
+    /// дальше работают запомненные правила «на сессию»/«для этого окна».
+    pub computer_auto_approve: bool,
     /// Response language for the model: None/"user" — answer in the language
     /// the user writes in; "program" — the program's language (Russian).
     /// Reaches the model through the system prompt (prompt.rs).
@@ -139,6 +144,7 @@ struct FileConfig {
     web: Option<crate::websearch::WebSettings>,
     profile: Option<String>,
     language: Option<String>,
+    computer_auto_approve: Option<bool>,
 }
 
 /// Walks upward from cwd (then the exe's directory) looking for harness.json,
@@ -319,6 +325,7 @@ impl Config {
             policy: Default::default(),
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 300,
+            computer_auto_approve: file_cfg.computer_auto_approve.unwrap_or(false),
             language: file_cfg.language.clone(),
         })
     }

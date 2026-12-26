@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use base64::Engine as _;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
@@ -31,11 +31,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
-    GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, SetForegroundWindow, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, PostMessageW,
+    SetForegroundWindow, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SW_RESTORE, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
@@ -229,13 +233,55 @@ pub fn is_foreground(hwnd: isize) -> bool {
 
 /// Поставить окно в передний план и проверить exact-HWND. Проверка — основа
 /// Action Verifier: «событие отправлено» не равно «окно получило фокус».
+///
+/// Защита от «курицы и яйца» (карточка подтверждения живёт в окне Moh, а
+/// инструменту нужно окно, которого там нет): один `SetForegroundWindow`
+/// бессилентен — (а) свёрнутое окно лишь мигнёт в таскбаре, нужен предварительный
+/// `ShowWindow(SW_RESTORE)`; (б) активация асинхронна, окно становится в передний
+/// план с задержкой, одиночная проверка гонится; (в) foreground-lock блокирует
+/// вызывающего, не владеющего передним планом, — обход через `AttachThreadInput`.
 pub fn focus_window(hwnd: isize) -> Result<(), CuError> {
     let h = HWND(hwnd as *mut core::ffi::c_void);
-    let _ = unsafe { SetForegroundWindow(h) };
+    if unsafe { IsIconic(h) }.as_bool() {
+        let _ = unsafe { ShowWindow(h, SW_RESTORE) };
+    }
+    // SetForegroundWindow асинхронен: даём ему несколько попыток (макс ~0.6 с),
+    // с обходом foreground-lock на третьей итерации.
+    for attempt in 0..12 {
+        let _ = unsafe { SetForegroundWindow(h) };
+        if is_foreground(hwnd) {
+            return Ok(());
+        }
+        if attempt == 2 {
+            force_foreground(h);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     if is_foreground(hwnd) {
         Ok(())
     } else {
         Err(CuError::NotForeground)
+    }
+}
+
+/// Обход foreground-lock: присоединиться к очереди ввода потока переднего окна и
+/// вызвать `SetForegroundWindow` из его контекста. Классический приём — работает,
+/// когда процесс-вызыватель не владеет передним планом (окно Moh не в фокусе).
+fn force_foreground(h: HWND) {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() || fg == h {
+        return;
+    }
+    let mut fg_pid = 0u32;
+    let fg_thread = unsafe { GetWindowThreadProcessId(fg, Some(&mut fg_pid)) };
+    let cur = unsafe { GetCurrentThreadId() };
+    if fg_thread == 0 || fg_thread == cur {
+        return;
+    }
+    let attached = unsafe { AttachThreadInput(cur, fg_thread, true) }.as_bool();
+    let _ = unsafe { SetForegroundWindow(h) };
+    if attached {
+        let _ = unsafe { AttachThreadInput(cur, fg_thread, false) };
     }
 }
 
@@ -628,6 +674,155 @@ pub fn mouse_drag(from: (i32, i32), to: (i32, i32), button: Button) -> Result<()
     batch.push(mouse(0, 0, 0, button.up()));
     send_inputs(&batch)?;
     held.disarm();
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Фоновый ввод (PostMessage): окно НЕ поднимается в передний план
+// ---------------------------------------------------------------------------
+//
+// SendInput всегда бьёт в переднее окно — поэтому обычный путь требует
+// focus_window. Фоновый путь постит WM_*-сообщения напрямую в HWND цели:
+// окно остаётся в фоне, фокус не меняется. Ограничение: приложения, которые
+// читают сырой ввод или собственный цикл сообщений (игры, часть Chromium/
+// Electron), пост-ввод могут проигнорировать — статус честно `dispatched`,
+// проверку принимает агент (tree/screenshot).
+
+/// Клиентские координаты из экранных: пост-сообщения несут клиентские.
+fn to_client(h: HWND, x: i32, y: i32) -> (i32, i32) {
+    let mut pt = POINT { x, y };
+    let ok = unsafe { ScreenToClient(h, &mut pt) };
+    if ok.as_bool() {
+        (pt.x, pt.y)
+    } else {
+        (x, y)
+    }
+}
+
+/// lParam для пост-сообщений мыши: клиентские (x, y) в знаковых 16-битных половинах.
+fn mouse_lparam(cx: i32, cy: i32) -> LPARAM {
+    LPARAM((((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize)
+}
+
+/// (down, up)-сообщения для кнопки.
+fn button_msgs(b: Button) -> (u32, u32) {
+    match b {
+        Button::Left => (WM_LBUTTONDOWN, WM_LBUTTONUP),
+        Button::Right => (WM_RBUTTONDOWN, WM_RBUTTONUP),
+        Button::Middle => (WM_MBUTTONDOWN, WM_MBUTTONUP),
+    }
+}
+
+/// Клик в фоновое окно: пары down/up через PostMessage. Двойной — две пары
+/// подряд (приложение распознаёт dblclick по времени сообщений).
+pub fn post_click(
+    hwnd: isize,
+    x: i32,
+    y: i32,
+    button: Button,
+    double: bool,
+) -> Result<usize, CuError> {
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let (cx, cy) = to_client(h, x, y);
+    let lp = mouse_lparam(cx, cy);
+    let (down, up) = button_msgs(button);
+    let pairs = if double { 2 } else { 1 };
+    let mut n = 0;
+    unsafe {
+        for _ in 0..pairs {
+            let _ = PostMessageW(Some(h),down, WPARAM(1), lp);
+            let _ = PostMessageW(Some(h),up, WPARAM(0), lp);
+            n += 2;
+        }
+    }
+    Ok(n)
+}
+
+/// Наведение в фоновое окно (WM_MOUSEMOVE): сообщение получает только целевое
+/// окно (hover-состояния), физический курсор не двигается.
+pub fn post_mouse_move(hwnd: isize, x: i32, y: i32) -> Result<(), CuError> {
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let (cx, cy) = to_client(h, x, y);
+    unsafe {
+        let _ = PostMessageW(Some(h),WM_MOUSEMOVE, WPARAM(0), mouse_lparam(cx, cy));
+    }
+    Ok(())
+}
+
+/// Прокрутка в фоновое окно (WM_MOUSEWHEEL): delta — «строки» (×WHEEL_DELTA,
+/// знак как у Wheel).
+pub fn post_scroll(hwnd: isize, x: i32, y: i32, delta: i32) -> Result<(), CuError> {
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let (cx, cy) = to_client(h, x, y);
+    // знак сохраняется через u16-обёртку старшего слова
+    let wp = ((((delta.wrapping_mul(120)) as u16) as u32) as usize) << 16;
+    unsafe {
+        let _ = PostMessageW(Some(h),WM_MOUSEWHEEL, WPARAM(wp), mouse_lparam(cx, cy));
+    }
+    Ok(())
+}
+
+/// Drag в фоновое окно: down на (from), move с зажатой кнопкой через середину
+/// и в (to), up на (to).
+pub fn post_drag(
+    hwnd: isize,
+    from: (i32, i32),
+    to: (i32, i32),
+    button: Button,
+) -> Result<usize, CuError> {
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let (fx, fy) = to_client(h, from.0, from.1);
+    let (tx, ty) = to_client(h, to.0, to.1);
+    let (down, up) = button_msgs(button);
+    let held: usize = match button {
+        Button::Left => 1,   // MK_LBUTTON
+        Button::Right => 2,  // MK_RBUTTON
+        Button::Middle => 4, // MK_MBUTTON
+    };
+    let mut n = 0;
+    unsafe {
+        let _ = PostMessageW(Some(h),down, WPARAM(1), mouse_lparam(fx, fy));
+        n += 1;
+        let _ = PostMessageW(
+            Some(h),
+            WM_MOUSEMOVE,
+            WPARAM(held),
+            mouse_lparam((fx + tx) / 2, (fy + ty) / 2),
+        );
+        n += 1;
+        let _ = PostMessageW(Some(h),WM_MOUSEMOVE, WPARAM(held), mouse_lparam(tx, ty));
+        n += 1;
+        let _ = PostMessageW(Some(h),up, WPARAM(0), mouse_lparam(tx, ty));
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Набор текста в фоновое окно: WM_CHAR на каждую UTF-16 единицу (суррогатные
+/// пары идут корректно). Перевод строки — WM_CHAR 0x0D, как в текстовых полях.
+pub fn post_text(hwnd: isize, text: &str) -> Result<usize, CuError> {
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let mut n = 0;
+    unsafe {
+        for u in text.encode_utf16() {
+            let _ = PostMessageW(Some(h),WM_CHAR, WPARAM(u as usize), LPARAM(0));
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Одна клавиша в фоновое окно: WM_KEYDOWN + WM_KEYUP. Для комбинаций (ctrl+s)
+/// клавиши идут последовательно: удержания модификатора между сообщениями нет —
+/// приложения, читающие GetKeyState, комбинацию могут не увидеть.
+pub fn post_key(hwnd: isize, name: &str) -> Result<(), CuError> {
+    let vk = key_to_vk(name)
+        .ok_or_else(|| CuError::InvalidArgument(format!("неизвестная клавиша «{name}»")))?;
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        let _ = PostMessageW(Some(h),WM_KEYDOWN, WPARAM(vk.0 as usize), LPARAM(1));
+        let _ = PostMessageW(Some(h),WM_KEYUP, WPARAM(vk.0 as usize), LPARAM(0xC000_0001u32 as isize));
+    }
     Ok(())
 }
 

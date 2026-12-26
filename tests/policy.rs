@@ -65,6 +65,7 @@ fn cfg_for(dir: &Path, approval_timeout_secs: u64) -> Config {
         policy: Default::default(),
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs,
+        computer_auto_approve: false,
         language: None,
     }
 }

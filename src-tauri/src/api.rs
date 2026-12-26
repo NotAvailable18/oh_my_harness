@@ -1245,18 +1245,22 @@ async fn h_answer_question(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     )))
 }
 
-/// `POST /api/answer_approval {id, allow}` (Bearer): решение по подтверждению
-/// policy-движка (этап 6). false — такого открытого запроса нет.
+/// `POST /api/answer_approval {id, allow, scope?}` (Bearer): решение по
+/// подтверждению policy-движка (этап 6). false — такого открытого запроса нет.
+/// `scope` — "session" (весь инструмент) / "window" (эта цель) — запомнить
+/// авто-одобрение; отсутствует — разовое решение.
 async fn h_answer_approval(State(ctx): State<Ctx>, body: Bytes) -> ApiResult {
     let state = ctx.app()?.state::<AppState>();
     let b = body_json(body);
     let id = req_str(&b, "id")?;
     let allow = req::<bool>(&b, "allow")?;
+    let scope = b.get("scope").and_then(Value::as_str).map(str::to_string);
     Ok(ok(crate::answer_approval(
         ctx.app()?.clone(),
         state,
         id,
         allow,
+        scope,
     )))
 }
 

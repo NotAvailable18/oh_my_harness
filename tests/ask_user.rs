@@ -61,6 +61,7 @@ fn cfg_for(dir: &Path, ask: AskRegistry) -> Config {
         policy: Default::default(),
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs: 5,
+        computer_auto_approve: false,
         language: None,
     }
 }

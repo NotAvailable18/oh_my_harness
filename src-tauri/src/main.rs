@@ -631,9 +631,19 @@ fn pending_questions(state: State<AppState>, session_id: String) -> Value {
 /// Ответ на подтверждение policy-движка (этап 6): `allow` — разрешить или
 /// отклонить вызов инструмента. false — такого открытого запроса нет: ход уже
 /// закрыт, остановлен или истёк таймаут.
+///
+/// `scope` — запоминаемое авто-одобрение: "session" — весь инструмент на сессию,
+/// "window"/"target" — только эта цель (для `computer` — это окно). None — разовое
+/// решение. Правила живут в ApprovalRegistry (см. approval::AutoScope).
 #[tauri::command]
-fn answer_approval(app: tauri::AppHandle, state: State<AppState>, id: String, allow: bool) -> bool {
-    let ok = state.approval.answer(&id, allow);
+fn answer_approval(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    allow: bool,
+    scope: Option<String>,
+) -> bool {
+    let ok = state.approval.answer_scoped(&id, allow, scope.as_deref());
     if !ok {
         return false;
     }
@@ -651,6 +661,16 @@ fn answer_approval(app: tauri::AppHandle, state: State<AppState>, id: String, al
     api::bus_send("moh://event", payload.clone());
     app.emit("moh://event", payload).ok();
     true
+}
+
+/// Кнопка «Остановить» в оверлее «Moh управляет компьютером»: снять флаг
+/// управления. GUI показывает оверлей по событию `computer_control`; флаг
+/// также снимается в конце хода агента и при реальном вводе пользователя.
+#[tauri::command]
+fn computer_control_stop() -> bool {
+    let was = harness::computer_control::is_active();
+    harness::computer_control::end(Some("stop"));
+    was
 }
 
 /// Снимает решённый запрос из открытых подтверждений сессий. Возвращает
@@ -3123,6 +3143,16 @@ fn main() {
                     );
                 }
             });
+
+            // Прерывание computer-use реальным вводом пользователя: сбросить
+            // запомненные авто-одобрения `computer` (counter «курице и яйцу» —
+            // пользователь вмешался, следующий вызов снова спросит подтверждение).
+            // Сам флаг управления опускает computer_control::end до колбэка.
+            {
+                let st = app.state::<AppState>();
+                let approval = st.approval.clone();
+                harness::computer_control::on_interrupt(move || approval.clear_auto("computer"));
+            }
             // Разрешение на тосты Windows живёт в настройках ОС; плагинный
             // request_permission резолвится в Granted без промпта — в старте
             // запрашивать нечего, просто показываем тост когда окно свёрнуто.
@@ -3338,6 +3368,7 @@ fn main() {
             pending_questions,
             answer_approval,
             pending_approvals,
+            computer_control_stop,
             pick_folder,
             todo_list,
             todo_get,

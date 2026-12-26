@@ -109,8 +109,9 @@ interface Props {
   onOpenSkills?: () => void;
   /** ответ на вопрос `ask_user`: вариант (или несколько) либо свой текст */
   onAnswer?: (id: string, answers: Record<string, string>) => void;
-  /** решение по подтверждению policy-движка (этап 6): allow — разрешить вызов */
-  onAnswerApproval?: (id: string, allow: boolean) => void;
+  /** решение по подтверждению policy-движка (этап 6): allow — разрешить вызов;
+   *  scope — запомнить авто-одобрение ("session" / "window") */
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
   /** план сессии (задача 41226): сворачиваемый виджет «To-dos» над лентой */
   plan?: { steps: PlanStep[]; summary: PlanSummary } | null;
   /** командная работа (суб-агенты) этого чата: null — данные ещё не загружены */
@@ -1503,13 +1504,16 @@ function approvalDetail(tool: string, args: Record<string, unknown>): string {
 
 /** Карточка подтверждения policy-движка (этап 6): инструмент + ТОЧНЫЕ аргументы,
  *  явное «разрешить/отклонить»; после решения карточка гаснет («разрешено/отклонено»).
- *  Ход стоит до решения: таймаут = отклонено (ядро). */
+ *  Ход стоит до решения: таймаут = отклонено (ядро).
+ *  Для `computer` — кнопки запоминания (counter «курице и яйцу»): «для этого
+ *  окна» (scope=window) и «на сессию» (scope=session) — следующий вызов к этой
+ *  цели / этого инструмента пройдёт без вопроса. */
 export function ApprovalCard({
   block,
   onAnswerApproval,
 }: {
   block: Block;
-  onAnswerApproval?: (id: string, allow: boolean) => void;
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
 }) {
   const meta = (block.meta ?? {}) as Record<string, unknown>;
   const aid = String(meta.id ?? "");
@@ -1552,6 +1556,26 @@ export function ApprovalCard({
         <button className="btn primary" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, true)}>
           разрешить
         </button>
+        {tool === "computer" && (
+          <>
+            <button
+              className="btn"
+              disabled={!onAnswerApproval}
+              onClick={() => onAnswerApproval?.(aid, true, "window")}
+              title="Запомнить: следующие вызовы к этому окну — без подтверждения"
+            >
+              для этого окна
+            </button>
+            <button
+              className="btn"
+              disabled={!onAnswerApproval}
+              onClick={() => onAnswerApproval?.(aid, true, "session")}
+              title="Запомнить: все вызовы computer на эту сессию — без подтверждения"
+            >
+              на сессию
+            </button>
+          </>
+        )}
         <button className="btn" disabled={!onAnswerApproval} onClick={() => onAnswerApproval?.(aid, false)}>
           отклонить
         </button>
@@ -1583,7 +1607,7 @@ export function BlockView({
   /** корень проекта — чтобы под заголовком тулкарточки показать полный путь */
   wsPath: string | null;
   onAnswer?: (id: string, answers: Record<string, string>) => void;
-  onAnswerApproval?: (id: string, allow: boolean) => void;
+  onAnswerApproval?: (id: string, allow: boolean, scope?: "session" | "window") => void;
   /** текстовое вложение → превью в правой панели (клик по вложению) */
   onPreviewText?: (a: Attachment) => void;
   /** «Открыть в проводнике» из ПКМ-меню вложения (пункт только если есть path) */

@@ -253,6 +253,18 @@ pub fn target_of(tool: &str, args: &Value) -> Option<String> {
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
+        // computer-use: цель — окно. По pid (точнее), иначе по подстроке заголовка
+        // (аргумент инструмента называется `window`). Нужна для правил
+        // авто-одобрения «для этого окна» (approval::AutoScope).
+        "computer" => {
+            if let Some(pid) = args.get("pid").and_then(Value::as_i64) {
+                Some(format!("pid={pid}"))
+            } else {
+                args.get("window")
+                    .and_then(Value::as_str)
+                    .map(|t| format!("window={t}"))
+            }
+        }
         _ => None,
     }
 }

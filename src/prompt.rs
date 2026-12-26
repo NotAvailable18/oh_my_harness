@@ -151,6 +151,7 @@ mod tests {
             policy: Default::default(),
             approval: crate::approval::ApprovalRegistry::new(),
             approval_timeout_secs: 5,
+            computer_auto_approve: false,
             language: None,
         }
     }

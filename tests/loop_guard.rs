@@ -62,6 +62,7 @@ fn cfg(dir: &Path, rounds: usize, repeats: usize) -> Config {
         policy: Default::default(),
         approval: harness::approval::ApprovalRegistry::new(),
         approval_timeout_secs: 5,
+        computer_auto_approve: false,
         language: None,
     }
 }

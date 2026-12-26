@@ -141,6 +141,9 @@ pub async fn run_turn(
     attachments: &[crate::attachments::Attachment],
     sink: &mut (dyn FnMut(StreamEvent<'_>) + Send),
 ) -> Result<()> {
+    // Страховка: предыдущий ход мог закончиться аварийно (путь с ошибкой мимо
+    // finish_turn) — флаг computer-use снимаем в начале каждого хода.
+    crate::computer_control::end(Some("turn_start"));
     // `/skill <name>` — загрузка скила в контекст без вызова модели (GUI тоже
     // ведёт команду сюда: единая точка для REPL и оболочки).
     let trimmed = user_text.trim();
@@ -568,38 +571,60 @@ pub async fn run_turn(
                         Some(reason)
                     }
                     crate::policy::Verdict::Ask { reason } => {
-                        audit.policy_decision(
-                            &actor,
-                            &call.name,
-                            target.as_deref(),
-                            &args,
-                            "ask",
-                            &reason,
-                        );
-                        let (aid, rx) = cfg.approval.register();
-                        audit.approval_request(&actor, &call.name, &aid, &args, &reason);
-                        sink(StreamEvent::Approval {
-                            id: &aid,
-                            tool: &call.name,
-                            args: &args,
-                            reason: &reason,
-                        });
-                        // REPL отвечает через stdin; реестр получает то же решение,
-                        // поэтому путь ожидания и аудит для REPL/GUI один.
-                        if cfg.responder == crate::ask::Responder::Stdin {
-                            let allow =
-                                crate::approval::confirm_stdin(&call.name, &args, &reason).await;
-                            cfg.approval.answer(&aid, allow);
-                        }
-                        match crate::approval::wait(cfg, rx).await {
-                            crate::approval::Decision::Approved => {
-                                audit.approval_result(&actor, &call.name, &aid, "approved", "");
-                                None
+                        // Запомненное правило («на сессию»/«для этого окна») или
+                        // `computer_auto_approve`: карточка пользователю не показывается.
+                        if crate::approval::auto_allowed(&cfg, &call.name, &args) {
+                            audit.policy_decision(
+                                &actor,
+                                &call.name,
+                                target.as_deref(),
+                                &args,
+                                "allow",
+                                "auto-allow: запомненное правило или computer_auto_approve",
+                            );
+                            None
+                        } else {
+                            audit.policy_decision(
+                                &actor,
+                                &call.name,
+                                target.as_deref(),
+                                &args,
+                                "ask",
+                                &reason,
+                            );
+                            let (aid, rx) = cfg.approval.register(&call.name, &args);
+                            audit.approval_request(&actor, &call.name, &aid, &args, &reason);
+                            sink(StreamEvent::Approval {
+                                id: &aid,
+                                tool: &call.name,
+                                args: &args,
+                                reason: &reason,
+                            });
+                            // REPL отвечает через stdin; реестр получает то же решение,
+                            // поэтому путь ожидания и аудит для REPL/GUI один.
+                            if cfg.responder == crate::ask::Responder::Stdin {
+                                let allow =
+                                    crate::approval::confirm_stdin(&call.name, &args, &reason)
+                                        .await;
+                                cfg.approval.answer(&aid, allow);
                             }
-                            crate::approval::Decision::Rejected { reason } => {
-                                audit
-                                    .approval_result(&actor, &call.name, &aid, "rejected", &reason);
-                                Some(reason)
+                            match crate::approval::wait(cfg, rx).await {
+                                crate::approval::Decision::Approved => {
+                                    audit.approval_result(
+                                        &actor, &call.name, &aid, "approved", "",
+                                    );
+                                    None
+                                }
+                                crate::approval::Decision::Rejected { reason } => {
+                                    audit.approval_result(
+                                        &actor,
+                                        &call.name,
+                                        &aid,
+                                        "rejected",
+                                        &reason,
+                                    );
+                                    Some(reason)
+                                }
                             }
                         }
                     }
@@ -1063,6 +1088,8 @@ fn finish_turn(
     stats.total_ms = elapsed_ms(t0);
     stats.partial = false;
     session.push(crate::session::turn_stats_line(stats))?;
+    // Конец computer-use: снять флаг «Moh управляет компьютером» (оверлей GUI).
+    crate::computer_control::end(Some("turn_end"));
     sink(StreamEvent::TurnEnd { stats });
     Ok(())
 }

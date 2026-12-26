@@ -115,10 +115,14 @@ export interface Backend {
   /** открытые вопросы сессии: перерисовать карточки при входе в сессию */
   pendingQuestions(sessionId: string): Promise<PendingAsk[]>;
   /** ответ на подтверждение policy-движка (этап 6): разрешить или отклонить
-      вызов инструмента с ТОЧНЫМИ аргументами, показанными на карточке */
-  answerApproval(id: string, allow: boolean): Promise<boolean>;
+      вызов инструмента с ТОЧНЫМИ аргументами, показанными на карточке.
+      `scope` — запомнить авто-одобрение: "session" (весь инструмент) или
+      "window" (только эта цель; для computer — это окно) */
+  answerApproval(id: string, allow: boolean, scope?: "session" | "window"): Promise<boolean>;
   /** открытые подтверждения сессии: перерисовать карточки при входе в сессию */
   pendingApprovals(sessionId: string): Promise<PendingApproval[]>;
+  /** кнопка «Остановить» в оверлее «Moh управляет компьютером» (computer use) */
+  computerControlStop(): Promise<boolean>;
   /** журнал решений (этап 7): глобальный + журнал сессии (нужны обе пары),
       фильтр `event` — по типу события; свежие первыми */
   auditEvents(workspaceId?: string | null, sessionId?: string | null, event?: string | null): Promise<AuditEvent[]>;
@@ -311,7 +315,8 @@ async function tauriBridge(): Promise<Backend> {
     stopTurn: () => invoke<boolean>("stop_turn"),
     answerQuestion: (id, answer) => invoke<boolean>("answer_question", { id, answer }),
     pendingQuestions: (sessionId) => invoke<PendingAsk[]>("pending_questions", { sessionId }),
-    answerApproval: (id, allow) => invoke<boolean>("answer_approval", { id, allow }),
+    answerApproval: (id, allow, scope) => invoke<boolean>("answer_approval", { id, allow, scope: scope ?? null }),
+    computerControlStop: () => invoke<boolean>("computer_control_stop"),
     pendingApprovals: (sessionId) => invoke<PendingApproval[]>("pending_approvals", { sessionId }),
     auditEvents: (workspaceId, sessionId, event) =>
       invoke<AuditEvent[]>("audit_events", { workspaceId: workspaceId ?? null, sessionId: sessionId ?? null, event: event ?? null }),
@@ -748,7 +753,7 @@ const MOCK_SKILLS = new Map<string, string>([
 const pendingAnswers = new Map<string, (answer: string) => void>();
 const pendingApprovalAnswers = new Map<string, (allow: boolean) => void>();
 /** Тест-хук: решения, ушедшие в мок `answer_approval`. */
-export const mockApprovals: { id: string; allow: boolean }[] = [];
+export const mockApprovals: { id: string; allow: boolean; scope?: string }[] = [];
 
 function model(
   id: string,
@@ -1667,8 +1672,8 @@ export function mockBackend(): Backend {
       return true;
     },
     pendingQuestions: async () => [],
-    answerApproval: async (id, allow) => {
-      mockApprovals.push({ id, allow });
+    answerApproval: async (id, allow, scope) => {
+      mockApprovals.push({ id, allow, scope });
       const resolve = pendingApprovalAnswers.get(id);
       if (!resolve) return false;
       pendingApprovalAnswers.delete(id);
@@ -1676,6 +1681,7 @@ export function mockBackend(): Backend {
       return true;
     },
     pendingApprovals: async () => [],
+    computerControlStop: async () => true,
     auditEvents: async () => [
       {
         event: "exec_end",
