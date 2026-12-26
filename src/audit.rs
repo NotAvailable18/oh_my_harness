@@ -253,16 +253,26 @@ pub fn target_of(tool: &str, args: &Value) -> Option<String> {
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
-        // computer-use: цель — окно. По pid (точнее), иначе по подстроке заголовка
-        // (аргумент инструмента называется `window`). Нужна для правил
-        // авто-одобрения «для этого окна» (approval::AutoScope).
+        // computer-use: цель — окно. Нужна для правил авто-одобрения «для этого
+        // окна» (approval::AutoScope). Нормализуем к pid: одно и то же окно через
+        // pid и через заголовок должно давать одно правило. Без аргументов окна —
+        // окно в переднем плане (тот же resolve, что у tools::computer_action):
+        // иначе правилу «для этого окна» нечего запомнить — target=None, и
+        // answer_scoped молча теряет правило.
         "computer" => {
             if let Some(pid) = args.get("pid").and_then(Value::as_i64) {
                 Some(format!("pid={pid}"))
+            } else if let Some(t) = args
+                .get("window")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+            {
+                match crate::computer_use::resolve_window(None, Some(t)) {
+                    Some(w) if w.pid != 0 => Some(format!("pid={}", w.pid)),
+                    _ => Some(format!("window={t}")),
+                }
             } else {
-                args.get("window")
-                    .and_then(Value::as_str)
-                    .map(|t| format!("window={t}"))
+                crate::computer_use::foreground_target()
             }
         }
         _ => None,
@@ -377,5 +387,26 @@ mod tests {
             Some("ls")
         );
         assert_eq!(target_of("read_file", &json!({})), None);
+    }
+
+    #[test]
+    fn target_of_computer_normalizes_window_and_falls_back() {
+        assert_eq!(
+            target_of("computer", &json!({"action": "click", "pid": 42})).as_deref(),
+            Some("pid=42")
+        );
+        // заголовок не в списке окон → fallback на заголовок (детерминировано в тестах)
+        assert_eq!(
+            target_of(
+                "computer",
+                &json!({"action": "click", "window": "мoh-нет-такого-окна-xyz"})
+            )
+            .as_deref(),
+            Some("window=мoh-нет-такого-окна-xyz")
+        );
+        // без аргументов → окно в переднем плане или None; формат корректный, без паники
+        if let Some(t) = target_of("computer", &json!({"action": "click"})) {
+            assert!(t.starts_with("pid=") || t.starts_with("window="), "{t}");
+        }
     }
 }

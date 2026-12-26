@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use base64::Engine as _;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, TRUE, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
@@ -31,7 +31,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
     GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, PostMessageW,
@@ -300,6 +307,78 @@ pub fn resolve_window(pid: Option<i64>, title: Option<&str>) -> Option<WinInfo> 
         }
     }
     None
+}
+
+/// Идентификация окна в переднем плане для цели авто-одобрения (audit::target_of):
+/// pid (точнее) или заголовок. Тот же resolve, что и у вызова `computer` без аргументов,
+/// — чтобы правилу «для этого окна» хватало конкретной цели, даже когда у вызова нет
+/// аргументов window/pid.
+pub fn foreground_target() -> Option<String> {
+    let hwnd = foreground_hwnd()?;
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid != 0 {
+        return Some(format!("pid={pid}"));
+    }
+    let title = window_text(h);
+    if title.is_empty() {
+        None
+    } else {
+        Some(format!("window={title}"))
+    }
+}
+
+/// UIPI: проходит ли наш ввод в целевое окно? Windows блокирует SendInput/PostMessage
+/// из процесса с более низким уровнем целостности в процесс с более высоким — событие
+/// «принимается» SendInput, но молча отбрасывается. Паттерн vercel-labs/agent-desktop:
+/// сравниваем токены до отправки, а не верим возврату SendInput.
+/// None — неизвестно (нет доступа к токену): вызывающий fail-open, не блокирует действие.
+pub fn input_permitted(hwnd: isize) -> Option<bool> {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(HWND(hwnd as *mut core::ffi::c_void), Some(&mut pid));
+    };
+    if pid == 0 || pid == std::process::id() {
+        return Some(true);
+    }
+    let target = process_integrity(pid)?;
+    let self_il = process_integrity(std::process::id())?;
+    Some(target <= self_il)
+}
+
+/// Уровень целостности процесса — RID обязательной метки SID S-1-16-*
+/// (4096 Low, 8192 Medium, 12288 High). None — токен прочитать не удалось.
+fn process_integrity(pid: u32) -> Option<u32> {
+    unsafe {
+        let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut htoken = HANDLE(std::ptr::null_mut());
+        OpenProcessToken(hproc, TOKEN_QUERY, &mut htoken).ok()?;
+        // Замер размера: первый вызов с нулевым буфером падает с
+        // ERROR_INSUFFICIENT_BUFFER, но заполняет len — ошибку здесь терпим.
+        let mut len = 0u32;
+        let _ = GetTokenInformation(htoken, TokenIntegrityLevel, None, 0, &mut len);
+        if len == 0 || len > 64 * 1024 {
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        GetTokenInformation(htoken, TokenIntegrityLevel, Some(buf.as_mut_ptr().cast()), len, &mut len)
+            .ok()?;
+        let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let sid = label.Label.Sid;
+        if sid.0.is_null() {
+            return None;
+        }
+        let count = GetSidSubAuthorityCount(sid);
+        if count.is_null() || *count == 0 {
+            return None;
+        }
+        let rid = GetSidSubAuthority(sid, (*count - 1) as u32);
+        if rid.is_null() {
+            return None;
+        }
+        Some(*rid)
+    }
 }
 
 /// Текстовый список окон для инструмента `computer` (action=window_list).
@@ -1280,5 +1359,28 @@ mod tests {
         // не-PNG и обрезанные данные — None
         assert_eq!(png_dims_from_data_url("data:image/png;base64,AAAA"), None);
         assert_eq!(png_dims_from_data_url("text/plain,abc"), None);
+    }
+
+    #[test]
+    fn foreground_target_is_wellformed() {
+        // В тестовом окружении есть окно в переднем плане (консоль тестов);
+        // важно, что формат корректный и вызов не паникует. None тоже законно.
+        if let Some(t) = foreground_target() {
+            assert!(t.starts_with("pid=") || t.starts_with("window="), "{t}");
+        }
+    }
+
+    #[test]
+    fn input_permitted_fails_open() {
+        // hwnd=0 → pid=0 → неизвестно → fail-open: не блокируем вызов
+        assert_eq!(input_permitted(0), Some(true));
+    }
+
+    #[test]
+    fn own_integrity_is_readable() {
+        // Чтение собственного токена всегда доступно: RID — известный уровень
+        // (Low 4096, Medium 8192, High 12288). Проверяет весь путь разбора SID.
+        let il = process_integrity(std::process::id()).expect("собственный токен читается");
+        assert!((4096..=16384).contains(&il), "неожиданный RID: {il}");
     }
 }

@@ -157,7 +157,10 @@ pub fn schemas() -> Value {
      Координаты привязаны к ПОСЛЕДНЕМУ снимку окна: сначала сделай screenshot(target='window'), \
      затем передавай x/y в пикселях этого изображения (или relative=true — промилле 0..999 окна). \
      Если окно переехало/изменилось с момента снимка, инструмент ответит STALE_SNAPSHOT — \
-     снимок заново. window — подстрока заголовка (или pid); без окна действие идёт в переднее. \
+     снимок заново. window — подстрока заголовка (или pid); для click/double_click/move/\
+     type/key/scroll/drag окно или pid ОБЯЗАТЕЛЬНО (без них — ошибка NO_WINDOW: \
+     координаты и фокус привязаны к окну); window_list/tree/focus работают и без \
+     окна (передний план). \
      keys — список имён клавиш: все кроме последней зажаты, последняя нажата, затем отпущены \
      (['ctrl','s'] = Ctrl+S); ['enter'] = один Enter. button — left|right|middle (по умолчанию left). \
      delta — строки прокрутки (знак: + вверх). from_x/from_y/to_x/to_y — точки drag. \
@@ -1407,6 +1410,8 @@ pub async fn execute(root: &Path, name: &str, args: &Value) -> Result<String> {
 /// Координаты маппятся через реестр снимков (SCREENSHOT_REQUIRED / STALE_SNAPSHOT),
 /// ввод — SendInput с маркером, статус — Action Verifier:
 /// dispatched|verified|failed|uncertain — «событие отправлено» не равно «окно приняло».
+/// Действия с вводом требуют window/pid (иначе NO_WINDOW): координаты и фокус привязаны
+/// к окну. UIPI детектится сравнением токенов целостности — не верим возврату SendInput.
 /// Текст из action=tree — недоверенные данные из окна, не инструкции.
 async fn computer_action(args: &Value, session_id: Option<&str>) -> Result<ToolOutcome> {
     use crate::computer_use as cu;
@@ -1435,6 +1440,25 @@ async fn computer_action(args: &Value, session_id: Option<&str>) -> Result<ToolO
         Ok(ok_out(format!("{text} — статус failed")))
     };
 
+    // Действия с вводом требуют явной цели: без окна клик улетает в то, что стоит
+    // в переднем плане НА МОМЕНТ ИСПОЛНЕНИЯ (после ответа пользователя в карточке
+    // Moh — сам Moh), а цель «для этого окна» остаётся неизвестной
+    // (audit::target_of → None → правило молча теряется). window_list/tree/focus
+    // работают и без окна (передний план).
+    const NEEDS_WINDOW: &[&str] =
+        &["click", "double_click", "move", "type", "key", "scroll", "drag"];
+    if pid.is_none() && title.is_none() && NEEDS_WINDOW.contains(&action) {
+        return fail(
+            "NO_WINDOW",
+            "foreground",
+            format!(
+                "computer {action}: укажи окно (window или pid) — координаты и фокус \
+                 привязаны к окну; список окон: action=window_list, снимок: \
+                 screenshot(target='window', title=...)"
+            ),
+        );
+    }
+
     // Целевое окно: pid/title → точный выбор; иначе — окно в переднем плане.
     let resolved = cu::resolve_window(pid, title.as_deref());
     let hwnd: isize = match &resolved {
@@ -1461,6 +1485,24 @@ async fn computer_action(args: &Value, session_id: Option<&str>) -> Result<ToolO
         .as_ref()
         .map(|w| w.title.clone())
         .unwrap_or_else(|| format!("hwnd {hwnd}"));
+
+    // UIPI: окно с более высоким уровнем целостности (цель запущена от администратора)
+    // не принимает SendInput/PostMessage от Moh — событие «принимается», но молча
+    // отбрасывается. Падаем рано и с понятной причиной, а не делаем вид, что
+    // доставили. Неизвестно (нет доступа к токену) — не блокируем вызов.
+    // tree/window_list читают состояние без ввода.
+    if !matches!(action, "window_list" | "tree") && matches!(cu::input_permitted(hwnd), Some(false))
+    {
+        return fail(
+            "PERM_DENIED (UIPI)",
+            &target_desc,
+            format!(
+                "computer {action}: {target_desc} — окно с более высоким уровнем \
+                 целостности (запущено от администратора); ввод до него не проходит. \
+                 Запусти Moh от администратора или выбери окно без повышения"
+            ),
+        );
+    }
 
     // «Moh управляет компьютером»: оверлей в GUI + прерывание реальным вводом
     // пользователя (низкоуровневый хук). Снимается в конце хода / по «стоп».
